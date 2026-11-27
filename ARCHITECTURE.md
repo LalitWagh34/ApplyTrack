@@ -53,7 +53,7 @@ flowchart TB
 
     %% Server to Async & Cache
     FastifyServer -->|Dispatch Delta Job| IngestQ
-    FastifyServer <-->|Mutex Locks & Cached Apps| RedisCache
+    FastifyServer <-->|Sync Locks & Coordination| RedisCache
     FastifyServer <-->|Prisma ORM CRUD| Postgres
     FastifyServer <-->|Resume Parsing & Prompts| GroqEngine
 

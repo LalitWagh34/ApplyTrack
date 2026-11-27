@@ -18,11 +18,13 @@ export interface ProfileResponse {
   fullName: string | null;
   avatarUrl: string | null;
   hasGoogleLinked: boolean;
+  googleWatchExpiry: Date | null;
   hasGithubLinked: boolean;
   preferences: UserPreferences;
 }
 
 export interface ParseResumeRequest {
+  ai?: import('../../services/ai-provider.service.js').AiOptions;
   fileBase64: string;
   fileName?: string;
 }

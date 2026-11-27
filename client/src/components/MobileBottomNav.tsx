@@ -29,17 +29,19 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         left: 0,
         right: 0,
         backgroundColor: 'var(--bg-surface)',
-        borderTop: '1px solid var(--border-color)',
+        border: '1px solid var(--border-color)',
+        borderBottom: 'none',
+        borderRadius: '24px 24px 0 0',
         paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         zIndex: 40,
-        boxShadow: '0 -4px 12px rgba(0, 0, 0, 0.08)',
+        boxShadow: '0 -6px 24px rgba(0, 0, 0, 0.12)',
         backdropFilter: 'blur(12px)',
         height: 'calc(60px + env(safe-area-inset-bottom, 0px))',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-around',
-        paddingLeft: '6px',
-        paddingRight: '6px'
+        paddingLeft: 'max(6px, env(safe-area-inset-left, 0px))',
+        paddingRight: 'max(6px, env(safe-area-inset-right, 0px))'
       }}
     >
       {/* 1. Board Tab */}

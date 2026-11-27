@@ -13,6 +13,7 @@ export const generateDraftSchema = {
   body: {
     type: 'object',
     properties: {
+      ai: { type: 'object', additionalProperties: true },
       tone: {
         type: 'string',
         enum: ['polite_nudge', 'value_add', 'polite_breakup'],

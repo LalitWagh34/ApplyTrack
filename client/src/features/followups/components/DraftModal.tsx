@@ -66,6 +66,7 @@ export const DraftModal: React.FC<DraftModalProps> = ({
   const [copiedType, setCopiedType] = useState<'all' | 'body' | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [generationNotice, setGenerationNotice] = useState<string | null>(null);
 
   // High-quality contextual fallback template by tone
   const getFallbackDraft = (selectedTone: 'polite_nudge' | 'value_add' | 'polite_breakup'): FollowUpDraft => {
@@ -101,6 +102,9 @@ export const DraftModal: React.FC<DraftModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    let current = true;
+    setGenerationNotice(null);
+    setIsLoading(false);
 
     // Immediately set smart template so modal is never empty
     const fallback = getFallbackDraft(tone);
@@ -112,18 +116,20 @@ export const DraftModal: React.FC<DraftModalProps> = ({
         setIsLoading(true);
         try {
           const res = await followupsApi.generateDraft(applicationId, tone);
-          if (res && res.body && res.subject) {
+          if (current && res && res.body && res.subject) {
             setDraft(res);
+            setGenerationNotice(res.aiNotice || null);
           }
-        } catch {
-          // Keep fallback draft already set
+        } catch (error) {
+          if (current) setGenerationNotice(error instanceof Error ? error.message : 'AI generation failed. A basic template is shown.');
         } finally {
-          setIsLoading(false);
+          if (current) setIsLoading(false);
         }
       };
 
       void fetchDraft();
     }
+    return () => { current = false; };
   }, [isOpen, applicationId, tone, companyName, roleTitle]);
 
   if (!isOpen) return null;
@@ -276,13 +282,14 @@ export const DraftModal: React.FC<DraftModalProps> = ({
 
         {/* Draft Content */}
         <div style={{ padding: '14px 20px' }}>
+          {generationNotice && <p role="status" style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginBottom: '12px' }}>{generationNotice} A basic template is available below.</p>}
           {isLoading ? (
             <div style={{ padding: '36px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginBottom: '6px', color: 'var(--accent)' }}>
                 <Zap size={16} />
-                <span style={{ fontWeight: 600 }}>Groq AI Ghostwriter</span>
+                <span style={{ fontWeight: 600 }}>AI draft assistant</span>
               </div>
-              <p>Crafting hyper-personalized follow-up with Llama 3.3...</p>
+              <p>Preparing a draft with your selected AI settings...</p>
             </div>
           ) : draft ? (
             <div
@@ -296,7 +303,9 @@ export const DraftModal: React.FC<DraftModalProps> = ({
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' }}>
                 <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                  Subject: {draft.subject}
+                  <label>Subject<input aria-label="Email subject" value={draft.subject}
+                    onChange={event => setDraft(previous => previous ? { ...previous, subject: event.target.value } : previous)}
+                    style={{ width: '100%', padding: '8px', borderRadius: '6px', background: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-color)' }} /></label>
                 </div>
                 {draft.isAiGenerated && (
                   <span
@@ -313,20 +322,23 @@ export const DraftModal: React.FC<DraftModalProps> = ({
                       border: '1px solid rgba(245, 158, 11, 0.3)'
                     }}
                   >
-                    <Zap size={11} /> Groq Llama 3.3
+                    <Zap size={11} /> AI draft
                   </span>
                 )}
               </div>
-              <div
+              <textarea
+                aria-label="Email body"
+                value={draft.body}
+                onChange={event => setDraft(previous => previous ? { ...previous, body: event.target.value } : previous)}
                 style={{
+                  width: '100%', minHeight: '180px', maxHeight: '35vh', resize: 'vertical',
+                  padding: '10px', border: '1px solid var(--border-color)', borderRadius: '6px', background: 'var(--bg-surface)',
                   color: 'var(--text-secondary)',
                   whiteSpace: 'pre-line',
                   lineHeight: '1.6',
                   fontFamily: 'inherit'
                 }}
-              >
-                {draft.body}
-              </div>
+              />
             </div>
           ) : null}
         </div>

@@ -6,6 +6,7 @@ import fp from 'fastify-plugin';
 import { FastifyInstance } from 'fastify';
 import Redis, { RedisOptions } from 'ioredis';
 import { env } from '../config/env.js';
+import { redisCache } from '../services/redis-cache.service.js';
 
 async function redisPlugin(fastify: FastifyInstance): Promise<void> {
   let redis: Redis;
@@ -50,11 +51,13 @@ async function redisPlugin(fastify: FastifyInstance): Promise<void> {
   }
 
   fastify.decorate('redis', redis);
+  redisCache.useClient(redis);
 
   // Clean shutdown hook
   fastify.addHook('onClose', async (server) => {
     server.log.info('Closing Redis connection...');
-    await redis.quit();
+    if (redis.status === 'ready') await redis.quit();
+    else redis.disconnect();
     server.log.info('Redis connection closed.');
   });
 }

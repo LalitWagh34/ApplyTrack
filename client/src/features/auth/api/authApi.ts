@@ -3,6 +3,22 @@
  */
 import { User } from '../types/auth.types.js';
 import { API_ENDPOINTS } from '../../../config/api.config.js';
+import { applicationsCache } from '../../applications/cache/applicationsCache.js';
+import { aiSettings } from '../../ai/aiSettings.js';
+
+let pendingProfile: { token: string; generation: number | undefined; request: Promise<User | null> } | null = null;
+
+export function getCachedSessionUser(): User | null {
+  const session = applicationsCache.getSession();
+  if (!session) return null;
+  try {
+    const raw = localStorage.getItem('applytrack_user');
+    const cached = raw ? JSON.parse(raw) as Partial<User> | null : null;
+    return cached?.id === session.userId && typeof cached.email === 'string' ? cached as User : null;
+  } catch {
+    return null;
+  }
+}
 
 function getAuthHeaders(): HeadersInit {
   const token = localStorage.getItem('applytrack_token');
@@ -36,54 +52,75 @@ export const authApi = {
     return json.data.token;
   },
 
-  async getMe(): Promise<User | null> {
+  getMe(): Promise<User | null> {
     const token = localStorage.getItem('applytrack_token');
+    const session = applicationsCache.getSession();
     if (!token) {
       localStorage.removeItem('applytrack_user');
-      return null;
+      applicationsCache.clear();
+      return Promise.resolve(null);
     }
 
-    try {
-      const res = await fetch(API_ENDPOINTS.AUTH.ME, {
-        headers: getAuthHeaders()
-      });
+    if (pendingProfile?.token === token && pendingProfile.generation === session?.generation) {
+      return pendingProfile.request;
+    }
 
-      if (res.status === 401) {
-        // Token is genuinely expired or invalidated by server
-        localStorage.removeItem('applytrack_token');
-        localStorage.removeItem('applytrack_user');
+    const request = (async (): Promise<User | null> => {
+      try {
+        const res = await fetch(API_ENDPOINTS.AUTH.ME, {
+          headers: getAuthHeaders(),
+          cache: 'no-store'
+        });
+        if (localStorage.getItem('applytrack_token') !== token
+          || (session && !applicationsCache.isSameSession(session))) return null;
+
+        if (res.status === 401) {
+          // Token is genuinely expired or invalidated by server
+          localStorage.removeItem('applytrack_token');
+          localStorage.removeItem('applytrack_user');
+          applicationsCache.clear();
+          return null;
+        }
+
+        if (!res.ok) {
+          // Server cold-start (502/503/504) or temporary failure - keep session intact
+          return getCachedSessionUser();
+        }
+
+        const json = await res.json() as { data?: User };
+        if (localStorage.getItem('applytrack_token') !== token
+          || (session && !applicationsCache.isSameSession(session))) return null;
+        if (json.data && json.data.id === session?.userId) {
+          try {
+            localStorage.setItem('applytrack_user', JSON.stringify(json.data));
+          } catch {
+            // A full browser cache must not discard a successful profile response.
+          }
+          return json.data;
+        }
         return null;
+      } catch {
+        // Network drop or Render waking up - preserve cached user so user is not kicked out
+        return localStorage.getItem('applytrack_token') === token
+          && (!session || applicationsCache.isSameSession(session)) ? getCachedSessionUser() : null;
       }
-
-      if (!res.ok) {
-        // Server cold-start (502/503/504) or temporary failure - keep session intact
-        const cached = localStorage.getItem('applytrack_user');
-        return cached ? JSON.parse(cached) : null;
-      }
-
-      const json = await res.json();
-      if (json.data) {
-        localStorage.setItem('applytrack_user', JSON.stringify(json.data));
-        return json.data;
-      }
-      return null;
-    } catch {
-      // Network drop or Render waking up - preserve cached user so user is not kicked out
-      const cached = localStorage.getItem('applytrack_user');
-      return cached ? JSON.parse(cached) : null;
-    }
+    })().finally(() => {
+      if (pendingProfile?.request === request) pendingProfile = null;
+    });
+    pendingProfile = { token, generation: session?.generation, request };
+    return request;
   },
 
   async logout(): Promise<void> {
-    try {
-      await fetch(API_ENDPOINTS.AUTH.LOGOUT, {
-        method: 'POST',
-        headers: getAuthHeaders()
-      });
-    } finally {
-      localStorage.removeItem('applytrack_token');
-      localStorage.removeItem('applytrack_user');
-    }
+    const headers = getAuthHeaders();
+    pendingProfile = null;
+    aiSettings.lock();
+    // Clear locally before awaiting the server, so in-flight responses cannot
+    // restore a signed-out account's profile or application cache.
+    localStorage.removeItem('applytrack_token');
+    localStorage.removeItem('applytrack_user');
+    applicationsCache.clear();
+    await fetch(API_ENDPOINTS.AUTH.LOGOUT, { method: 'POST', headers }).catch(() => {});
   }
 };
 

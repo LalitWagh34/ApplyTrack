@@ -5,9 +5,16 @@
  */
 import { Worker } from 'bullmq';
 import { prisma, ApplicationStatus } from '@applytrack/database';
-import { QUEUE_NAMES, redisConnectionOptions } from '../config/bullmq.js';
+import { QUEUE_NAMES, queueConnection, followUpQueue } from '../config/bullmq.js';
+import { startQueueWorker } from './worker-lifecycle.js';
 
-export function initFollowUpCronWorker(): Worker {
+export function initFollowUpCronWorker(): { close: () => Promise<void> } {
+  return startQueueWorker(followUpQueue, createFollowUpCronWorker, 12 * 60 * 60 * 1000, error => {
+    console.error('[Follow-Up Radar] Maintenance worker error:', error);
+  });
+}
+
+function createFollowUpCronWorker(): Worker {
   const worker = new Worker(
     QUEUE_NAMES.FOLLOW_UP,
     async () => {
@@ -92,11 +99,12 @@ export function initFollowUpCronWorker(): Worker {
       };
     },
     {
-      connection: redisConnectionOptions,
+      connection: queueConnection,
       concurrency: 1
     }
   );
 
+  worker.on('error', error => console.error('[Follow-Up Radar] Worker error:', error));
   return worker;
 }
 

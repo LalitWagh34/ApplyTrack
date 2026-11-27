@@ -56,7 +56,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { theme, toggleTheme } = useTheme();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const hasActiveGmailWatch = isGmailWatchActive(user);
-  const needsGmailReconnect = Boolean(user?.hasGoogleLinked && !hasActiveGmailWatch);
+  const automaticTrackingInactive = Boolean(user?.hasGoogleLinked && !hasActiveGmailWatch);
 
   const views: Array<{ id: ActiveNavView; label: string; icon: React.ElementType; badge?: number }> = [
     { id: 'board', label: 'Board', icon: Trello },
@@ -67,6 +67,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header
+      className="app-topbar"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderBottom: '1px solid var(--border-color)',
@@ -81,7 +82,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       }}
     >
       {/* 1. Mobile Brand Indicator (Visible <= 768px) */}
-      <div className="mobile-only" style={{ alignItems: 'center', gap: '8px' }}>
+      <div className="mobile-only app-topbar-brand" style={{ alignItems: 'center', gap: '8px' }}>
         <div
           style={{
             width: '28px',
@@ -159,7 +160,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       </div>
 
       {/* 3. Controls: Search, Theme Toggle, Sync Gmail, Action Button */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+      <div className="app-topbar-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         {/* Search Bar (Desktop / Tablet) */}
         <div
           className="desktop-only"
@@ -222,9 +223,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Sync Gmail Button */}
         <button
-          onClick={user?.hasGoogleLinked && !needsGmailReconnect ? onSyncGmail : onOpenLogin}
+          onClick={user?.hasGoogleLinked ? onSyncGmail : onOpenLogin}
           disabled={isSyncing}
-          title={needsGmailReconnect ? 'Reconnect Gmail to restore automatic tracking' : user?.hasGoogleLinked ? 'Scan Gmail for new applications' : 'Connect Google account'}
+          title={automaticTrackingInactive ? 'Scan Gmail manually; automatic tracking is inactive' : user?.hasGoogleLinked ? 'Scan Gmail for new applications' : 'Connect Google account'}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -245,11 +246,11 @@ export const Navbar: React.FC<NavbarProps> = ({
           <RotateCw
             size={13}
             style={{
-              color: needsGmailReconnect ? 'var(--stage-oa)' : user?.hasGoogleLinked ? 'var(--stage-offer)' : 'var(--text-muted)',
+              color: automaticTrackingInactive ? 'var(--stage-oa)' : user?.hasGoogleLinked ? 'var(--stage-offer)' : 'var(--text-muted)',
               animation: isSyncing ? 'spin 1s linear infinite' : 'none'
             }}
           />
-          <span className="desktop-only">{isSyncing ? 'Syncing...' : needsGmailReconnect ? 'Reconnect Gmail' : user?.hasGoogleLinked ? 'Sync Gmail' : 'Connect Gmail'}</span>
+          <span className="desktop-only">{isSyncing ? 'Syncing...' : user?.hasGoogleLinked ? 'Sync Gmail' : 'Connect Gmail'}</span>
           <span className="mobile-only">{isSyncing ? '...' : 'Sync'}</span>
         </button>
 
@@ -284,6 +285,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div style={{ position: 'relative' }}>
             <button
               onClick={() => setIsDropdownOpen((prev) => !prev)}
+              aria-expanded={isDropdownOpen}
               title={`${user.fullName || user.email} • Click for account options`}
               style={{
                 display: 'flex',

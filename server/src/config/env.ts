@@ -25,6 +25,7 @@ const envSchema = z.object({
   REDIS_HOST: z.string().default('127.0.0.1'),
   REDIS_PORT: z.coerce.number().default(6379),
   REDIS_PASSWORD: z.string().optional().default(''),
+  WORKERS_ENABLED: z.enum(['true', 'false']).optional(),
 
   // JWT
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
@@ -63,7 +64,12 @@ const envSchema = z.object({
       message: 'GOOGLE_PUBSUB_VERIFICATION_TOKEN is required in production'
     });
   }
-});
+}).transform(value => ({
+  ...value,
+  WORKERS_ENABLED: value.WORKERS_ENABLED === undefined
+    ? value.NODE_ENV === 'production'
+    : value.WORKERS_ENABLED === 'true'
+}));
 
 export type EnvConfig = z.infer<typeof envSchema>;
 

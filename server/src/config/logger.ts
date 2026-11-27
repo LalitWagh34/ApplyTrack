@@ -15,7 +15,8 @@ const redactionConfig = {
     'accessToken',
     'refreshToken',
     'encryptedGoogleToken',
-    'encryptedGithubToken'
+    'encryptedGithubToken',
+    'apiKey', 'req.body.apiKey', 'req.body.ai.apiKey'
   ],
   censor: '[REDACTED]'
 };

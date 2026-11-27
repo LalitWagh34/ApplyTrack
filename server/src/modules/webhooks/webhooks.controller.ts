@@ -35,6 +35,7 @@ export class WebhooksController {
     // 4. Dispatch async processing job to BullMQ
     try {
       await webhooksService.dispatchGmailSyncJob(decoded.data);
+      request.server.wakeGmailWorker();
       request.log.info(
         { email: decoded.data.emailAddress, historyId: decoded.data.historyId },
         'Gmail sync job dispatched to BullMQ.'

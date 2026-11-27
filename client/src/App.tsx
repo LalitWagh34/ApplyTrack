@@ -3,12 +3,11 @@
  * Linear / Meta + Cal AI Hybrid Desktop Workspace
  * Dual Theme (Light & Dark) • Midnight Slate • Zero AI-Slop Purple
  */
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ThemeProvider } from './context/ThemeContext.js';
 import { Sidebar, ActiveNavView } from './components/Sidebar.js';
 import { Navbar } from './components/Navbar.js';
 import { MobileBottomNav } from './components/MobileBottomNav.js';
-import { GmailSyncStatus } from './components/GmailSyncStatus.js';
 
 import { KanbanBoard } from './features/kanban/components/KanbanBoard.js';
 import { ApplicationsListView } from './features/applications/components/ApplicationsListView.js';
@@ -27,7 +26,8 @@ import { TermsOfServicePage } from './pages/TermsOfServicePage.js';
 
 import { applicationsApi } from './features/applications/api/applicationsApi.js';
 import { followupsApi } from './features/followups/api/followupsApi.js';
-import { authApi } from './features/auth/api/authApi.js';
+import { authApi, getCachedSessionUser } from './features/auth/api/authApi.js';
+import { applicationsCache } from './features/applications/cache/applicationsCache.js';
 
 import { Application, ApplicationStatus } from './features/applications/types/application.types.js';
 import { PendingFollowUp } from './features/followups/types/followup.types.js';
@@ -35,14 +35,12 @@ import { User } from './features/auth/types/auth.types.js';
 import { Filter, ArrowUpDown } from 'lucide-react';
 
 export function AppContent() {
+  const loginParams = new URLSearchParams(window.location.search);
+  const returningFromLogin = loginParams.has('auth_code') || loginParams.has('token');
   const [applications, setApplications] = useState<Application[]>(() => {
-    try {
-      const saved = localStorage.getItem('applytrack_applications');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
+    return returningFromLogin ? [] : applicationsCache.read()?.applications ?? [];
   });
+  const applicationOwner = useRef(applicationsCache.getSession()?.userId ?? null);
   const [pendingFollowUps, setPendingFollowUps] = useState<PendingFollowUp[]>([]);
   const [activeView, setActiveView] = useState<ActiveNavView>('board');
   const [searchQuery, setSearchQuery] = useState('');
@@ -51,18 +49,54 @@ export function AppContent() {
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isProfilePage, setIsProfilePage] = useState(() =>
+    window.location.pathname.toLowerCase().replace(/\/+$/, '') === '/profile'
+  );
+  const profileReturnScroll = useRef(0);
   const [shareInitialData, setShareInitialData] = useState<AddApplicationModalInitialData | null>(null);
-  const [user, setUser] = useState<User | null>(() => {
-    try {
-      const saved = localStorage.getItem('applytrack_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [user, setUser] = useState<User | null>(() => returningFromLogin ? null : getCachedSessionUser());
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastManualSyncAt, setLastManualSyncAt] = useState<string | null>(null);
   const [gmailSyncError, setGmailSyncError] = useState<string | null>(null);
+  const [gmailWatchWarning, setGmailWatchWarning] = useState<string | null>(null);
+
+  const openProfile = useCallback(() => {
+    if (window.matchMedia('(max-width: 768px)').matches) {
+      const historyState = window.history.state as Record<string, unknown> | null;
+      profileReturnScroll.current = window.scrollY;
+      window.history.pushState({ ...historyState, applyTrackProfile: true }, '', '/profile');
+      setIsProfileOpen(false);
+      setIsProfilePage(true);
+      window.scrollTo(0, 0);
+    } else {
+      setIsProfileOpen(true);
+    }
+  }, []);
+
+  const closeProfilePage = useCallback(() => {
+    const historyState = window.history.state as { applyTrackProfile?: boolean } | null;
+    if (historyState?.applyTrackProfile === true) {
+      window.history.back();
+    } else {
+      // A direct visit or refresh must have a useful Back destination too.
+      window.history.replaceState(historyState, '', '/');
+      setIsProfilePage(false);
+      window.scrollTo(0, 0);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const profilePage = window.location.pathname.toLowerCase().replace(/\/+$/, '') === '/profile';
+      setIsProfilePage(profilePage);
+      setIsProfileOpen(false);
+      window.requestAnimationFrame(() => {
+        window.scrollTo(0, profilePage ? 0 : profileReturnScroll.current);
+      });
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   const handleSyncGmail = async () => {
     setIsSyncing(true);
@@ -105,10 +139,17 @@ export function AppContent() {
     role: ''
   });
 
+  useEffect(() => {
+    // Application details from the previous account must not survive a switch.
+    setSelectedApp(null);
+    setDraftModalData(previous => ({ ...previous, isOpen: false }));
+  }, [user?.id]);
+
   // Fetch applications & user profile from backend
   const fetchData = useCallback(async () => {
-    const hasToken = Boolean(localStorage.getItem('applytrack_token'));
-    if (!hasToken) {
+    const token = localStorage.getItem('applytrack_token');
+    const session = applicationsCache.getSession();
+    if (!token) {
       setUser(null);
       setApplications([]);
       setPendingFollowUps([]);
@@ -117,12 +158,26 @@ export function AppContent() {
 
     try {
       const currentUser = await authApi.getMe();
-      if (currentUser) {
+      if (localStorage.getItem('applytrack_token') !== token) {
+        if (!localStorage.getItem('applytrack_token')) {
+          setUser(null);
+          setApplications([]);
+          setPendingFollowUps([]);
+        }
+        return;
+      }
+      if (currentUser && currentUser.id === session?.userId && applicationsCache.isSameSession(session)) {
+        if (applicationOwner.current !== currentUser.id) {
+          applicationOwner.current = currentUser.id;
+          setApplications(applicationsCache.read()?.applications ?? []);
+          setPendingFollowUps([]);
+        }
         setUser(currentUser);
         const [appsRes, followupsRes] = await Promise.allSettled([
           applicationsApi.list(),
           followupsApi.getPending()
         ]);
+        if (!applicationsCache.isSameSession(session)) return;
         if (appsRes.status === 'fulfilled' && appsRes.value?.applications) {
           setApplications(appsRes.value.applications);
         }
@@ -153,12 +208,21 @@ export function AppContent() {
     const token = params.get('token');
     const authCode = params.get('auth_code');
     const authError = params.get('error');
+    if (params.get('gmail_watch') === 'failed') {
+      setGmailWatchWarning('Gmail connected, but automatic tracking could not be started. You can still sync manually.');
+    }
 
     if (authError) {
       alert(`Authentication Error: ${decodeURIComponent(authError)}`);
       window.history.replaceState({}, document.title, window.location.pathname);
     } else if (authCode) {
       window.history.replaceState({}, document.title, window.location.pathname);
+      applicationsCache.clear();
+      localStorage.removeItem('applytrack_token');
+      localStorage.removeItem('applytrack_user');
+      setUser(null);
+      setApplications([]);
+      setPendingFollowUps([]);
       void authApi.exchangeCode(authCode)
         .then((exchangedToken) => {
           localStorage.setItem('applytrack_token', exchangedToken);
@@ -169,6 +233,11 @@ export function AppContent() {
         });
     } else if (token) {
       // Transitional compatibility for callbacks from a previously deployed backend.
+      applicationsCache.clear();
+      localStorage.removeItem('applytrack_user');
+      setUser(null);
+      setApplications([]);
+      setPendingFollowUps([]);
       localStorage.setItem('applytrack_token', token);
       window.history.replaceState({}, document.title, window.location.pathname);
       void fetchData();
@@ -213,16 +282,37 @@ export function AppContent() {
     void fetchData();
   }, [fetchData]);
 
+  useEffect(() => {
+    const handleAccountChange = (event: StorageEvent) => {
+      if (event.key !== 'applytrack_token' && event.key !== null) return;
+      applicationOwner.current = applicationsCache.getSession()?.userId ?? null;
+      setApplications(applicationsCache.read()?.applications ?? []);
+      setUser(getCachedSessionUser());
+      setPendingFollowUps([]);
+      void fetchData();
+    };
+    window.addEventListener('storage', handleAccountChange);
+    return () => window.removeEventListener('storage', handleAccountChange);
+  }, [fetchData]);
+
   // Handle Drag-and-Drop Column Shifts (Optimistic UI)
   const handleStatusChange = async (appId: string, newStatus: ApplicationStatus) => {
+    const session = applicationsCache.getSession();
     setApplications((prev) =>
       prev.map((app) => (app.id === appId ? { ...app, status: newStatus } : app))
     );
 
     try {
-      await applicationsApi.updateStatus(appId, newStatus);
+      const updated = await applicationsApi.updateStatus(appId, newStatus);
+      if (applicationsCache.isSameSession(session)) {
+        setApplications(prev => prev.map(application => application.id === appId ? updated : application));
+      }
     } catch {
-      // Optimistic recovery handled gracefully
+      if (applicationsCache.isSameSession(session)) {
+        const cached = applicationsCache.read();
+        if (cached) setApplications(cached.applications);
+        void fetchData();
+      }
     }
   };
 
@@ -293,6 +383,49 @@ export function AppContent() {
     });
   }, [applications, searchQuery, selectedPriority]);
 
+  const profileSettings = (
+    <ProfilePopover
+      isOpen={isProfilePage || isProfileOpen}
+      presentation={isProfilePage ? 'page' : 'modal'}
+      onClose={isProfilePage ? closeProfilePage : () => setIsProfileOpen(false)}
+      user={user}
+      onLogout={() => {
+        void authApi.logout();
+        setUser(null);
+        setApplications([]);
+        setPendingFollowUps([]);
+        setIsProfileOpen(false);
+        if (isProfilePage) closeProfilePage();
+      }}
+      onProfileUpdated={setUser}
+      applications={applications}
+      gmailSync={{
+        isSyncing,
+        lastManualSyncAt,
+        error: gmailSyncError || gmailWatchWarning,
+        onConnect: () => { window.location.href = authApi.getGoogleAuthUrl(); },
+        onSync: handleSyncGmail
+      }}
+    />
+  );
+
+  if (isProfilePage) {
+    return (
+      <>
+        {profileSettings}
+        {!user && (
+          <main className="profile-page-empty">
+            <button type="button" className="profile-page-back" onClick={closeProfilePage}>Back</button>
+            <h1>Profile & Settings</h1>
+            <p>Sign in to manage your profile and job search settings.</p>
+            <button type="button" className="profile-page-login" onClick={() => setIsLoginModalOpen(true)}>Sign in</button>
+          </main>
+        )}
+        <LoginModal isOpen={isLoginModalOpen} onClose={() => setIsLoginModalOpen(false)} />
+      </>
+    );
+  }
+
   return (
     <div style={{ display: 'flex', minHeight: '100vh', backgroundColor: 'var(--bg-app)' }}>
       {/* 1. Left Sidebar Navigation (Image 1 Style) */}
@@ -308,11 +441,10 @@ export function AppContent() {
           setUser(null);
           setApplications([]);
           setPendingFollowUps([]);
-          localStorage.removeItem('applytrack_applications');
         }}
         selectedPriority={selectedPriority}
         setSelectedPriority={setSelectedPriority}
-        onOpenProfile={() => setIsProfileOpen(true)}
+        onOpenProfile={openProfile}
       />
 
       {/* 2. Main Workspace Layout */}
@@ -333,23 +465,20 @@ export function AppContent() {
             setUser(null);
             setApplications([]);
             setPendingFollowUps([]);
-            localStorage.removeItem('applytrack_applications');
           }}
           onSyncGmail={handleSyncGmail}
           isSyncing={isSyncing}
-          onOpenProfile={() => setIsProfileOpen(true)}
+          onOpenProfile={openProfile}
         />
 
         {/* View Content */}
         <main className="has-mobile-bottom-nav" style={{ flex: 1 }}>
-          <GmailSyncStatus
-            user={user}
-            isSyncing={isSyncing}
-            lastManualSyncAt={lastManualSyncAt}
-            error={gmailSyncError}
-            onConnect={() => setIsLoginModalOpen(true)}
-            onSync={handleSyncGmail}
-          />
+          {gmailSyncError && (
+            <div role="alert" className="workspace-sync-error">
+              <span>{gmailSyncError}</span>
+              <button type="button" onClick={openProfile}>View profile settings</button>
+            </div>
+          )}
           {/* VIEW 1: KANBAN BOARD */}
           {activeView === 'board' && (
             <div>
@@ -396,20 +525,6 @@ export function AppContent() {
                 </div>
               </div>
 
-              <ActionFirstDashboard
-                applications={applications}
-                onReviewFollowUps={() => setActiveView('radar')}
-                onOpenPipeline={() => setActiveView('board')}
-                onAddApplication={() => setIsNewModalOpen(true)}
-              />
-
-              {/* Overdue Follow-Up Alert Banner */}
-              <FollowUpBanner
-                pendingFollowUps={pendingFollowUps}
-                onOpenRadarView={() => setActiveView('radar')}
-                onOpenDraft={handleOpenDraft}
-              />
-
               {/* Kanban Multi-Column Board */}
               <KanbanBoard
                 applications={filteredApplications}
@@ -443,22 +558,37 @@ export function AppContent() {
 
           {/* VIEW 3: CAL AI STATS & INSIGHTS (DESKTOP ADAPTATION) */}
           {activeView === 'analytics' && (
+            <>
+            <ActionFirstDashboard
+              applications={applications}
+              onReviewFollowUps={() => setActiveView('radar')}
+              onOpenPipeline={() => setActiveView('board')}
+              onAddApplication={() => setIsNewModalOpen(true)}
+            />
             <AnalyticsView
               applications={applications}
               pendingFollowUps={pendingFollowUps}
               onOpenDraft={handleOpenDraft}
               onNavigateToBoard={() => setActiveView('board')}
             />
+            </>
           )}
 
           {/* VIEW 4: FOLLOW-UP RADAR */}
           {activeView === 'radar' && (
+            <>
+            <FollowUpBanner
+              pendingFollowUps={pendingFollowUps}
+              onOpenRadarView={() => setActiveView('radar')}
+              onOpenDraft={handleOpenDraft}
+            />
             <FollowUpRadarView
               pendingFollowUps={pendingFollowUps}
               onOpenDraft={handleOpenDraft}
               onDismiss={handleDismissFollowUp}
               onNavigateToBoard={() => setActiveView('board')}
             />
+            </>
           )}
         </main>
       </div>
@@ -510,22 +640,7 @@ export function AppContent() {
         onClose={() => setIsLoginModalOpen(false)}
       />
 
-      <ProfilePopover
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        user={user}
-        onLogout={() => {
-          void authApi.logout();
-          setUser(null);
-          setApplications([]);
-          setPendingFollowUps([]);
-          setIsProfileOpen(false);
-        }}
-        onProfileUpdated={(updatedUser) => {
-          setUser(updatedUser);
-        }}
-        applications={applications}
-      />
+      {profileSettings}
     </div>
   );
 }

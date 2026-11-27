@@ -11,7 +11,9 @@ export interface PendingFollowUpItem {
   gmailThreadId?: string | null;
 }
 
+import type { AiOptions } from '../../services/ai-provider.service.js';
 export interface GenerateDraftRequest {
+  ai?: AiOptions;
   tone?: 'polite_nudge' | 'value_add' | 'polite_breakup';
 }
 

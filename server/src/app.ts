@@ -13,12 +13,14 @@ import jwtPlugin from './plugins/jwt.plugin.js';
 import pubSubPlugin from './plugins/pubsub.plugin.js';
 import rateLimitPlugin from './plugins/rate-limit.plugin.js';
 import { errorHandler } from './utils/errorHandler.js';
+import { createCachedProbe } from './utils/cached-probe.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
 import { applicationRoutes } from './modules/applications/applications.routes.js';
 import { webhookRoutes } from './modules/webhooks/webhooks.routes.js';
 import { followUpRoutes } from './modules/followups/followups.routes.js';
 import { profileRoutes } from './modules/profile/profile.routes.js';
 import { notificationRoutes } from './modules/notifications/notifications.routes.js';
+import { aiRoutes } from './modules/ai/ai.routes.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -64,8 +66,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(jwtPlugin);
   await app.register(pubSubPlugin);
 
-  // Dependency checks are shared by backward-compatible health and strict readiness endpoints.
-  const getDependencyStatus = async () => {
+  // Only readiness probes query dependencies; liveness never wakes Neon or pings Redis.
+  const getDependencyStatus = createCachedProbe(async () => {
     let dbStatus = 'disconnected';
     let redisStatus = 'disconnected';
 
@@ -88,18 +90,14 @@ export async function buildApp(): Promise<FastifyInstance> {
       database: dbStatus,
       redis: redisStatus
     };
-  };
+  }, 30_000);
 
-  // Existing health response remains available for deployment and client compatibility.
   const healthHandler = async () => {
-    const dependencies = await getDependencyStatus();
-
     return {
       status: 'ok',
       service: 'applytrack-api',
       timestamp: new Date().toISOString(),
-      uptime: process.uptime(),
-      dependencies
+      uptime: process.uptime()
     };
   };
 
@@ -131,6 +129,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(followUpRoutes, { prefix: '/api/v1/followups' });
   await app.register(profileRoutes, { prefix: '/api/v1/profile' });
   await app.register(notificationRoutes, { prefix: '/api/v1/notifications' });
+  await app.register(aiRoutes, { prefix: '/api/v1/ai' });
 
   return app;
 }

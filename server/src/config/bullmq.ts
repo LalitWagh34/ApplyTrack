@@ -3,7 +3,7 @@
  * Supports both local Redis and cloud providers like Upstash over TLS
  */
 import { Queue, QueueOptions } from 'bullmq';
-import { RedisOptions } from 'ioredis';
+import Redis, { RedisOptions } from 'ioredis';
 import { env } from './env.js';
 import {
   createWatchRenewalScheduler,
@@ -53,8 +53,13 @@ export function getRedisOptions(): RedisOptions {
 
 export const redisConnectionOptions = getRedisOptions();
 
+// Keep the command socket (and ioredis script cache) across maintenance runs.
+// Workers create their own dedicated blocking sockets; never share those.
+export const queueConnection = new Redis({ ...redisConnectionOptions, lazyConnect: true });
+queueConnection.on('error', error => console.error('[BullMQ] Redis connection error:', error.message));
+
 const defaultQueueOptions: QueueOptions = {
-  connection: redisConnectionOptions,
+  connection: queueConnection,
   defaultJobOptions: {
     attempts: 3,
     backoff: {

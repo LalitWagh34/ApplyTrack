@@ -32,3 +32,8 @@ export interface Application {
   notes?: string | null;
   timeline?: TimelineEvent[];
 }
+
+export interface ApplicationListResult {
+  applications: Application[];
+  totalCount: number;
+}

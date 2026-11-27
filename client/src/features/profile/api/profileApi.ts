@@ -4,6 +4,7 @@
  */
 import { User } from '../../auth/types/auth.types.js';
 import { API_ENDPOINTS } from '../../../config/api.config.js';
+import { aiSettings } from '../../ai/aiSettings.js';
 
 const API_BASE = API_ENDPOINTS.PROFILE;
 
@@ -45,11 +46,12 @@ export const profileApi = {
   },
 
   async parseResume(fileBase64: string, fileName?: string): Promise<{ fullName?: string; preferences: ProfilePreferences }> {
+    const ai = aiSettings.get();
     const res = await fetch(`${API_BASE}/resume`, {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ fileBase64, fileName })
-    });
+      body: JSON.stringify({ fileBase64, fileName, ai })
+    }).finally(() => { if (ai.mode === 'free') aiSettings.notifyUsageUpdated(); });
     const json = await res.json();
     if (!res.ok) {
       throw new Error(json.message || 'Failed to parse resume');

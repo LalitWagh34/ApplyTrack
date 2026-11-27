@@ -3,8 +3,11 @@
  * In-memory resume text extraction via pdf-parse & Groq AI structuring
  * Updates user.preferences JSONB column with zero disk persistence
  */
-import { prisma } from '@applytrack/database';
+import { prisma, Prisma } from '@applytrack/database';
 import pdf from 'pdf-parse';
+import { z } from 'zod';
+import type { AiOptions } from '../../services/ai-provider.service.js';
+import { generateAiJson } from '../../services/ai-generation.service.js';
 import { UserPreferences, UpdateProfileRequest, ProfileResponse } from './profile.types.js';
 
 export class ProfileService {
@@ -19,7 +22,8 @@ export class ProfileService {
         email: true,
         fullName: true,
         avatarUrl: true,
-        googleId: true,
+        encryptedGoogleToken: true,
+        googleWatchExpiry: true,
         githubId: true,
         preferences: true
       }
@@ -36,14 +40,16 @@ export class ProfileService {
       email: user.email,
       fullName: user.fullName,
       avatarUrl: user.avatarUrl,
-      hasGoogleLinked: Boolean(user.googleId),
+      hasGoogleLinked: Boolean(user.encryptedGoogleToken),
+      googleWatchExpiry: user.googleWatchExpiry,
       hasGithubLinked: Boolean(user.githubId),
       preferences: {
         targetRole: prefs.targetRole || '',
         topSkills: Array.isArray(prefs.topSkills) ? prefs.topSkills : [],
         portfolioLink: prefs.portfolioLink || '',
         topProjects: Array.isArray(prefs.topProjects) ? prefs.topProjects : [],
-        followUpCadenceDays: typeof prefs.followUpCadenceDays === 'number' ? prefs.followUpCadenceDays : 7
+        followUpCadenceDays: typeof prefs.followUpCadenceDays === 'number' ? prefs.followUpCadenceDays : 7,
+        ...(typeof prefs.notificationsEnabled === 'boolean' && { notificationsEnabled: prefs.notificationsEnabled })
       }
     };
   }
@@ -53,7 +59,8 @@ export class ProfileService {
    */
   public async parseResume(
     userId: string,
-    fileBase64: string
+    fileBase64: string,
+    ai?: AiOptions
   ): Promise<{ fullName?: string; preferences: UserPreferences }> {
     // 1. Decode base64 buffer in-memory (No file written to disk)
     const buffer = Buffer.from(fileBase64, 'base64');
@@ -61,9 +68,6 @@ export class ProfileService {
     const resumeText = (pdfData.text || '').slice(0, 8000); // Take first ~8k chars for AI context
 
     // 2. Call Groq AI to extract structured JSON
-    const apiKey = process.env.GROQ_API_KEY;
-    const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
-
     let extracted: {
       fullName?: string;
       targetRole?: string;
@@ -72,7 +76,7 @@ export class ProfileService {
       topProjects?: string[];
     } = {};
 
-    if (apiKey && apiKey.trim() !== '') {
+    if (ai?.mode !== 'template') {
       const systemPrompt = `You are an elite technical recruiter and AI resume parser.
 Analyze the resume text and extract the candidate's core profile into clean JSON.
 
@@ -85,36 +89,12 @@ Output format must be strictly a JSON object with:
 
 Do not wrap with markdown code blocks or add conversational text. Return only valid JSON.`;
 
-      try {
-        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`
-          },
-          body: JSON.stringify({
-            model,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: `Here is the resume content:\n\n${resumeText}` }
-            ],
-            temperature: 0.2,
-            response_format: { type: 'json_object' }
-          })
-        });
-
-        if (response.ok) {
-          const json = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
-          const content = json.choices?.[0]?.message?.content;
-          if (content) {
-            extracted = JSON.parse(content);
-          }
-        } else {
-          console.warn(`[Groq Resume Parser] API error: ${response.status}`);
-        }
-      } catch (err) {
-        console.warn('[Groq Resume Parser] Failed to parse with Groq, falling back to heuristics:', err);
-      }
+      const result = await generateAiJson(userId, ai, systemPrompt, 'Resume content:\n' + resumeText, 1000);
+      extracted = z.object({
+        fullName: z.string().max(200).optional(), targetRole: z.string().max(200).optional(),
+        topSkills: z.array(z.string().max(100)).max(4).optional(), portfolioLink: z.string().max(500).optional(),
+        topProjects: z.array(z.string().max(1000)).max(3).optional()
+      }).parse(result);
     }
 
     // 3. Fallback extraction if Groq key missing
@@ -140,7 +120,7 @@ Do not wrap with markdown code blocks or add conversational text. Return only va
     await prisma.user.update({
       where: { id: userId },
       data: {
-        preferences: updatedPrefs as any,
+        preferences: updatedPrefs as Prisma.InputJsonObject,
         ...(extracted.fullName && !currentUser?.fullName ? { fullName: extracted.fullName } : {})
       }
     });
@@ -173,14 +153,15 @@ Do not wrap with markdown code blocks or add conversational text. Return only va
       data: {
         ...(data.fullName !== undefined && { fullName: data.fullName }),
         ...(data.avatarUrl !== undefined && { avatarUrl: data.avatarUrl }),
-        preferences: updatedPrefs as any
+        preferences: updatedPrefs as Prisma.InputJsonObject
       },
       select: {
         id: true,
         email: true,
         fullName: true,
         avatarUrl: true,
-        googleId: true,
+        encryptedGoogleToken: true,
+        googleWatchExpiry: true,
         githubId: true,
         preferences: true
       }
@@ -191,7 +172,8 @@ Do not wrap with markdown code blocks or add conversational text. Return only va
       email: updatedUser.email,
       fullName: updatedUser.fullName,
       avatarUrl: updatedUser.avatarUrl,
-      hasGoogleLinked: Boolean(updatedUser.googleId),
+      hasGoogleLinked: Boolean(updatedUser.encryptedGoogleToken),
+      googleWatchExpiry: updatedUser.googleWatchExpiry,
       hasGithubLinked: Boolean(updatedUser.githubId),
       preferences: updatedPrefs
     };

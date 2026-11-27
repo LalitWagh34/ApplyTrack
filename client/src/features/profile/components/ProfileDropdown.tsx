@@ -63,7 +63,7 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
         top: 'calc(100% + 8px)',
         right: '0',
         zIndex: 100,
-        width: '310px',
+        width: 'min(310px, calc(100vw - 32px))',
         backgroundColor: 'var(--bg-surface)',
         borderRadius: '18px',
         border: '1px solid var(--border-color)',

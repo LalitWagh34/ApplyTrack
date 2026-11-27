@@ -4,7 +4,6 @@
  */
 import { prisma, ApplicationStatus, PriorityLevel } from '@applytrack/database';
 import { cryptoService } from '../../services/crypto.service.js';
-import { redisCache } from '../../services/redis-cache.service.js';
 import {
   CreateApplicationDTO,
   UpdateApplicationDTO,
@@ -29,19 +28,9 @@ export class ApplicationsService {
   }
 
   /**
-   * Lists all active applications for user with optional status and text filters (with Redis caching)
+   * Lists active applications directly from PostgreSQL; the browser caches its own snapshot.
    */
   public async listApplications(userId: string, filters: ApplicationFilterQuery) {
-    const cacheKey = `cache:apps:${userId}:${filters.status || 'all'}`;
-
-    // 1. Try Redis cache first (only for non-search views to keep RAM lean)
-    if (!filters.search) {
-      const cached = await redisCache.get<{ applications: any[]; totalCount: number }>(cacheKey);
-      if (cached) {
-        return cached;
-      }
-    }
-
     const whereClause: {
       userId: string;
       isArchived: boolean;
@@ -87,11 +76,6 @@ export class ApplicationsService {
       applications,
       totalCount: filters.search ? applications.length : totalCount
     };
-
-    // 2. Populate Redis cache with 3-minute TTL
-    if (!filters.search) {
-      void redisCache.set(cacheKey, result, 180);
-    }
 
     return result;
   }
@@ -161,8 +145,6 @@ export class ApplicationsService {
       }
     });
 
-    void redisCache.invalidateUserApps(userId);
-
     return this.decryptApplication(application);
   }
 
@@ -208,8 +190,6 @@ export class ApplicationsService {
       }
     });
 
-    void redisCache.invalidateUserApps(userId);
-
     return this.decryptApplication(updated);
   }
 
@@ -243,8 +223,6 @@ export class ApplicationsService {
       data: updateData
     });
 
-    void redisCache.invalidateUserApps(userId);
-
     return this.decryptApplication(updated);
   }
 
@@ -273,8 +251,6 @@ export class ApplicationsService {
       }
     });
 
-    void redisCache.invalidateUserApps(userId);
-
     return { archived: true, id: applicationId };
   }
 
@@ -296,8 +272,6 @@ export class ApplicationsService {
         isArchived: true
       }
     });
-
-    void redisCache.invalidateUserApps(userId);
 
     return { count: result.count };
   }

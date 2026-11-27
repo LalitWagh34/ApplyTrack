@@ -20,7 +20,7 @@
 | :--- | :--- | :--- | :--- |
 | **Frontend PWA** | Vercel | [https://apply-track-1h5z.vercel.app](https://apply-track-1h5z.vercel.app) | ![Status](https://img.shields.io/badge/Status-Live-success) |
 | **Backend REST API** | Render | [https://applytrack-580j.onrender.com](https://applytrack-580j.onrender.com) | ![Status](https://img.shields.io/badge/Status-Live-success) |
-| **API Health Check** | Render | [https://applytrack-580j.onrender.com/health](https://applytrack-580j.onrender.com/health) | `{"status":"ok", "dependencies":{"database":"connected","redis":"connected"}}` |
+| **API Health Check** | Render | [https://applytrack-580j.onrender.com/health](https://applytrack-580j.onrender.com/health) | `{"status":"ok"}` (liveness; use `/ready` for dependencies) |
 | **Pub/Sub Push Webhook** | Google Cloud | `POST /api/v1/webhooks/google-pubsub?token=<TOKEN>` | HMAC Timing-Safe Verification |
 
 ---
@@ -109,7 +109,7 @@ flowchart TB
 | **Mobile & PWA** | Web App Manifest, Service Worker | Offline caching, installable home screen icon, Android Web Share Target API |
 | **Backend API** | Fastify 4, Node.js 24 | High throughput, modular plugins, strict Zod schema validation, Helmet security |
 | **Database** | PostgreSQL (Neon Serverless) | Prisma 5 ORM, soft-delete pattern (`isArchived`), foreign key cascade protection |
-| **Queue & Cache** | BullMQ 5 + Upstash Redis | Message deduplication (SETNX), 60s mutex locks, cron jobs, async mailbox delta ingest |
+| **Queue & Coordination** | BullMQ 5 + Upstash Redis | Message deduplication (SETNX), 60s mutex locks, cron jobs, async mailbox delta ingest |
 | **AI Ghostwriter** | Groq SDK (`llama-3.3-70b-versatile`) | Ultra-fast inference (<500ms) for resume parsing & follow-up draft generation |
 | **Security** | Node Crypto (AES-256-GCM) | User OAuth refresh tokens and applicant company notes encrypted at rest |
 | **Notifications** | Web Push (VAPID) | Cross-platform actionable browser push notifications without proprietary SDKs |
@@ -236,6 +236,7 @@ Create `.env` in `server/` by copying `server/.env.example`:
 | `CLIENT_URL` | Yes | Frontend application origin for CORS & OAuth redirects | `https://apply-track-1h5z.vercel.app` |
 | `DATABASE_URL` | Yes | PostgreSQL connection URI (Neon Serverless with SSL) | `postgresql://user:pass@host/db?sslmode=require` |
 | `REDIS_URL` | Yes | Redis connection string (Upstash over rediss://) | `rediss://default:token@host:6379` |
+| `WORKERS_ENABLED` | Optional | Background workers: defaults to `false` in development/test and `true` in production. Set explicitly to override. | `true` or `false` |
 | `JWT_SECRET` | Yes | Minimum 32-character secret for signing JWT bearer tokens | `c63fae6750c53234c2529ba5fa2abf8f...` |
 | `TOKEN_ENCRYPTION_KEY` | Yes | 64-character hex string (32 bytes) for AES-256-GCM cipher | `cb929623c9f46a6505f5eecded14c479...` |
 | `GOOGLE_CLIENT_ID` | Yes | Google Cloud OAuth 2.0 Web Client ID | `123456789-abc.apps.googleusercontent.com` |
@@ -256,6 +257,79 @@ In `client/.env`:
 ```env
 VITE_BACKEND_URL=https://applytrack-580j.onrender.com/api/v1
 ```
+
+Background workers are disabled by default during local development. Set `WORKERS_ENABLED=true`
+in `server/.env` to process Gmail webhook jobs and run maintenance. With workers disabled,
+webhook jobs remain queued for an enabled worker and manual Gmail sync stays available.
+Production enables workers by default; `WORKERS_ENABLED=false` explicitly disables them there too.
+
+Manual Gmail sync requires a linked Google account, independently of automatic tracking's watch
+expiry. Google login waits for watch setup before redirecting back, so the next profile request
+reflects the saved watch status. Watch setup failures preserve login and show an automatic-tracking
+warning; they do not force another login before manual sync.
+
+The Board focuses on application cards and filters. Dashboard summaries live in Analytics,
+follow-up alerts live in Radar, and Gmail connection/tracking status lives in Profile's Connections
+section. Profile separates personal details, connections, draft context, notifications and CSV export;
+switching sections retains unsaved form fields. Manual Sync remains available in the top bar.
+
+AI settings are under Profile → Draft context. Choose the shared Groq allowance, BYOK, or
+templates only. The default allowance is three AI requests per user per UTC day across drafts
+and resume parsing. `AI_DAILY_USER_LIMIT` changes that limit; `AI_DAILY_GLOBAL_TOKEN_BUDGET`
+defaults to 50,000 conservative token reservations per UTC day across all users. A reservation
+includes input bytes, an output ceiling and overhead, so it is deliberately stricter than billed
+token usage. Failed provider attempts retain their reservation and are never retried automatically.
+Budget reservations are atomic PostgreSQL transactions, shared across server instances. Apply the
+additive `20261127010000_ai_usage_budget` migration before enabling shared AI; a missing table or
+failed budget check blocks provider calls. Setting the global budget to zero disables shared AI.
+
+BYOK supports OpenAI, Anthropic, Gemini, Groq, and OpenAI-compatible chat-completion APIs.
+Enter the provider's exact model ID; model availability and charges depend on that provider.
+Custom endpoints require public HTTPS DNS addresses on port 443; redirects are rejected and
+validated addresses are pinned to the TLS request. Requests have time and response-size limits.
+Your own key passes through the backend for a request and is not stored in the database, queues
+or logs. A BYOK failure never falls back to the application key. Draft subjects and bodies remain
+editable, and AI failures are displayed alongside a basic template.
+
+BYOK keys stay in tab memory by default. Optionally save an account-scoped AES-256-GCM vault
+on this device, encrypted with a separate passphrase using PBKDF2-SHA-256 (600,000 iterations).
+The passphrase and derived key are not persisted. Reloading a BYOK session selects templates
+until the key is unlocked or configured again; choosing shared AI requires an explicit setting.
+Lock and logout discard the in-memory credential. Forget removes the current account's vault.
+Encryption does not protect unlocked credentials from malicious scripts. No AI task introduces
+Redis polling; usage refreshes when the AI settings panel opens or a shared generation finishes.
+
+Application lists are read directly from PostgreSQL and cached in the browser under an
+account-specific localStorage key. The cached snapshot appears immediately while a fresh
+list loads in the background. Successful edits update the snapshot, Gmail sync refreshes it,
+and logout clears application caches. Redis is no longer used to cache application lists
+or invalidate them after edits; it still provides sync locks and the other queue/security functions.
+
+For Neon, database URLs use `connect_timeout=15` for establishing connections and
+`pool_timeout=30` for waiting for a connection from Prisma's pool. These are separate
+timeouts. Gmail database operations share a two-operation limit per backend process;
+manual syncs, watch updates and email ingestion use the same limit. Google HTTP calls
+stay outside that limit. Simultaneous browser profile refreshes share one request for
+the current login session. The configured database connection limit is not increased.
+
+Gmail ingest workers start after a webhook successfully queues work and close gracefully when
+drained. A five-minute recovery check discovers interrupted jobs or jobs queued by another
+instance. Watch-renewal and follow-up queues use a 12-hour fallback check. Known delayed jobs,
+including retries and scheduled reminders, set an earlier local timer for their due time;
+they do not require a continuously running worker. A post-drain inspection schedules the next
+retry. New maintenance jobs added by another process may wait for the fallback check.
+Workers that drain without completing or failing a job use exponential restart backoff
+(30 seconds to five minutes). This prevents a stale or externally owned active job from
+causing a rapid close/recreate loop. Webhook wakes coalesce during that backoff; real job
+completion or failure resets it.
+The existing daily watch-renewal schedule is retained; watch renewal targets subscriptions
+expiring within 48 hours. This change does not add a follow-up reminder schedule where none exists.
+Queue and worker commands share one Redis connection to reuse Lua scripts, while blocking
+commands use dedicated connections. `/health` and `/api/v1/health` report process liveness
+without querying PostgreSQL or Redis. `/ready` and `/api/v1/ready` check both dependencies,
+with results cached for 30 seconds. `npm start` rebuilds the server before starting so stale
+compiled workers are not accidentally launched. Active jobs, security checks, readiness probes,
+recovery scans, restarts and additional backend instances still use Redis.
 
 ---
 

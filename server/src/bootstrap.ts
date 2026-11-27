@@ -5,11 +5,10 @@
 import { FastifyInstance } from 'fastify';
 import { env } from './config/env.js';
 import { buildApp } from './app.js';
-import { allQueues, followUpQueue, scheduleDailyWatchRenewal } from './config/bullmq.js';
+import { allQueues, queueConnection, scheduleDailyWatchRenewal } from './config/bullmq.js';
 import { initEmailIngestWorker } from './queues/email-ingest.worker.js';
 import { initWatchRenewalWorker } from './queues/watch-renewal.worker.js';
 import { initFollowUpCronWorker } from './queues/followup-cron.worker.js';
-import { hasFollowUpWork } from './queues/worker-lifecycle.js';
 
 let serverInstance: FastifyInstance | null = null;
 
@@ -17,26 +16,50 @@ export async function bootstrap(): Promise<FastifyInstance> {
   const app = await buildApp();
   serverInstance = app;
 
-  // Initialize BullMQ Workers
-  const emailWorker = initEmailIngestWorker();
-  const watchWorker = initWatchRenewalWorker();
-  // Skip only after Redis confirms there is no retained work or recurring schedule.
-  let startFollowUp = true;
-  try {
-    startFollowUp = await hasFollowUpWork(followUpQueue);
-  } catch (error) {
-    app.log.warn({ err: error }, 'Could not inspect follow-up queue; keeping its worker enabled.');
-  }
-  const followUpWorker = startFollowUp ? initFollowUpCronWorker() : undefined;
-  if (!startFollowUp) app.log.info('Follow-up worker disabled: no pending jobs or recurring schedules.');
-  app.addHook('onClose', async () => { await watchWorker.close(); });
+  const workers: Array<{ close: () => Promise<void> }> = [];
+  let wakeGmailWorker = () => {};
+  app.decorate('wakeGmailWorker', () => wakeGmailWorker());
+  let removeSignalListeners = () => {};
+  // All close paths, including shutdown(), release workers before their shared
+  // command connection. Never pause queues globally or remove retained jobs.
+  app.addHook('onClose', async () => {
+    removeSignalListeners();
+    const errors: unknown[] = [];
+    const closeGroup = async (resources: Array<{ close: () => Promise<void> }>) => {
+      const results = await Promise.allSettled(resources.map(async resource => resource.close()));
+      for (const result of results) {
+        if (result.status === 'rejected') errors.push(result.reason);
+      }
+    };
+    await closeGroup(workers);
+    await closeGroup(allQueues);
+    try {
+      if (queueConnection.status === 'ready') await queueConnection.quit();
+      else queueConnection.disconnect();
+    } catch (error) {
+      queueConnection.disconnect();
+      errors.push(error);
+    }
+    serverInstance = null;
+    if (errors.length > 0) throw new AggregateError(errors, 'Failed to close queue resources');
+  });
 
-  // Register the recurring scan without making API startup dependent on Redis availability.
-  try {
-    await scheduleDailyWatchRenewal();
-    app.log.info('Daily Gmail watch-renewal schedule registered.');
-  } catch (error) {
-    app.log.warn({ err: error }, 'Unable to register daily Gmail watch-renewal schedule.');
+  if (env.WORKERS_ENABLED) {
+    const ingestWorker = initEmailIngestWorker();
+    const watchWorker = initWatchRenewalWorker();
+    wakeGmailWorker = () => ingestWorker.wake();
+    workers.push(ingestWorker, watchWorker, initFollowUpCronWorker());
+    // The daily schedule stays persisted. Due-work scans pick up its next
+    // delayed occurrence without keeping a maintenance worker polling all day.
+    try {
+      await scheduleDailyWatchRenewal();
+      watchWorker.wake();
+      app.log.info('Daily Gmail watch-renewal schedule registered.');
+    } catch (error) {
+      app.log.warn({ err: error }, 'Unable to register daily Gmail watch-renewal schedule.');
+    }
+  } else {
+    app.log.info('Background workers disabled. Set WORKERS_ENABLED=true for automatic Gmail processing. Manual sync remains available.');
   }
 
   try {
@@ -57,25 +80,7 @@ export async function bootstrap(): Promise<FastifyInstance> {
   const handleSignal = async (signal: string) => {
     app.log.info(`Received ${signal}. Initiating graceful shutdown...`);
 
-    // 1. Close BullMQ workers
-    try {
-      app.log.info('Closing BullMQ workers...');
-      await Promise.all([emailWorker.close(), watchWorker.close(), followUpWorker?.close()]);
-      app.log.info('BullMQ workers closed.');
-    } catch (wErr) {
-      app.log.error({ wErr }, 'Error while closing workers:');
-    }
-
-    // 2. Pause and close BullMQ queues
-    try {
-      app.log.info('Closing BullMQ queues...');
-      await Promise.all(allQueues.map((q) => q.close()));
-      app.log.info('BullMQ queues closed.');
-    } catch (qErr) {
-      app.log.error({ qErr }, 'Error while closing queues:');
-    }
-
-    // 3. Close Fastify server (triggers onClose hooks for Prisma, Redis, etc.)
+    // Fastify owns cleanup for workers, queues, Prisma and both Redis sockets.
     try {
       await app.close();
       app.log.info('Server closed cleanly. Goodbye!');
@@ -86,8 +91,14 @@ export async function bootstrap(): Promise<FastifyInstance> {
     }
   };
 
-  process.once('SIGINT', () => void handleSignal('SIGINT'));
-  process.once('SIGTERM', () => void handleSignal('SIGTERM'));
+  const onSigint = () => void handleSignal('SIGINT');
+  const onSigterm = () => void handleSignal('SIGTERM');
+  process.once('SIGINT', onSigint);
+  process.once('SIGTERM', onSigterm);
+  removeSignalListeners = () => {
+    process.removeListener('SIGINT', onSigint);
+    process.removeListener('SIGTERM', onSigterm);
+  };
 
   return app;
 }

@@ -13,6 +13,7 @@ declare module 'fastify' {
   interface FastifyInstance {
     prisma: PrismaClient;
     redis: Redis;
+    wakeGmailWorker: () => void;
     pubsub: PubSubPluginDecorators;
     rateLimit: (options: RateLimitOptions) => RateLimitHandler;
     authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;

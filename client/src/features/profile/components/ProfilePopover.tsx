@@ -9,8 +9,12 @@ import { profileApi } from '../api/profileApi.js';
 import { notificationsApi } from '../../notifications/api/notificationsApi.js';
 import { Application } from '../../applications/types/application.types.js';
 import { exportApplicationsToCSV } from '../../../utils/csvExport.utils.js';
+import { GmailSyncStatus, GmailSyncStatusProps } from '../../../components/GmailSyncStatus.js';
+import { AiSettingsPanel } from '../../ai/AiSettingsPanel.js';
 import {
   X,
+  ArrowLeft,
+  LogOut,
   FileText,
   CheckCircle2,
   Sparkles,
@@ -35,15 +39,34 @@ interface ProfilePopoverProps {
   onLogout: () => void;
   onProfileUpdated: (updatedUser: User) => void;
   applications?: Application[];
+  presentation?: 'modal' | 'page';
+  gmailSync: Omit<GmailSyncStatusProps, 'user'>;
 }
+
+type ProfileSection = 'personal' | 'connections' | 'drafts' | 'notifications' | 'data';
+const profileSections: Array<{ id: ProfileSection; label: string }> = [
+  { id: 'personal', label: 'Personal' },
+  { id: 'connections', label: 'Connections' },
+  { id: 'drafts', label: 'Draft context' },
+  { id: 'notifications', label: 'Notifications' },
+  { id: 'data', label: 'Data export' }
+];
 
 export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   isOpen,
   onClose,
   user,
+  onLogout,
   onProfileUpdated,
-  applications = []
+  applications = [],
+  presentation = 'modal',
+  gmailSync
 }) => {
+  const isPage = presentation === 'page';
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [activeSection, setActiveSection] = useState<ProfileSection>('personal');
+  useEffect(() => { setActiveSection('personal'); }, [user?.id]);
   // Personal Profile state
   const [fullName, setFullName] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -109,10 +132,10 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
       setTopSkills(Array.isArray(prefs.topSkills) ? prefs.topSkills.slice(0, 4) : []);
       setPortfolioLink(prefs.portfolioLink || '');
       setTopProjects(Array.isArray(prefs.topProjects) ? prefs.topProjects.join('\n') : '');
-      setFollowUpCadence(typeof (prefs as any)?.followUpCadenceDays === 'number' ? (prefs as any).followUpCadenceDays : 7);
+      setFollowUpCadence(typeof prefs.followUpCadenceDays === 'number' ? prefs.followUpCadenceDays : 7);
 
       // Check current notification state: user preference and browser permission
-      const userNotificationPref = (prefs as any)?.notificationsEnabled;
+      const userNotificationPref = prefs.notificationsEnabled;
       const perm = notificationsApi.getPermission();
 
       if (perm === 'denied') {
@@ -130,16 +153,20 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
     }
   }, [user, isOpen]);
 
-  // Lock background body scroll when modal is open
+  // Pages scroll naturally; only the desktop modal locks the workspace.
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !isPage) {
       const originalOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
       return () => {
         document.body.style.overflow = originalOverflow;
       };
     }
-  }, [isOpen]);
+  }, [isOpen, isPage]);
+
+  useEffect(() => {
+    if (isOpen && isPage && user) headingRef.current?.focus();
+  }, [isOpen, isPage, user?.id]);
 
   if (!user) return null;
   if (!isOpen && !statusMessage) return null;
@@ -217,7 +244,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             if (p.topProjects) setTopProjects(p.topProjects.join('\n'));
           }
 
-          showStatus('success', '⚡ Resume parsed by Groq AI! Fields auto-filled below.');
+          showStatus('success', 'Resume processed. Fields updated below.');
 
           const updated = await profileApi.getProfile();
           if (updated) onProfileUpdated(updated);
@@ -272,9 +299,9 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
         if (updated) onProfileUpdated(updated);
         showStatus('success', '🔔 Desktop & Mobile Push Notifications enabled!');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to toggle notifications:', err);
-      showStatus('error', err.message || 'Failed to toggle notifications.');
+      showStatus('error', err instanceof Error ? err.message : 'Failed to toggle notifications.');
     } finally {
       setIsTogglingPush(false);
     }
@@ -286,8 +313,8 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
     try {
       const msg = await notificationsApi.sendTestPush();
       showStatus('success', `✅ ${msg}`, 5000);
-    } catch (err: any) {
-      showStatus('error', err.message || 'Enable push notifications first.', 5000);
+    } catch (err: unknown) {
+      showStatus('error', err instanceof Error ? err.message : 'Enable push notifications first.', 5000);
     } finally {
       setIsTestingPush(false);
     }
@@ -333,9 +360,11 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
 
       onProfileUpdated(updated);
       showStatus('success', '✅ Profile & Settings successfully updated!', 3000);
-      setTimeout(() => {
-        onClose();
-      }, 900);
+      if (!isPage) {
+        setTimeout(() => {
+          onClose();
+        }, 900);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to save changes';
       showStatus('error', msg, 5000);
@@ -345,13 +374,14 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   };
 
   const initial = (fullName || user.email || 'U')[0].toUpperCase();
+  const ProfileHeading = isPage ? 'h1' : 'h2';
 
   return (
     <>
       {isOpen && (
         <div
-          className="modal-overlay"
-          style={{
+          className={isPage ? 'profile-page' : 'modal-overlay'}
+          style={isPage ? undefined : {
             position: 'fixed',
             inset: 0,
             zIndex: 90,
@@ -365,22 +395,24 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           }}
         >
           <div
+            className={isPage ? 'profile-page-content' : undefined}
             style={{
               width: '100%',
-              maxWidth: '540px',
+              maxWidth: isPage ? '680px' : '540px',
               backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-color)',
-              borderRadius: '18px',
-              boxShadow: 'var(--shadow-lg)',
-              overflow: 'hidden',
+              border: isPage ? 'none' : '1px solid var(--border-color)',
+              borderRadius: isPage ? 0 : '18px',
+              boxShadow: isPage ? 'none' : 'var(--shadow-lg)',
+              overflow: isPage ? 'visible' : 'hidden',
               display: 'flex',
               flexDirection: 'column',
-              maxHeight: '92vh',
+              maxHeight: isPage ? 'none' : '92vh',
               overscrollBehavior: 'contain'
             }}
           >
         {/* Header: Title & Close Button (Image 3 Inspiration) */}
         <div
+          className={isPage ? 'profile-page-header' : undefined}
           style={{
             padding: '18px 24px 14px',
             borderBottom: '1px solid var(--border-color)',
@@ -390,9 +422,17 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             backgroundColor: 'var(--bg-subtle)'
           }}
         >
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <h2
+          {isPage && (
+            <button type="button" className="profile-page-back" onClick={onClose} aria-label="Back to workspace">
+              <ArrowLeft size={22} />
+            </button>
+          )}
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className={isPage ? 'profile-page-title' : undefined} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <ProfileHeading
+                ref={headingRef}
+                tabIndex={isPage ? -1 : undefined}
+                aria-label={isPage ? 'Profile and settings' : undefined}
                 style={{
                   fontSize: '1.2rem',
                   fontWeight: 800,
@@ -401,8 +441,8 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                   margin: 0
                 }}
               >
-                Profile & Job Search Settings
-              </h2>
+                {isPage ? 'Profile & Settings' : 'Profile & Job Search Settings'}
+              </ProfileHeading>
               <span
                 style={{
                   fontSize: '0.68rem',
@@ -418,11 +458,11 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
               </span>
             </div>
             <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px', margin: 0 }}>
-              Configure your identity, AI ghostwriter context, notifications, and export options.
+              Your profile, connected accounts, and job search preferences.
             </p>
           </div>
 
-          <button
+          {!isPage && <button
             onClick={onClose}
             aria-label="Close"
             style={{
@@ -435,13 +475,44 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             }}
           >
             <X size={20} />
-          </button>
+          </button>}
         </div>
 
-        {/* Scrollable Body Content */}
-        <div style={{ padding: '20px 24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '18px', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}>
+        <nav className="profile-sections" aria-label="Profile sections">
+          {profileSections.map(section => (
+            <button
+              key={section.id}
+              type="button"
+              aria-pressed={activeSection === section.id}
+              onClick={() => {
+                setActiveSection(section.id);
+                bodyRef.current?.scrollTo({ top: 0 });
+                if (isPage) window.scrollTo({ top: 0 });
+              }}
+            >
+              {section.label}
+            </button>
+          ))}
+        </nav>
+
+        {/* Keep sections mounted so switching never discards unsaved form fields. */}
+        <div ref={bodyRef} className={isPage ? 'profile-page-body' : undefined} style={{ padding: '20px 24px', overflowY: isPage ? 'visible' : 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '18px', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}>
+          <section hidden={activeSection !== 'connections'} className="profile-connections" aria-labelledby="profile-connections-title">
+            <h3 id="profile-connections-title">Connected accounts</h3>
+            <p className="profile-section-description">Manage Gmail sync and check your linked accounts.</p>
+            <div className="profile-connection-row">
+              <div><strong>Google / Gmail</strong><p>{user.email}</p></div>
+              <span className="profile-connection-badge">{user.hasGoogleLinked ? 'Connected' : 'Not connected'}</span>
+            </div>
+            <GmailSyncStatus user={user} {...gmailSync} />
+            <div className="profile-connection-row">
+              <div><strong>GitHub</strong><p>Account sign-in</p></div>
+              <span className="profile-connection-badge">{user.hasGithubLinked ? 'Connected' : 'Not connected'}</span>
+            </div>
+          </section>
           {/* CARD 1: PERSONAL PROFILE (Exact Reference Image 3 Design) */}
           <div
+            hidden={activeSection !== 'personal'}
             style={{
               backgroundColor: 'var(--bg-subtle)',
               border: '1px solid var(--border-color)',
@@ -630,7 +701,9 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           </div>
 
           {/* CARD 2: AI GHOSTWRITER & RESUME PARSER */}
+          {activeSection === 'drafts' && <AiSettingsPanel userId={user.id} />}
           <div
+            hidden={activeSection !== 'drafts'}
             style={{
               backgroundColor: 'var(--bg-subtle)',
               border: '1px solid var(--border-color)',
@@ -678,7 +751,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                   <>
                     <RotateCw size={16} style={{ color: 'var(--accent)', animation: 'spin 1s linear infinite' }} />
                     <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--accent)' }}>
-                      Extracting Skills & Projects with Groq AI...
+                      Extracting skills and projects...
                     </span>
                   </>
                 ) : (
@@ -822,6 +895,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
 
           {/* CARD 3: NOTIFICATIONS & FOLLOW-UP CADENCE */}
           <div
+            hidden={activeSection !== 'notifications'}
             style={{
               backgroundColor: 'var(--bg-subtle)',
               border: '1px solid var(--border-color)',
@@ -938,6 +1012,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
 
           {/* CARD 4: DATA PORTABILITY & EXPORT */}
           <div
+            hidden={activeSection !== 'data'}
             style={{
               backgroundColor: 'var(--bg-subtle)',
               border: '1px solid var(--border-color)',
@@ -983,6 +1058,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
 
         {/* Footer: Cancel & Update Profile (Image 3 Style) */}
         <div
+          className={isPage ? 'profile-page-footer' : undefined}
           style={{
             padding: '14px 24px',
             borderTop: '1px solid var(--border-color)',
@@ -993,6 +1069,12 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             gap: '10px'
           }}
         >
+          {isPage && (
+            <button type="button" className="profile-page-signout" onClick={onLogout}>
+              <LogOut size={16} />
+              <span>Sign out</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -1007,10 +1089,10 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
               cursor: 'pointer'
             }}
           >
-            Cancel
+            {activeSection === 'connections' || activeSection === 'data' ? 'Done' : 'Cancel'}
           </button>
 
-          <button
+          {activeSection !== 'connections' && activeSection !== 'data' && <button
             type="button"
             disabled={isSaving}
             onClick={handleSave}
@@ -1031,7 +1113,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           >
             <Check size={16} />
             <span>{isSaving ? 'Updating...' : 'Update Profile'}</span>
-          </button>
+          </button>}
           </div>
         </div>
       </div>

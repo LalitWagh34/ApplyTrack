@@ -5,9 +5,11 @@
  */
 import { Worker, Job } from 'bullmq';
 import { prisma, ApplicationStatus, PriorityLevel } from '@applytrack/database';
-import { QUEUE_NAMES, redisConnectionOptions } from '../config/bullmq.js';
+import { QUEUE_NAMES, queueConnection, gmailIngestQueue } from '../config/bullmq.js';
+import { startQueueWorker } from './worker-lifecycle.js';
 import { gmailService } from '../services/gmail.service.js';
 import { isUniqueConstraintViolation, shouldAdvanceHistoryCursor } from '../services/gmail-consistency.utils.js';
+import { withGmailDbSlot } from '../services/gmail-db.service.js';
 
 interface EmailIngestJobPayload {
   emailAddress: string;
@@ -19,14 +21,19 @@ interface MessageChangeSet {
   inboxMessageIds: string[];
 }
 
-export function initEmailIngestWorker(): Worker {
+export function initEmailIngestWorker(): ReturnType<typeof startQueueWorker> {
+  return startQueueWorker(gmailIngestQueue, createEmailIngestWorker, 5 * 60 * 1000,
+    error => console.error('[BullMQ] Ingest lifecycle error:', error));
+}
+
+export function createEmailIngestWorker(): Worker {
   const worker = new Worker<EmailIngestJobPayload>(
     QUEUE_NAMES.GMAIL_INGEST,
     async (job: Job<EmailIngestJobPayload>) => {
       const { emailAddress, historyId } = job.data;
 
       // 1. Find user by email
-      const user = await prisma.user.findUnique({
+      const user = await withGmailDbSlot(() => prisma.user.findUnique({
         where: { email: emailAddress, isArchived: false },
         select: {
           id: true,
@@ -34,7 +41,7 @@ export function initEmailIngestWorker(): Worker {
           googleHistoryId: true,
           encryptedGoogleToken: true
         }
-      });
+      }));
 
       if (!user || !user.encryptedGoogleToken) {
         return { status: 'user_skipped_no_google' };
@@ -52,7 +59,7 @@ export function initEmailIngestWorker(): Worker {
           if (!meta) continue;
 
           // Check if thread is already tracked
-          const existing = await prisma.application.findFirst({
+          const existing = await withGmailDbSlot(() => prisma.application.findFirst({
             where: {
               userId: user.id,
               OR: [
@@ -63,17 +70,17 @@ export function initEmailIngestWorker(): Worker {
                 }
               ]
             }
-          });
+          }));
 
           if (existing) {
             if (existing.isArchived) {
-              await prisma.application.update({
+              await withGmailDbSlot(() => prisma.application.update({
                 where: { id: existing.id },
                 data: {
                   isArchived: false,
                   status: ApplicationStatus.APPLIED
                 }
-              });
+              }));
               newTrackedCount++;
             }
             continue;
@@ -84,7 +91,7 @@ export function initEmailIngestWorker(): Worker {
             const initialFollowUp = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
             try {
-              await prisma.application.create({
+              await withGmailDbSlot(() => prisma.application.create({
                 data: {
                 userId: user.id,
                 companyName: meta.companyName,
@@ -109,13 +116,13 @@ export function initEmailIngestWorker(): Worker {
                   }
                 }
                 }
-              });
+              }));
             } catch (error: unknown) {
               if (!isUniqueConstraintViolation(error)) throw error;
 
-              const concurrentApplication = await prisma.application.findFirst({
+              const concurrentApplication = await withGmailDbSlot(() => prisma.application.findFirst({
                 where: { userId: user.id, gmailThreadId: meta.threadId }
-              });
+              }));
               if (!concurrentApplication) throw error;
               continue;
             }
@@ -171,10 +178,10 @@ export function initEmailIngestWorker(): Worker {
         startHistoryId,
         nextHistoryId: latestHistoryId
       })) {
-        await prisma.user.updateMany({
+        await withGmailDbSlot(() => prisma.user.updateMany({
           where: { id: user.id, googleHistoryId: user.googleHistoryId },
           data: { googleHistoryId: latestHistoryId }
-        });
+        }));
       }
 
       return {
@@ -184,7 +191,7 @@ export function initEmailIngestWorker(): Worker {
       };
     },
     {
-      connection: redisConnectionOptions,
+      connection: queueConnection,
       drainDelay: 60,
       concurrency: 5
     }
@@ -193,6 +200,7 @@ export function initEmailIngestWorker(): Worker {
   worker.on('failed', (job, err) => {
     console.error(`[BullMQ] Ingest job ${job?.id} failed:`, err);
   });
+  worker.on('error', error => console.error('[BullMQ] Ingest worker error:', error));
 
   return worker;
 }

@@ -143,3 +143,12 @@ model FollowUpSetting {
 
   @@index([userId])
 }
+
+model AiUsageCounter {
+  scope          String
+  day            String
+  requests       Int @default(0)
+  reservedTokens Int @default(0)
+
+  @@id([scope, day])
+}

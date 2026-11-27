@@ -16,5 +16,6 @@ export interface FollowUpDraft {
   body: string;
   threadId: string;
   isAiGenerated?: boolean;
+  aiNotice?: string;
 }
 

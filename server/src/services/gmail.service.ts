@@ -9,6 +9,7 @@ import { env } from '../config/env.js';
 import { cryptoService } from './crypto.service.js';
 import { shouldInitializeGoogleHistoryCursor } from './gmail-watch.utils.js';
 import { isGmailHistoryExpired } from './gmail-consistency.utils.js';
+import { withGmailDbSlot } from './gmail-db.service.js';
 
 export interface ExtractedEmailMetadata {
   messageId: string;
@@ -56,10 +57,10 @@ export class GmailService {
    * Initializes authenticated Gmail API client for a specific user using encrypted refresh token
    */
   private async getAuthenticatedGmailClient(userId: string): Promise<gmail_v1.Gmail> {
-    const user = await prisma.user.findUnique({
+    const user = await withGmailDbSlot(() => prisma.user.findUnique({
       where: { id: userId, isArchived: false },
       select: { encryptedGoogleToken: true }
-    });
+    }));
 
     if (!user || !user.encryptedGoogleToken) {
       throw new Error(`User ${userId} does not have an active Google connection.`);
@@ -98,14 +99,14 @@ export class GmailService {
 
     const historyId = String(res.data.historyId || '');
     const expiration = new Date(Number(res.data.expiration || Date.now() + 7 * 24 * 60 * 60 * 1000));
-    const watchState = await prisma.user.findUnique({
+    const watchState = await withGmailDbSlot(() => prisma.user.findUnique({
       where: { id: userId },
       select: { googleHistoryId: true }
-    });
+    }));
 
     // Refreshing a watch returns a current historyId. Do not overwrite an existing cursor,
     // otherwise mailbox deltas received while renewal runs could be skipped.
-    await prisma.$transaction(async (transaction) => {
+    await withGmailDbSlot(() => prisma.$transaction(async (transaction) => {
       await transaction.user.update({
         where: { id: userId },
         data: { googleWatchExpiry: expiration }
@@ -120,7 +121,7 @@ export class GmailService {
           data: { googleHistoryId: historyId }
         });
       }
-    });
+    }));
 
     return { historyId, expiration };
   }
@@ -132,10 +133,10 @@ export class GmailService {
     const gmail = await this.getAuthenticatedGmailClient(userId);
     await gmail.users.stop({ userId: 'me' });
 
-    await prisma.user.update({
+    await withGmailDbSlot(() => prisma.user.update({
       where: { id: userId },
       data: { googleWatchExpiry: null }
-    });
+    }));
   }
 
   /**
@@ -697,9 +698,9 @@ export class GmailService {
         const byThread = cachedApps.find((a) => a.gmailThreadId === meta.threadId);
         if (byThread) return byThread;
       } else {
-        const byThread = await prisma.application.findFirst({
+        const byThread = await withGmailDbSlot(() => prisma.application.findFirst({
           where: { userId, gmailThreadId: meta.threadId, isArchived: false }
-        });
+        }));
         if (byThread) return byThread;
       }
     }
@@ -712,10 +713,10 @@ export class GmailService {
     if (senderDomain) {
       const appsToSearch =
         cachedApps ||
-        (await prisma.application.findMany({
+        (await withGmailDbSlot(() => prisma.application.findMany({
           where: { userId, isArchived: false },
           select: { id: true, companyName: true, companyDomain: true, status: true, gmailThreadId: true }
-        })).map((app) => ({
+        }))).map((app) => ({
           ...app,
           decryptedCompanyName: cryptoService.safeDecrypt(app.companyName) || app.companyName
         }));
@@ -857,7 +858,7 @@ export class GmailService {
         }
       }
 
-      await prisma.application.update({
+      await withGmailDbSlot(() => prisma.application.update({
         where: { id: app.id },
         data: {
           ...updates,
@@ -874,7 +875,7 @@ export class GmailService {
             }
           }
         }
-      });
+      }));
 
       console.log(`[StageProgression] 🎯 Advanced ${app.companyName} from ${app.status} to ${detectedStage}!`);
     } else {
@@ -887,7 +888,7 @@ export class GmailService {
       }
 
       // Record reply without changing stage
-      await prisma.application.update({
+      await withGmailDbSlot(() => prisma.application.update({
         where: { id: app.id },
         data: {
           ...updates,
@@ -902,7 +903,7 @@ export class GmailService {
             }
           }
         }
-      });
+      }));
       console.log(`[StageProgression] 📬 Recorded recruiter reply for ${app.companyName}`);
     }
 
@@ -920,13 +921,13 @@ export class GmailService {
    * 1. Uses targeted query filter (newer_than:45d) to avoid fetching unrelated spam/marketing
    * 2. Reuses authenticated client instead of 60x repeated token decryption
    * 3. Preloads user applications once into memory to eliminate 60x database queries and 1200x crypto decrypts
-   * 4. Processes messages in concurrent chunks of 6 to speed up network roundtrips by 8x without hitting Google rate limits
+   * 4. Fetches messages in batches of 6; shared database slots bound concurrent SQL across syncs and workers
    */
   public async syncMailbox(userId: string): Promise<{ syncedCount: number; message: string }> {
-    const user = await prisma.user.findUnique({
+    const user = await withGmailDbSlot(() => prisma.user.findUnique({
       where: { id: userId, isArchived: false },
       select: { id: true, email: true, encryptedGoogleToken: true }
-    });
+    }));
 
     if (!user || !user.encryptedGoogleToken) {
       console.log(`[GmailSync] User ${userId} has no encryptedGoogleToken.`);
@@ -973,10 +974,10 @@ export class GmailService {
       }
 
       // Preload user's existing applications once to avoid 60x database queries and 1200x crypto decrypts
-      const dbApps = await prisma.application.findMany({
+      const dbApps = await withGmailDbSlot(() => prisma.application.findMany({
         where: { userId, isArchived: false },
         select: { id: true, companyName: true, companyDomain: true, status: true, gmailThreadId: true }
-      });
+      }));
 
       const cachedApps: PreparedApplication[] = dbApps.map((app) => ({
         ...app,
@@ -1017,13 +1018,13 @@ export class GmailService {
               }
 
               // Check if thread exists in DB (even if archived)
-              const existing = await prisma.application.findFirst({
+              const existing = await withGmailDbSlot(() => prisma.application.findFirst({
                 where: { userId, gmailThreadId: meta.threadId }
-              });
+              }));
 
               if (existing) {
                 if (existing.isArchived) {
-                  await prisma.application.update({
+                  await withGmailDbSlot(() => prisma.application.update({
                     where: { id: existing.id },
                     data: {
                       isArchived: false,
@@ -1035,7 +1036,7 @@ export class GmailService {
                         }
                       }
                     }
-                  });
+                  }));
                   syncedCount++;
                 }
                 return;
@@ -1118,7 +1119,7 @@ export class GmailService {
                 createData.stageDueDate = extractedDueDate;
               }
 
-              await prisma.application.create({ data: createData });
+              await withGmailDbSlot(() => prisma.application.create({ data: createData }));
               if (meta.threadId) {
                 trackedThreadIds.add(meta.threadId);
               }

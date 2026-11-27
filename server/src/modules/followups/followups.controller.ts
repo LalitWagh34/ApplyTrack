@@ -6,6 +6,7 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 import { followUpsService } from './followups.service.js';
 import { GenerateDraftRequest } from './followups.types.js';
 import { successResponse, errorResponse } from '../../utils/apiResponse.js';
+import { AiError, aiOptionsSchema } from '../../services/ai-provider.service.js';
 
 export class FollowUpsController {
   /**
@@ -27,7 +28,15 @@ export class FollowUpsController {
     const userId = request.user.userId;
     const tone = request.body?.tone || 'polite_nudge';
 
-    const draft = await followUpsService.generateContextualDraft(userId, request.params.id, tone);
+    const options = aiOptionsSchema.safeParse(request.body?.ai || { mode: 'free' });
+    if (!options.success) return reply.status(400).send(errorResponse('Invalid AI provider settings.'));
+    let draft: Awaited<ReturnType<typeof followUpsService.generateContextualDraft>>;
+    try {
+      draft = await followUpsService.generateContextualDraft(userId, request.params.id, tone, options.data);
+    } catch (error) {
+      return reply.status(error instanceof AiError ? error.statusCode : 502).send(errorResponse(
+        error instanceof AiError ? error.message : 'Provider could not generate a valid draft. Check your AI settings.'));
+    }
 
     if (!draft) {
       return reply.status(404).send(errorResponse('Application not found'));

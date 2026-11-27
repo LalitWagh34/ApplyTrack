@@ -52,11 +52,15 @@ export class AuthController {
       }
 
       const userProfile = await authService.handleGoogleCallback(code);
-      void gmailService.setupWatch(userProfile.userId)
-        .then(() => request.log.info({ userId: userProfile.userId }, 'Gmail watch registered after Google OAuth.'))
-        .catch((watchError: unknown) => {
-          request.log.warn({ err: watchError, userId: userProfile.userId }, 'Gmail watch registration failed after Google OAuth.');
-        });
+      let watchSetupFailed = false;
+      try {
+        // Finish persisting watch status before the browser fetches its profile.
+        await gmailService.setupWatch(userProfile.userId);
+        request.log.info({ userId: userProfile.userId }, 'Gmail watch registered after Google OAuth.');
+      } catch (watchError: unknown) {
+        watchSetupFailed = true;
+        request.log.warn({ err: watchError, userId: userProfile.userId }, 'Gmail watch registration failed after Google OAuth.');
+      }
       const exchangeCode = await authService.createAuthExchangeCode(request.server.redis, {
         userId: userProfile.userId,
         email: userProfile.email,
@@ -64,7 +68,7 @@ export class AuthController {
         avatarUrl: userProfile.avatarUrl
       });
 
-      return reply.redirect(buildClientRedirectUrl(`/?auth_code=${encodeURIComponent(exchangeCode)}`));
+      return reply.redirect(buildClientRedirectUrl(`/?auth_code=${encodeURIComponent(exchangeCode)}${watchSetupFailed ? '&gmail_watch=failed' : ''}`));
     } catch (error) {
       request.log.error({ err: error }, 'Google callback error:');
       return reply.redirect(buildClientRedirectUrl(`/?error=${encodeURIComponent(getErrorMessage(error, 'Failed to authenticate with Google'))}`));

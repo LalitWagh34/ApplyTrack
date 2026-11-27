@@ -2,7 +2,7 @@ import React from 'react';
 import { CheckCircle2, CircleAlert, Link2, RefreshCw } from 'lucide-react';
 import { User } from '../features/auth/types/auth.types.js';
 
-interface GmailSyncStatusProps {
+export interface GmailSyncStatusProps {
   user: User | null;
   isSyncing: boolean;
   lastManualSyncAt: string | null;
@@ -62,15 +62,13 @@ export function GmailSyncStatus({
     onAction = onConnect;
   } else if (!activeWatch) {
     icon = <CircleAlert size={16} style={{ color: 'var(--stage-oa)' }} />;
-    message = 'Automatic Gmail tracking needs reconnection.';
-    actionLabel = 'Reconnect Gmail';
-    onAction = onConnect;
+    message = 'Gmail connected. Automatic tracking is inactive; manual sync is available.';
   }
 
   return (
     <div
       style={{
-        margin: '12px 20px 0',
+        margin: '12px 0 0',
         padding: '9px 12px',
         borderRadius: '8px',
         border: '1px solid var(--border-color)',
