@@ -122,7 +122,8 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
-  // Sync state on user load or modal open
+  // Initialize drafts on account change or reopening. Activity refreshes must
+  // not overwrite a user's unsaved profile fields while this view is open.
   useEffect(() => {
     if (user) {
       setFullName(user.fullName || '');
@@ -151,7 +152,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
         });
       }
     }
-  }, [user, isOpen]);
+  }, [user?.id, isOpen]);
 
   // Pages scroll naturally; only the desktop modal locks the workspace.
   useEffect(() => {
