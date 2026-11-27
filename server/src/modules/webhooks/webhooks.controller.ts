@@ -5,12 +5,15 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { webhooksService } from './webhooks.service.js';
 import { GmailNotificationData } from './webhooks.types.js';
+import { env } from '../../config/env.js';
 
 export class WebhooksController {
   /**
    * Receives Google Cloud Pub/Sub push notification for Gmail mailbox updates
    */
   public async handleGooglePubSub(request: FastifyRequest, reply: FastifyReply) {
+    // Acknowledge remaining push deliveries without Redis or job allocation.
+    if (env.GMAIL_SYNC_MODE !== 'push') return reply.status(200).send({ status: 'ignored_activity_sync' });
     // 1. Verify that the request comes from authorized Pub/Sub subscription
     const isAuthorized = request.server.pubsub.verifyPubSubRequest(request);
     if (!isAuthorized) {

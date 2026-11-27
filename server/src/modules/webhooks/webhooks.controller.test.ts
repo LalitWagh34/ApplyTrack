@@ -5,6 +5,13 @@ import Fastify from 'fastify';
 
 test('only successfully queued, verified Gmail notifications wake ingestion', async t => {
   const events: string[] = [];
+  const env = { GMAIL_SYNC_MODE: 'push' };
+  const envId = require.resolve('../../config/env.js');
+  const previousEnv = require.cache[envId];
+  const envModule = new Module(envId);
+  envModule.filename = envId; envModule.loaded = true; envModule.exports = { env };
+  require.cache[envId] = envModule;
+  t.after(() => { if (previousEnv) require.cache[envId] = previousEnv; else Reflect.deleteProperty(require.cache, envId); });
   let authorized = true;
   let duplicate = false;
   let enqueueFails = false;
@@ -56,4 +63,16 @@ test('only successfully queued, verified Gmail notifications wake ingestion', as
   enqueueFails = true;
   assert.equal((await send()).json().status, 'error_logged');
   assert.deepEqual(events, ['enqueue']);
+  events.length = 0;
+  env.GMAIL_SYNC_MODE = 'activity';
+  assert.equal((await send()).json().status, 'ignored_activity_sync');
+  assert.deepEqual(events, []);
+  const activityApp = Fastify({ logger: false });
+  activityApp.decorate('rateLimit', () => assert.fail('Activity webhook must not allocate a Redis rate limiter'));
+  const { webhookRoutes } = require('./webhooks.routes.js') as typeof import('./webhooks.routes.js');
+  await activityApp.register(webhookRoutes);
+  t.after(() => activityApp.close());
+  const ignored = await activityApp.inject({ method: 'POST', url: '/google-pubsub', payload: {} });
+  assert.equal(ignored.json().status, 'ignored_activity_sync');
+  assert.deepEqual(events, []);
 });

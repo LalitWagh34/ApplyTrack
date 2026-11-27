@@ -12,6 +12,10 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: GMAIL_SYNC_MODE
+        value: activity
+      - key: WORKERS_ENABLED
+        value: 'false'
       - key: PORT
         value: 10000
       - key: CLIENT_URL

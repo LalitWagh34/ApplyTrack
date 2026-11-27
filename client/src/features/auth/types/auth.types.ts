@@ -9,6 +9,8 @@ export interface User {
   avatarUrl?: string | null;
   hasGoogleLinked?: boolean;
   googleWatchExpiry?: string | null;
+  gmailLastSyncAt?: string | null;
+  gmailSyncMode?: 'activity' | 'push';
   hasGithubLinked?: boolean;
   googleId?: string | null;
   githubId?: string | null;

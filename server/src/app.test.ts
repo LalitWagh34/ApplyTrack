@@ -12,7 +12,7 @@ test('health uses no database or Redis commands; readiness shares probes and rep
   t.mock.method(Date, 'now', () => now);
   const noopPlugin = fp(async () => {});
   const stubs: Array<[string, unknown]> = [
-    ['./config/env.js', { env: { NODE_ENV: 'test', CLIENT_URL: 'http://local-test' } }],
+    ['./config/env.js', { env: { NODE_ENV: 'test', CLIENT_URL: 'http://local-test', GMAIL_SYNC_MODE: 'activity', WORKERS_ENABLED: true } }],
     ['./config/logger.js', { loggerConfig: false }],
     ['./plugins/prisma.plugin.js', { default: fp(async (app: FastifyInstance) => {
       app.decorate('prisma', { $queryRaw: async () => {
@@ -62,6 +62,8 @@ test('health uses no database or Redis commands; readiness shares probes and rep
       const response = await app.inject({ url });
       assert.equal(response.statusCode, 200);
       assert.equal(response.json().status, 'ok');
+      assert.equal(response.json().gmailSyncMode, 'activity');
+      assert.equal(response.json().backgroundWorkers, false);
       assert.equal(response.json().dependencies, undefined);
     }
   }

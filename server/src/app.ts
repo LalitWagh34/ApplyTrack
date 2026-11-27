@@ -97,7 +97,9 @@ export async function buildApp(): Promise<FastifyInstance> {
       status: 'ok',
       service: 'applytrack-api',
       timestamp: new Date().toISOString(),
-      uptime: process.uptime()
+      uptime: process.uptime(),
+      gmailSyncMode: env.GMAIL_SYNC_MODE,
+      backgroundWorkers: env.GMAIL_SYNC_MODE === 'push' && env.WORKERS_ENABLED
     };
   };
 

@@ -27,6 +27,16 @@ function getAuthHeaders(): HeadersInit {
   };
 }
 
+export interface GmailSyncResult {
+  syncedCount: number;
+  message: string;
+  completedAt: string | null;
+  nextAutoSyncAt?: string | null;
+  skipped?: boolean;
+  reason?: 'cooldown' | 'busy';
+}
+const pendingSyncs = new Map<string, Promise<GmailSyncResult>>();
+
 export const applicationsApi = {
   list(filters?: { status?: string; search?: string }): Promise<ApplicationListResult> {
     const session = applicationsCache.getSession();
@@ -154,15 +164,19 @@ export const applicationsApi = {
     return json.data || { count: 0 };
   },
 
-  async syncGmail(): Promise<{ syncedCount: number; message: string; completedAt: string }> {
+  syncGmail(trigger: 'manual' | 'auto' = 'manual'): Promise<GmailSyncResult> {
     const session = applicationsCache.getSession();
-    const res = await fetch(`${API_BASE}/sync-gmail`, {
+    const key = JSON.stringify([localStorage.getItem('applytrack_token'), session?.generation, trigger]);
+    const pending = pendingSyncs.get(key);
+    if (pending) return pending;
+    const request = (async (): Promise<GmailSyncResult> => {
+    const res = await fetch(`${API_BASE}/sync-gmail${trigger === 'auto' ? '/auto' : ''}`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({})
     });
     const json = await res.json() as {
-      data?: { syncedCount: number; message: string; completedAt: string };
+      data?: GmailSyncResult;
       message?: string;
       error?: string;
     };
@@ -171,8 +185,13 @@ export const applicationsApi = {
     }
     // The caller refreshes the list after sync. Prevent an older list request
     // from replacing that refresh, while retaining the last snapshot offline.
-    applicationsCache.markChanged(session);
-    return json.data || { syncedCount: 0, message: json.message || 'Sync complete', completedAt: '' };
+    if (session && !applicationsCache.isSameSession(session)) throw new Error('Account changed during Gmail sync.');
+    if (!json.data) throw new Error('Gmail sync returned an invalid response.');
+    if (!json.data.skipped) applicationsCache.markChanged(session);
+    return json.data;
+    })().finally(() => { pendingSyncs.delete(key); });
+    pendingSyncs.set(key, request);
+    return request;
   }
 };
 

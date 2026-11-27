@@ -26,6 +26,7 @@ const envSchema = z.object({
   REDIS_PORT: z.coerce.number().default(6379),
   REDIS_PASSWORD: z.string().optional().default(''),
   WORKERS_ENABLED: z.enum(['true', 'false']).optional(),
+  GMAIL_SYNC_MODE: z.enum(['activity', 'push']).default('activity'),
 
   // JWT
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
@@ -57,7 +58,7 @@ const envSchema = z.object({
   VAPID_PRIVATE_KEY: z.string().optional().default(''),
   VAPID_SUBJECT: z.string().default('mailto:lalitwagh2804@gmail.com')
 }).superRefine((value, context) => {
-  if (value.NODE_ENV === 'production' && !value.GOOGLE_PUBSUB_VERIFICATION_TOKEN) {
+  if (value.NODE_ENV === 'production' && value.GMAIL_SYNC_MODE === 'push' && !value.GOOGLE_PUBSUB_VERIFICATION_TOKEN) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['GOOGLE_PUBSUB_VERIFICATION_TOKEN'],

@@ -236,7 +236,8 @@ Create `.env` in `server/` by copying `server/.env.example`:
 | `CLIENT_URL` | Yes | Frontend application origin for CORS & OAuth redirects | `https://apply-track-1h5z.vercel.app` |
 | `DATABASE_URL` | Yes | PostgreSQL connection URI (Neon Serverless with SSL) | `postgresql://user:pass@host/db?sslmode=require` |
 | `REDIS_URL` | Yes | Redis connection string (Upstash over rediss://) | `rediss://default:token@host:6379` |
-| `WORKERS_ENABLED` | Optional | Background workers: defaults to `false` in development/test and `true` in production. Set explicitly to override. | `true` or `false` |
+| `WORKERS_ENABLED` | Optional | Legacy push-mode workers only; ignored in activity mode. | `true` or `false` |
+| `GMAIL_SYNC_MODE` | Optional | Defaults to activity sync with no background queues. | `activity` or legacy `push` |
 | `JWT_SECRET` | Yes | Minimum 32-character secret for signing JWT bearer tokens | `c63fae6750c53234c2529ba5fa2abf8f...` |
 | `TOKEN_ENCRYPTION_KEY` | Yes | 64-character hex string (32 bytes) for AES-256-GCM cipher | `cb929623c9f46a6505f5eecded14c479...` |
 | `GOOGLE_CLIENT_ID` | Yes | Google Cloud OAuth 2.0 Web Client ID | `123456789-abc.apps.googleusercontent.com` |
@@ -258,15 +259,33 @@ In `client/.env`:
 VITE_BACKEND_URL=https://applytrack-580j.onrender.com/api/v1
 ```
 
-Background workers are disabled by default during local development. Set `WORKERS_ENABLED=true`
-in `server/.env` to process Gmail webhook jobs and run maintenance. With workers disabled,
-webhook jobs remain queued for an enabled worker and manual Gmail sync stays available.
-Production enables workers by default; `WORKERS_ENABLED=false` explicitly disables them there too.
+`GMAIL_SYNC_MODE=activity` is the default in every environment. The app requests sync on sign-in,
+visible app entry, tab return/focus, and reconnection. It does not poll a tab that stays open.
+PostgreSQL atomically enforces a 15-minute cooldown across tabs and backend instances, using the
+last successful sync and automatic attempt timestamps. Failures cool down automatic attempts too;
+Sync now bypasses that cooldown while retaining the existing rate limit and Redis debounce lock.
+A token-owned PostgreSQL lease prevents overlap and expires after 15 minutes if a process crashes.
+Successful sync timestamps are stored on the user and returned in profile responses. Sync uses
+the existing metadata-only recent-mail reconciliation; it does not import an entire old mailbox.
 
-Manual Gmail sync requires a linked Google account, independently of automatic tracking's watch
-expiry. Google login waits for watch setup before redirecting back, so the next profile request
-reflects the saved watch status. Watch setup failures preserve login and show an automatic-tracking
-warning; they do not force another login before manual sync.
+Activity mode never initializes BullMQ queues, workers, repeat schedules or recovery scans, even
+if an old `WORKERS_ENABLED=true` remains configured. Login no longer starts Gmail watches.
+Remaining Pub/Sub deliveries receive an acknowledgement without Redis rate limiting, duplicate
+checks or queue writes. Scheduled background reminders are unavailable; due Radar items remain
+available when the app opens. Manual sync still requires a linked Google account.
+
+For a legacy rollback only, set `GMAIL_SYNC_MODE=push` and configure Pub/Sub. In that mode,
+`WORKERS_ENABLED` defaults off in development/test and on in production. Legacy push login waits
+for watch setup before redirecting, and reports setup failures without preventing manual sync.
+
+Transition procedure: apply the additive `20261127020000_activity_gmail_sync` migration, build,
+then deploy activity mode to every backend using this Redis database. Run
+`node --env-file=server/.env server/scripts/retire-gmail-push.cjs` from the repository root for a
+read-only queue/watch inventory. Add `--apply` to stop stored Gmail watches. The script refuses to
+proceed while waiting, active or prioritized jobs remain; reconcile them first. It preserves
+retained queue records, application data and encrypted credentials. Disable the push subscription
+in Google Cloud Pub/Sub as an admin cleanup step; the app cannot administer that subscription
+using its users' Gmail-only OAuth permissions. Remaining deliveries are harmless acknowledgements.
 
 The Board focuses on application cards and filters. Dashboard summaries live in Analytics,
 follow-up alerts live in Radar, and Gmail connection/tracking status lives in Profile's Connections
@@ -312,7 +331,7 @@ manual syncs, watch updates and email ingestion use the same limit. Google HTTP 
 stay outside that limit. Simultaneous browser profile refreshes share one request for
 the current login session. The configured database connection limit is not increased.
 
-Gmail ingest workers start after a webhook successfully queues work and close gracefully when
+Legacy push mode only: Gmail ingest workers start after a webhook successfully queues work and close gracefully when
 drained. A five-minute recovery check discovers interrupted jobs or jobs queued by another
 instance. Watch-renewal and follow-up queues use a 12-hour fallback check. Known delayed jobs,
 including retries and scheduled reminders, set an earlier local timer for their due time;

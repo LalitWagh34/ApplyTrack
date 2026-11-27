@@ -8,6 +8,7 @@ import pdf from 'pdf-parse';
 import { z } from 'zod';
 import type { AiOptions } from '../../services/ai-provider.service.js';
 import { generateAiJson } from '../../services/ai-generation.service.js';
+import { env } from '../../config/env.js';
 import { UserPreferences, UpdateProfileRequest, ProfileResponse } from './profile.types.js';
 
 export class ProfileService {
@@ -24,6 +25,7 @@ export class ProfileService {
         avatarUrl: true,
         encryptedGoogleToken: true,
         googleWatchExpiry: true,
+        gmailLastSyncAt: true,
         githubId: true,
         preferences: true
       }
@@ -42,6 +44,8 @@ export class ProfileService {
       avatarUrl: user.avatarUrl,
       hasGoogleLinked: Boolean(user.encryptedGoogleToken),
       googleWatchExpiry: user.googleWatchExpiry,
+      gmailLastSyncAt: user.gmailLastSyncAt,
+      gmailSyncMode: env.GMAIL_SYNC_MODE,
       hasGithubLinked: Boolean(user.githubId),
       preferences: {
         targetRole: prefs.targetRole || '',
@@ -162,6 +166,7 @@ Do not wrap with markdown code blocks or add conversational text. Return only va
         avatarUrl: true,
         encryptedGoogleToken: true,
         googleWatchExpiry: true,
+        gmailLastSyncAt: true,
         githubId: true,
         preferences: true
       }
@@ -174,6 +179,8 @@ Do not wrap with markdown code blocks or add conversational text. Return only va
       avatarUrl: updatedUser.avatarUrl,
       hasGoogleLinked: Boolean(updatedUser.encryptedGoogleToken),
       googleWatchExpiry: updatedUser.googleWatchExpiry,
+      gmailLastSyncAt: updatedUser.gmailLastSyncAt,
+      gmailSyncMode: env.GMAIL_SYNC_MODE,
       hasGithubLinked: Boolean(updatedUser.githubId),
       preferences: updatedPrefs
     };

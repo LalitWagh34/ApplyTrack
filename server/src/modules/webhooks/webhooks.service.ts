@@ -2,7 +2,6 @@
  * Webhooks Service
  * Dispatches verified Google Pub/Sub push messages to BullMQ queue for async processing
  */
-import { gmailIngestQueue } from '../../config/bullmq.js';
 import { GmailNotificationData } from './webhooks.types.js';
 
 export class WebhooksService {
@@ -10,6 +9,7 @@ export class WebhooksService {
    * Enqueues incoming Gmail mailbox notification to BullMQ
    */
   public async dispatchGmailSyncJob(notification: GmailNotificationData): Promise<string> {
+    const { gmailIngestQueue } = require('../../config/bullmq.js') as typeof import('../../config/bullmq.js');
     const job = await gmailIngestQueue.add(
       'process-mailbox-delta',
       {

@@ -28,6 +28,7 @@ import { applicationsApi } from './features/applications/api/applicationsApi.js'
 import { followupsApi } from './features/followups/api/followupsApi.js';
 import { authApi, getCachedSessionUser } from './features/auth/api/authApi.js';
 import { applicationsCache } from './features/applications/cache/applicationsCache.js';
+import { subscribeToActivitySync } from './features/applications/sync/activityGmailSync.js';
 
 import { Application, ApplicationStatus } from './features/applications/types/application.types.js';
 import { PendingFollowUp } from './features/followups/types/followup.types.js';
@@ -58,6 +59,7 @@ export function AppContent() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastManualSyncAt, setLastManualSyncAt] = useState<string | null>(null);
   const [gmailSyncError, setGmailSyncError] = useState<string | null>(null);
+  const [gmailSyncMessage, setGmailSyncMessage] = useState<string | null>(null);
   const [gmailWatchWarning, setGmailWatchWarning] = useState<string | null>(null);
 
   const openProfile = useCallback(() => {
@@ -98,33 +100,14 @@ export function AppContent() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const handleSyncGmail = async () => {
-    setIsSyncing(true);
-    setGmailSyncError(null);
-    try {
-      const res = await applicationsApi.syncGmail();
-      await fetchData();
-      if (res.completedAt) {
-        setLastManualSyncAt(res.completedAt);
-        if (user) {
-          localStorage.setItem(`applytrack_gmail_manual_sync_${user.id}`, res.completedAt);
-        }
-      }
-    } catch (error: unknown) {
-      setGmailSyncError(error instanceof Error ? error.message : 'Unable to sync Gmail right now.');
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
   useEffect(() => {
     if (!user) {
       setLastManualSyncAt(null);
       return;
     }
 
-    setLastManualSyncAt(localStorage.getItem(`applytrack_gmail_manual_sync_${user.id}`));
-  }, [user?.id]);
+    setLastManualSyncAt(user.gmailLastSyncAt || localStorage.getItem(`applytrack_gmail_manual_sync_${user.id}`));
+  }, [user?.id, user?.gmailLastSyncAt]);
 
   // Draft Modal state
   const [draftModalData, setDraftModalData] = useState<{
@@ -142,6 +125,7 @@ export function AppContent() {
   useEffect(() => {
     // Application details from the previous account must not survive a switch.
     setSelectedApp(null);
+    setGmailSyncMessage(null);
     setDraftModalData(previous => ({ ...previous, isOpen: false }));
   }, [user?.id]);
 
@@ -173,6 +157,7 @@ export function AppContent() {
           setPendingFollowUps([]);
         }
         setUser(currentUser);
+        if (currentUser.gmailSyncMode === 'activity') setGmailWatchWarning(null);
         const [appsRes, followupsRes] = await Promise.allSettled([
           applicationsApi.list(),
           followupsApi.getPending()
@@ -201,6 +186,51 @@ export function AppContent() {
       }
     }
   }, []);
+
+  const syncInFlight = useRef<ReturnType<typeof applicationsCache.getSession>>(null);
+  const handleSyncGmail = useCallback(async (trigger: 'manual' | 'auto' = 'manual') => {
+    const session = applicationsCache.getSession();
+    if (!session || session.userId !== user?.id) return;
+    if (syncInFlight.current && applicationsCache.isSameSession(syncInFlight.current)) return;
+    const cooldownKey = 'applytrack_gmail_auto_after_' + session.userId;
+    if (trigger === 'auto') {
+      try {
+        const next = Number(localStorage.getItem(cooldownKey));
+        if (Number.isFinite(next) && next > Date.now() && next <= Date.now() + 16 * 60_000) return;
+      } catch { /* Backend enforces the cooldown. */ }
+    }
+    syncInFlight.current = session;
+    setIsSyncing(true);
+    setGmailSyncError(null);
+    setGmailSyncMessage(null);
+    try {
+      const result = await applicationsApi.syncGmail(trigger);
+      if (!applicationsCache.isSameSession(session)) return;
+      if (result.nextAutoSyncAt) {
+        const next = Date.parse(result.nextAutoSyncAt);
+        if (Number.isFinite(next)) try { localStorage.setItem(cooldownKey, String(next)); } catch { /* Optional browser hint. */ }
+      }
+      if (result.completedAt) {
+        setLastManualSyncAt(result.completedAt);
+        try { localStorage.setItem('applytrack_gmail_manual_sync_' + session.userId, result.completedAt); } catch { /* Keep the live result. */ }
+      }
+      if (!result.skipped) {
+        await fetchData();
+        if (trigger === 'manual' && applicationsCache.isSameSession(session)) setGmailSyncMessage(result.message);
+      }
+    } catch (error: unknown) {
+      if (!applicationsCache.isSameSession(session)) return;
+      setGmailSyncError(error instanceof Error ? error.message : 'Unable to sync Gmail right now.');
+      if (trigger === 'auto') try { localStorage.setItem(cooldownKey, String(Date.now() + 30_000)); } catch { /* Optional retry hint. */ }
+    } finally {
+      if (syncInFlight.current === session) { syncInFlight.current = null; setIsSyncing(false); }
+    }
+  }, [fetchData, user?.id]);
+
+  useEffect(() => {
+    if (!user?.hasGoogleLinked || user.gmailSyncMode !== 'activity') return;
+    return subscribeToActivitySync(() => { void fetchData(); void handleSyncGmail('auto'); });
+  }, [user?.id, user?.hasGoogleLinked, user?.gmailSyncMode, handleSyncGmail]);
 
   // Handle OAuth Token and Error from Redirect Callback URL
   useEffect(() => {
@@ -284,6 +314,12 @@ export function AppContent() {
 
   useEffect(() => {
     const handleAccountChange = (event: StorageEvent) => {
+      const ownerId = applicationsCache.getSession()?.userId;
+      if (ownerId && event.key === `applytrack_gmail_manual_sync_${ownerId}`) {
+        setLastManualSyncAt(event.newValue);
+        void fetchData();
+        return;
+      }
       if (event.key !== 'applytrack_token' && event.key !== null) return;
       applicationOwner.current = applicationsCache.getSession()?.userId ?? null;
       setApplications(applicationsCache.read()?.applications ?? []);
@@ -404,7 +440,7 @@ export function AppContent() {
         lastManualSyncAt,
         error: gmailSyncError || gmailWatchWarning,
         onConnect: () => { window.location.href = authApi.getGoogleAuthUrl(); },
-        onSync: handleSyncGmail
+        onSync: () => { void handleSyncGmail('manual'); }
       }}
     />
   );
@@ -466,13 +502,14 @@ export function AppContent() {
             setApplications([]);
             setPendingFollowUps([]);
           }}
-          onSyncGmail={handleSyncGmail}
+          onSyncGmail={() => { void handleSyncGmail('manual'); }}
           isSyncing={isSyncing}
           onOpenProfile={openProfile}
         />
 
         {/* View Content */}
         <main className="has-mobile-bottom-nav" style={{ flex: 1 }}>
+          {gmailSyncMessage && <div role="status" className="workspace-sync-notice"><span>{gmailSyncMessage}</span><button type="button" onClick={() => setGmailSyncMessage(null)}>Dismiss</button></div>}
           {gmailSyncError && (
             <div role="alert" className="workspace-sync-error">
               <span>{gmailSyncError}</span>

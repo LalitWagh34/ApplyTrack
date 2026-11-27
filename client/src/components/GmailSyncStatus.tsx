@@ -60,6 +60,8 @@ export function GmailSyncStatus({
     message = 'Gmail is not connected.';
     actionLabel = 'Connect Gmail';
     onAction = onConnect;
+  } else if (user.gmailSyncMode === 'activity') {
+    message = 'Gmail syncs when you open or return to ApplyTrack, up to once every 15 minutes. Sync now checks immediately.';
   } else if (!activeWatch) {
     icon = <CircleAlert size={16} style={{ color: 'var(--stage-oa)' }} />;
     message = 'Gmail connected. Automatic tracking is inactive; manual sync is available.';
@@ -85,7 +87,7 @@ export function GmailSyncStatus({
         {icon}
         <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{message}</span>
         {lastSyncLabel && !error && !isSyncing && (
-          <span style={{ color: 'var(--text-muted)' }}>Last manual sync: {lastSyncLabel}</span>
+          <span style={{ color: 'var(--text-muted)' }}>Last sync: {lastSyncLabel}</span>
         )}
       </div>
       <button

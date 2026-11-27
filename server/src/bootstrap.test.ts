@@ -3,7 +3,7 @@ import Module from 'node:module';
 import test, { TestContext } from 'node:test';
 import Fastify from 'fastify';
 
-function setup(t: TestContext, enabled: boolean, failingWorker = false) {
+function setup(t: TestContext, enabled: boolean, failingWorker = false, mode: 'activity' | 'push' = 'push') {
   const events: string[] = [];
   const wakes: string[] = [];
   const app = Fastify({ logger: false });
@@ -28,7 +28,7 @@ function setup(t: TestContext, enabled: boolean, failingWorker = false) {
       else Reflect.deleteProperty(require.cache, id);
     });
   };
-  stub('./config/env.js', { env: { WORKERS_ENABLED: enabled, NODE_ENV: 'test', PORT: 0 } });
+  stub('./config/env.js', { env: { WORKERS_ENABLED: enabled, GMAIL_SYNC_MODE: mode, NODE_ENV: 'test', PORT: 0 } });
   stub('./app.js', { buildApp: async () => app });
   stub('./config/bullmq.js', {
     allQueues: [0, 1, 2].map(index => ({ close: async () => { events.push(`queue-${index}`); } })),
@@ -101,4 +101,14 @@ test('a worker close failure still closes other workers, queues, and the shared 
   assert.deepEqual(events.slice(4), [
     'close-email', 'close-watch', 'close-followup', 'queue-0', 'queue-1', 'queue-2', 'quit'
   ]);
+});
+
+test('activity mode never starts or closes queue connections even with legacy workers enabled', async t => {
+  const { app, events, wakes, bootstrap } = setup(t, true, false, 'activity');
+  await bootstrap();
+  app.wakeGmailWorker();
+  assert.deepEqual(events, []);
+  assert.deepEqual(wakes, []);
+  await app.close();
+  assert.deepEqual(events, []);
 });

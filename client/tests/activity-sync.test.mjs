@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+const source = readFileSync(new URL('../src/features/applications/sync/activityGmailSync.ts', import.meta.url), 'utf8');
+const output = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext } }).outputText;
+const { subscribeToActivitySync } = await import(`data:text/javascript;base64,${Buffer.from(output).toString('base64')}`);
+
+test('activity sync responds to visible online entry/return and stops after unsubscribe', () => {
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const browser = new EventTarget();
+  const connection = { onLine: true };
+  let calls = 0;
+  const unsubscribe = subscribeToActivitySync(() => { calls++; }, page, browser, connection);
+  assert.equal(calls, 1);
+  page.visibilityState = 'hidden';
+  browser.dispatchEvent(new Event('focus'));
+  page.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(calls, 1);
+  page.visibilityState = 'visible';
+  connection.onLine = false;
+  page.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(calls, 1);
+  connection.onLine = true;
+  browser.dispatchEvent(new Event('online'));
+  assert.equal(calls, 2);
+  browser.dispatchEvent(new Event('focus'));
+  assert.equal(calls, 3);
+  unsubscribe();
+  browser.dispatchEvent(new Event('focus'));
+  page.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(calls, 3);
+});

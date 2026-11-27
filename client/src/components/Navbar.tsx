@@ -56,7 +56,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { theme, toggleTheme } = useTheme();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const hasActiveGmailWatch = isGmailWatchActive(user);
-  const automaticTrackingInactive = Boolean(user?.hasGoogleLinked && !hasActiveGmailWatch);
+  const automaticTrackingInactive = Boolean(user?.hasGoogleLinked && user.gmailSyncMode !== 'activity' && !hasActiveGmailWatch);
 
   const views: Array<{ id: ActiveNavView; label: string; icon: React.ElementType; badge?: number }> = [
     { id: 'board', label: 'Board', icon: Trello },

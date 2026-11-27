@@ -53,7 +53,7 @@ export class AuthController {
 
       const userProfile = await authService.handleGoogleCallback(code);
       let watchSetupFailed = false;
-      try {
+      if (env.GMAIL_SYNC_MODE === 'push') try {
         // Finish persisting watch status before the browser fetches its profile.
         await gmailService.setupWatch(userProfile.userId);
         request.log.info({ userId: userProfile.userId }, 'Gmail watch registered after Google OAuth.');

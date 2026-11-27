@@ -75,6 +75,39 @@ function browser(t, userId = 'account-a') {
   return storage;
 }
 
+test('automatic sync coalesces requests and cooldown responses leave the cached list revision intact', async t => {
+  browser(t);
+  const session = applicationsCache.getSession();
+  applicationsCache.write(session, list(application('a')));
+  let calls = 0;
+  const gate = deferred();
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls++;
+    assert.ok(String(url).endsWith('/sync-gmail/auto'));
+    return gate.promise;
+  });
+  const first = applicationsApi.syncGmail('auto');
+  const second = applicationsApi.syncGmail('auto');
+  assert.equal(first, second);
+  gate.resolve(response({ skipped: true, reason: 'cooldown', syncedCount: 0, message: 'Recently synced', completedAt: null }));
+  assert.equal((await first).skipped, true);
+  assert.equal(calls, 1);
+  assert.equal(applicationsCache.isCurrent(session), true);
+});
+
+test('a sync response from the old account cannot invalidate the new account cache', async t => {
+  const storage = browser(t);
+  const gate = deferred();
+  t.mock.method(globalThis, 'fetch', async () => gate.promise);
+  const pending = applicationsApi.syncGmail();
+  storage.setItem('applytrack_token', token('account-b'));
+  const session = applicationsCache.getSession();
+  applicationsCache.write(session, list(application('b')));
+  gate.resolve(response({ skipped: false, syncedCount: 1, message: 'Synced', completedAt: '2026-11-27T00:00:00Z' }));
+  await assert.rejects(pending, /Account changed/);
+  assert.equal(applicationsCache.isCurrent(session), true);
+});
+
 test('cache separates two accounts and never reads the legacy shared snapshot', () => {
   const storage = new MemoryStorage();
   const cache = createApplicationsCache(() => storage);

@@ -505,6 +505,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
               <span className="profile-connection-badge">{user.hasGoogleLinked ? 'Connected' : 'Not connected'}</span>
             </div>
             <GmailSyncStatus user={user} {...gmailSync} />
+            {user.hasGoogleLinked && <button type="button" className="profile-page-back" style={{ marginTop: '12px', fontSize: '0.78rem' }} onClick={gmailSync.onConnect}>Reconnect Google</button>}
             <div className="profile-connection-row">
               <div><strong>GitHub</strong><p>Account sign-in</p></div>
               <span className="profile-connection-badge">{user.hasGithubLinked ? 'Connected' : 'Not connected'}</span>
@@ -909,6 +910,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                 Notifications & Follow-Up Cadence
               </h3>
             </div>
+            {user.gmailSyncMode === 'activity' && <p className="profile-section-description">Scheduled background reminders are unavailable in this mode. Open Radar to review due follow-ups. Browser push setup alone does not enable scheduled reminders.</p>}
             <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', margin: '2px 0 14px' }}>
               Receive lockscreen alerts for OA deadlines, tests, and dormant applications.
             </p>

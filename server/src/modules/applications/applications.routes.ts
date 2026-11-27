@@ -42,6 +42,8 @@ export async function applicationRoutes(fastify: FastifyInstance): Promise<void>
   fastify.post('/batch-delete', { schema: batchArchiveSchema }, applicationsController.batchArchive.bind(applicationsController));
 
   // On-demand Gmail Sync (Indeed, Naukri, LinkedIn, cold emails)
+  // Automatic attempts are gated atomically in PostgreSQL before touching Redis or Gmail.
+  fastify.post('/sync-gmail/auto', applicationsController.syncGmail.bind(applicationsController));
   fastify.post(
     '/sync-gmail',
     { preHandler: [fastify.rateLimit({ keyPrefix: 'gmail-sync', max: 5, windowSeconds: 300 })] },

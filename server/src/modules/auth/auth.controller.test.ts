@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 
-function setup(t: TestContext, watch: () => Promise<void>, validState = true) {
+function setup(t: TestContext, watch: () => Promise<void>, validState = true, mode = 'push') {
   const events: string[] = [];
   let expiry: string | null = null;
   const stubs: Array<[string, unknown]> = [
@@ -18,7 +18,7 @@ function setup(t: TestContext, watch: () => Promise<void>, validState = true) {
       createAuthExchangeCode: async () => { events.push('exchange'); return 'fixture-code'; },
       getUserProfile: async () => ({ id: 'account-a', hasGoogleLinked: true, googleWatchExpiry: expiry })
     } }],
-    ['../../config/env.js', { env: { CLIENT_URL: 'http://client.test' } }],
+    ['../../config/env.js', { env: { CLIENT_URL: 'http://client.test', GMAIL_SYNC_MODE: mode } }],
     ['../../services/gmail.service.js', { gmailService: { setupWatch: async () => {
       events.push('watch-start');
       await watch();
@@ -98,4 +98,11 @@ test('invalid OAuth state never saves a connection or starts a watch', async t =
   const callback = await app.inject({ url: '/callback?code=fixture&state=invalid' });
   assert.match(String(callback.headers.location), /error=Invalid/);
   assert.deepEqual(events, []);
+});
+
+test('activity-mode Google login never creates or renews a Gmail watch', async t => {
+  const { app, events } = setup(t, async () => assert.fail('Activity login must not start a watch'), true, 'activity');
+  const callback = await app.inject({ url: '/callback?code=fixture&state=valid' });
+  assert.equal(callback.headers.location, 'http://client.test/?auth_code=fixture-code');
+  assert.deepEqual(events, ['save-google-connection', 'exchange']);
 });

@@ -243,6 +243,8 @@ body {
   font-size: 0.8rem;
 }
 .workspace-sync-error button { background: transparent; color: var(--text-primary); border: none; text-decoration: underline; cursor: pointer; font: inherit; }
+.workspace-sync-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 20px; padding: 12px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-subtle); font-size: 0.8rem; }
+.workspace-sync-notice button { margin-left: auto; background: transparent; border: none; color: var(--text-secondary); cursor: pointer; font: inherit; }
 
 .profile-page-footer {
   position: sticky;

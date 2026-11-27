@@ -35,6 +35,10 @@ model User {
   encryptedGithubToken  String?
   googleHistoryId       String?
   googleWatchExpiry     DateTime?
+  gmailLastSyncAt        DateTime?
+  gmailAutoSyncAttemptAt DateTime?
+  gmailSyncLeaseUntil    DateTime?
+  gmailSyncLeaseToken    String?
   preferences           Json               @default("{}")
   isArchived            Boolean            @default(false)
   createdAt             DateTime           @default(now())

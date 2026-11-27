@@ -5,10 +5,6 @@
 import { FastifyInstance } from 'fastify';
 import { env } from './config/env.js';
 import { buildApp } from './app.js';
-import { allQueues, queueConnection, scheduleDailyWatchRenewal } from './config/bullmq.js';
-import { initEmailIngestWorker } from './queues/email-ingest.worker.js';
-import { initWatchRenewalWorker } from './queues/watch-renewal.worker.js';
-import { initFollowUpCronWorker } from './queues/followup-cron.worker.js';
 
 let serverInstance: FastifyInstance | null = null;
 
@@ -17,6 +13,10 @@ export async function bootstrap(): Promise<FastifyInstance> {
   serverInstance = app;
 
   const workers: Array<{ close: () => Promise<void> }> = [];
+  // Importing BullMQ config creates queues and Redis metadata. Activity mode
+  // deliberately never loads it, even if an old WORKERS_ENABLED=true remains.
+  const queues = env.GMAIL_SYNC_MODE === 'push'
+    ? require('./config/bullmq.js') as typeof import('./config/bullmq.js') : undefined;
   let wakeGmailWorker = () => {};
   app.decorate('wakeGmailWorker', () => wakeGmailWorker());
   let removeSignalListeners = () => {};
@@ -32,19 +32,22 @@ export async function bootstrap(): Promise<FastifyInstance> {
       }
     };
     await closeGroup(workers);
-    await closeGroup(allQueues);
+    await closeGroup(queues?.allQueues || []);
     try {
-      if (queueConnection.status === 'ready') await queueConnection.quit();
-      else queueConnection.disconnect();
+      if (queues?.queueConnection.status === 'ready') await queues.queueConnection.quit();
+      else queues?.queueConnection.disconnect();
     } catch (error) {
-      queueConnection.disconnect();
+      queues?.queueConnection.disconnect();
       errors.push(error);
     }
     serverInstance = null;
     if (errors.length > 0) throw new AggregateError(errors, 'Failed to close queue resources');
   });
 
-  if (env.WORKERS_ENABLED) {
+  if (queues && env.WORKERS_ENABLED) {
+    const { initEmailIngestWorker } = require('./queues/email-ingest.worker.js') as typeof import('./queues/email-ingest.worker.js');
+    const { initWatchRenewalWorker } = require('./queues/watch-renewal.worker.js') as typeof import('./queues/watch-renewal.worker.js');
+    const { initFollowUpCronWorker } = require('./queues/followup-cron.worker.js') as typeof import('./queues/followup-cron.worker.js');
     const ingestWorker = initEmailIngestWorker();
     const watchWorker = initWatchRenewalWorker();
     wakeGmailWorker = () => ingestWorker.wake();
@@ -52,14 +55,14 @@ export async function bootstrap(): Promise<FastifyInstance> {
     // The daily schedule stays persisted. Due-work scans pick up its next
     // delayed occurrence without keeping a maintenance worker polling all day.
     try {
-      await scheduleDailyWatchRenewal();
+      await queues.scheduleDailyWatchRenewal();
       watchWorker.wake();
       app.log.info('Daily Gmail watch-renewal schedule registered.');
     } catch (error) {
       app.log.warn({ err: error }, 'Unable to register daily Gmail watch-renewal schedule.');
     }
   } else {
-    app.log.info('Background workers disabled. Set WORKERS_ENABLED=true for automatic Gmail processing. Manual sync remains available.');
+    app.log.info('Background workers disabled. Gmail sync is available through app activity and Sync now.');
   }
 
   try {

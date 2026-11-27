@@ -264,6 +264,7 @@ export class AuthService {
         googleId: true,
         encryptedGoogleToken: true,
         googleWatchExpiry: true,
+        gmailLastSyncAt: true,
         githubId: true,
         preferences: true,
         createdAt: true
@@ -281,6 +282,8 @@ export class AuthService {
       avatarUrl: user.avatarUrl,
       hasGoogleLinked: Boolean(user.encryptedGoogleToken),
       googleWatchExpiry: user.googleWatchExpiry,
+      gmailLastSyncAt: user.gmailLastSyncAt,
+      gmailSyncMode: env.GMAIL_SYNC_MODE,
       hasGithubLinked: Boolean(user.githubId),
       preferences: user.preferences || {},
       createdAt: user.createdAt

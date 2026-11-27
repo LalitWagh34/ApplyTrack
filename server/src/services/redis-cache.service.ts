@@ -19,13 +19,13 @@ class RedisCacheService {
    * Acquires an atomic lock for a given resource (e.g. Gmail sync debounce)
    * Returns true if lock was acquired, false if already locked
    */
-  public async acquireLock(lockKey: string, ttlSeconds = 60): Promise<boolean> {
+  public async acquireLock(lockKey: string, ttlSeconds = 60, owner = 'locked'): Promise<boolean> {
     if (!this.client || !this.isConnected) {
       // If Redis is temporarily unreachable, allow the request to proceed
       return true;
     }
     try {
-      const result = await this.client.set(lockKey, 'locked', 'EX', ttlSeconds, 'NX');
+      const result = await this.client.set(lockKey, owner, 'EX', ttlSeconds, 'NX');
       return result === 'OK';
     } catch {
       return true;
@@ -35,10 +35,10 @@ class RedisCacheService {
   /**
    * Releases an atomic lock manually
    */
-  public async releaseLock(lockKey: string): Promise<void> {
+  public async releaseLock(lockKey: string, owner = 'locked'): Promise<void> {
     if (!this.client || !this.isConnected) return;
     try {
-      await this.client.del(lockKey);
+      await this.client.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0", 1, lockKey, owner);
     } catch {
       // Non-blocking fallback
     }
