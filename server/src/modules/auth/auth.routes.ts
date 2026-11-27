@@ -37,9 +37,14 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
   );
 
   // Protected Routes
+  fastify.post<{ Body: { provider?: string } }>('/reauth-delete', {
+    config: { allowDuringAccountDeletion: true },
+    preHandler: [fastify.authenticate, fastify.rateLimit({ keyPrefix: 'reauth-delete', max: 5, windowSeconds: 600 })]
+  }, authController.reauthenticateForDeletion.bind(authController));
   fastify.get(
     '/me',
     {
+      config: { allowDuringAccountDeletion: true },
       preHandler: [fastify.authenticate]
     },
     authController.getMe.bind(authController)
@@ -48,6 +53,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.post(
     '/logout',
     {
+      config: { allowDuringAccountDeletion: true },
       preHandler: [fastify.authenticate]
     },
     authController.logout.bind(authController)

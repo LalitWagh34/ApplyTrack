@@ -11,6 +11,9 @@ export async function profileRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.addHook('preHandler', fastify.authenticate);
 
   // Get profile & preferences
+  fastify.delete<{ Body: { userId?: string; email?: string; confirmation?: string } }>('/account', { config: { allowDuringAccountDeletion: true },
+    preHandler: [fastify.rateLimit({ keyPrefix: 'account-delete', max: 3, windowSeconds: 600 })]
+  }, profileController.deleteAccount.bind(profileController));
   fastify.get('/', profileController.getProfile.bind(profileController));
 
   // Upload & parse PDF resume with Groq

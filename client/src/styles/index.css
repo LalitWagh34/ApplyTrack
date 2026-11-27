@@ -245,6 +245,13 @@ body {
 .workspace-sync-error button { background: transparent; color: var(--text-primary); border: none; text-decoration: underline; cursor: pointer; font: inherit; }
 .workspace-sync-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 20px; padding: 12px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-subtle); font-size: 0.8rem; }
 .workspace-sync-notice button { margin-left: auto; background: transparent; border: none; color: var(--text-secondary); cursor: pointer; font: inherit; }
+.account-deletion { padding: 18px; border: 1px solid var(--stage-rejected); border-radius: 14px; }
+.account-deletion h3 { margin: 0 0 10px; font-size: 0.96rem; }
+.account-deletion p { font-size: 0.8rem; color: var(--text-secondary); line-height: 1.6; }
+.account-deletion label { display: grid; gap: 6px; font-size: 0.8rem; margin: 12px 0; }
+.account-deletion input { padding: 10px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-primary); background: var(--bg-surface); }
+.account-deletion button { padding: 10px 12px; margin: 5px 8px 5px 0; border: 1px solid var(--stage-rejected); border-radius: 8px; background: var(--bg-surface); color: var(--stage-rejected); font: inherit; font-size: 0.8rem; cursor: pointer; }
+.account-deletion button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .profile-page-footer {
   position: sticky;

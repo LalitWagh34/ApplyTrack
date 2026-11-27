@@ -15,8 +15,9 @@ test('budget reservations use one transaction, lock global before user, and roll
       let query = 0;
       try {
         await operation({ $queryRaw: async (parts, ...values) => {
-          const scope = ++query === 1 ? 'global' : 'user';
+          const scope = ++query === 1 ? 'account' : query === 2 ? 'global' : 'user';
           events.push(scope);
+          if (scope === 'account') { assert.ok(parts.join('?').includes('FOR SHARE')); return [{ id: 'account-a' }]; }
           assert.ok(parts.join('?').includes('ON CONFLICT'));
           assert.ok(parts.join('?').includes('RETURNING'));
           assert.ok(values.includes(1500));
@@ -36,11 +37,11 @@ test('budget reservations use one transaction, lock global before user, and roll
   });
   const { reserveAiBudget } = require('./ai-budget.service.js') as typeof import('./ai-budget.service.js');
   await reserveAiBudget('account-a', 1500);
-  assert.deepEqual(events, ['begin', 'global', 'user', 'commit']);
+  assert.deepEqual(events, ['begin', 'account', 'global', 'user', 'commit']);
   events.length = 0; deny = 'global';
   await assert.rejects(reserveAiBudget('account-a', 1500), /shared AI budget/);
-  assert.deepEqual(events, ['begin', 'global', 'rollback']);
+  assert.deepEqual(events, ['begin', 'account', 'global', 'rollback']);
   events.length = 0; deny = 'user';
   await assert.rejects(reserveAiBudget('account-a', 1500), /daily AI allowance/);
-  assert.deepEqual(events, ['begin', 'global', 'user', 'rollback']);
+  assert.deepEqual(events, ['begin', 'account', 'global', 'user', 'rollback']);
 });

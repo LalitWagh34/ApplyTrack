@@ -214,6 +214,22 @@ All protected endpoints require authorization header: `Authorization: Bearer <JW
 | `GET` | `/` | Bearer JWT | Returns AI user preferences, target roles, top skills, and portfolio projects |
 | `PUT` | `/` | Bearer JWT | Updates profile context and AI configuration |
 | `POST` | `/resume` | Bearer JWT | Streams PDF base64, parses in-memory (`pdf-parse`), and extracts AI context via Groq |
+| `DELETE` | `/account` | Bearer JWT + single-use verification | Permanently deletes the authenticated account after matching email and `DELETE` confirmation |
+
+Account deletion is available under Profile → Data & account. Verification uses the same linked
+Google or GitHub identity and expires after five minutes. Returning from verification does not
+delete anything automatically. The confirmed operation removes the user's applications, timelines,
+follow-up logs, settings, push subscriptions, personal AI usage records, credentials and account.
+It also cleans owned Redis records and attempts to revoke provider permissions. A failed provider
+revocation is reported so the user can remove permissions manually. Shared AI totals remain intact.
+
+Apply the additive `20261128010000_account_deletion_guard` migration before deploying this code;
+authentication queries require its new nullable `User.deletionRequestedAt` column. The migration
+does not delete records. Cleanup marks an account inaccessible first; if cleanup fails, the owner
+can verify again and resume. Existing JWTs cannot access an account after it is removed.
+The current browser's cache and saved AI vault are cleared. Offline devices, downloaded exports
+and retained database backups cannot be remotely erased by this operation. Redis cleanup runs only
+on confirmed deletion and introduces no background workers or polling.
 
 ### 6. Notifications (`/api/v1/notifications`)
 | Method | Endpoint | Auth | Description |

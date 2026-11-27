@@ -12,6 +12,7 @@ import { AuthProvider, OAuthUserProfile, UserSessionPayload } from './auth.types
 
 const OAUTH_STATE_TTL_SECONDS = 10 * 60;
 const AUTH_EXCHANGE_TTL_SECONDS = 60;
+export interface OAuthContext { provider: AuthProvider; purpose?: 'delete'; userId?: string }
 
 function hashSingleUseValue(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -64,7 +65,7 @@ export class AuthService {
   /**
    * Exchanges Google authorization code for tokens, extracts profile, and updates DB
    */
-  public async handleGoogleCallback(code: string): Promise<OAuthUserProfile & { userId: string }> {
+  public async handleGoogleCallback(code: string, expectedUserId?: string): Promise<OAuthUserProfile & { userId: string }> {
     const oauth2Client = this.getGoogleOAuthClient();
     const { tokens } = await oauth2Client.getToken(code);
     oauth2Client.setCredentials(tokens);
@@ -76,12 +77,17 @@ export class AuthService {
       throw new Error('Google OAuth failed: No email returned from profile');
     }
 
+    if (expectedUserId) {
+      const target = await prisma.user.findUnique({ where: { id: expectedUserId }, select: { googleId: true } });
+      if (!target?.googleId || target.googleId !== profile.id) throw new Error('Sign in with the Google account already linked to this ApplyTrack account.');
+    }
     const encryptedToken = tokens.refresh_token
       ? cryptoService.encrypt(tokens.refresh_token)
       : undefined;
 
     // Upsert User in database
-    const user = await prisma.user.upsert({
+    const user = expectedUserId ? await prisma.user.update({ where: { id: expectedUserId },
+      data: { ...(encryptedToken && { encryptedGoogleToken: encryptedToken }) } }) : await prisma.user.upsert({
       where: { email: profile.email },
       update: {
         fullName: profile.name || undefined,
@@ -123,10 +129,10 @@ export class AuthService {
     return `https://github.com/login/oauth/authorize?${params.toString()}`;
   }
 
-  public async createOAuthState(redis: Redis, provider: AuthProvider): Promise<string> {
+  public async createOAuthState(redis: Redis, provider: AuthProvider, context?: { purpose: 'delete'; userId: string }): Promise<string> {
     const state = randomBytes(32).toString('base64url');
     const key = `auth:oauth-state:${hashSingleUseValue(state)}`;
-    const result = await redis.set(key, provider, 'EX', OAUTH_STATE_TTL_SECONDS, 'NX');
+    const result = await redis.set(key, context ? JSON.stringify({ provider, ...context }) : provider, 'EX', OAUTH_STATE_TTL_SECONDS, 'NX');
 
     if (result !== 'OK') {
       throw new Error('Unable to initialize secure OAuth state');
@@ -136,9 +142,42 @@ export class AuthService {
   }
 
   public async consumeOAuthState(redis: Redis, state: string, provider: AuthProvider): Promise<boolean> {
+    return Boolean(await this.consumeOAuthContext(redis, state, provider));
+  }
+
+  public async consumeOAuthContext(redis: Redis, state: string, provider: AuthProvider): Promise<OAuthContext | null> {
     const key = `auth:oauth-state:${hashSingleUseValue(state)}`;
     const storedProvider = await consumeRedisValue(redis, key);
-    return storedProvider === provider;
+    if (storedProvider === provider) return { provider };
+    try {
+      const value = JSON.parse(storedProvider || 'null') as Partial<OAuthContext> | null;
+      return value?.provider === provider && value.purpose === 'delete' && typeof value.userId === 'string'
+        ? { provider, purpose: 'delete', userId: value.userId } : null;
+    } catch { return null; }
+  }
+
+  public async createDeletionProof(redis: Redis, userId: string): Promise<string> {
+    const proof = randomBytes(32).toString('base64url');
+    if (await redis.set(`auth:delete-proof:${hashSingleUseValue(proof)}`, userId, 'EX', 300, 'NX') !== 'OK') {
+      throw new Error('Unable to initialize deletion verification.');
+    }
+    return proof;
+  }
+
+  public async consumeDeletionProof(redis: Redis, proof: string, userId: string): Promise<boolean> {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(proof)) return false;
+    const result = await redis.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('DEL', KEYS[1]); return 1 end; return 0",
+      1, `auth:delete-proof:${hashSingleUseValue(proof)}`, userId);
+    return result === 1;
+  }
+
+  public async canReauthenticate(userId: string, provider: AuthProvider): Promise<boolean> {
+    const account = await prisma.user.findUnique({ where: { id: userId }, select: { googleId: true, githubId: true } });
+    return Boolean(provider === 'google' ? account?.googleId : account?.githubId);
+  }
+
+  public async sessionAccountExists(userId: string): Promise<boolean> {
+    return Boolean(await prisma.user.findUnique({ where: { id: userId }, select: { id: true } }));
   }
 
   public async createAuthExchangeCode(redis: Redis, payload: UserSessionPayload): Promise<string> {
@@ -169,7 +208,7 @@ export class AuthService {
   /**
    * Exchanges GitHub authorization code for access token, extracts user profile, and updates DB
    */
-  public async handleGitHubCallback(code: string): Promise<OAuthUserProfile & { userId: string }> {
+  public async handleGitHubCallback(code: string, expectedUserId?: string): Promise<OAuthUserProfile & { userId: string }> {
     // 1. Exchange code for access token
     const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST',
@@ -219,10 +258,15 @@ export class AuthService {
       throw new Error('GitHub OAuth failed: No verified email associated with this account');
     }
 
+    if (expectedUserId) {
+      const target = await prisma.user.findUnique({ where: { id: expectedUserId }, select: { githubId: true } });
+      if (!target?.githubId || target.githubId !== String(ghUser.id)) throw new Error('Sign in with the GitHub account already linked to this ApplyTrack account.');
+    }
     const encryptedToken = cryptoService.encrypt(accessToken);
 
     // 4. Upsert User in database
-    const user = await prisma.user.upsert({
+    const user = expectedUserId ? await prisma.user.update({ where: { id: expectedUserId },
+      data: { encryptedGithubToken: encryptedToken } }) : await prisma.user.upsert({
       where: { email: primaryEmail },
       update: {
         fullName: ghUser.name || ghUser.login,
@@ -255,10 +299,11 @@ export class AuthService {
    */
   public async getUserProfile(userId: string) {
     const user = await prisma.user.findUnique({
-      where: { id: userId, isArchived: false },
+      where: { id: userId },
       select: {
         id: true,
         email: true,
+        deletionRequestedAt: true,
         fullName: true,
         avatarUrl: true,
         googleId: true,
@@ -278,6 +323,8 @@ export class AuthService {
     return {
       id: user.id,
       email: user.email,
+      googleId: user.googleId,
+      accountDeletionPending: Boolean(user.deletionRequestedAt),
       fullName: user.fullName,
       avatarUrl: user.avatarUrl,
       hasGoogleLinked: Boolean(user.encryptedGoogleToken),

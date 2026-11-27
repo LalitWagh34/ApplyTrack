@@ -19,6 +19,9 @@ export async function reserveAiBudget(userId: string, tokens: number): Promise<v
   // Global row is locked first in every transaction. A denied user rolls back
   // the global reservation too. Provider calls run only after commit, never in a DB transaction.
   await prisma.$transaction(async transaction => {
+    const active = await transaction.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR SHARE`;
+    if (!active.length) throw new AiError('This account is unavailable.', 401);
     const global = await transaction.$queryRaw<Array<{ requests: number }>>`
       INSERT INTO "AiUsageCounter" ("scope", "day", "requests", "reservedTokens")
       SELECT 'global', ${day}, 1, ${tokens} WHERE ${tokens} <= ${globalTokens}

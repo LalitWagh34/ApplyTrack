@@ -60,6 +60,7 @@ export function AppContent() {
   const [lastManualSyncAt, setLastManualSyncAt] = useState<string | null>(null);
   const [gmailSyncError, setGmailSyncError] = useState<string | null>(null);
   const [gmailSyncMessage, setGmailSyncMessage] = useState<string | null>(null);
+  const [accountDeletedMessage, setAccountDeletedMessage] = useState<string | null>(null);
   const [gmailWatchWarning, setGmailWatchWarning] = useState<string | null>(null);
 
   const openProfile = useCallback(() => {
@@ -157,6 +158,10 @@ export function AppContent() {
           setPendingFollowUps([]);
         }
         setUser(currentUser);
+        if (currentUser.accountDeletionPending) {
+          setApplications([]); setPendingFollowUps([]); setIsProfilePage(true);
+          return;
+        }
         if (currentUser.gmailSyncMode === 'activity') setGmailWatchWarning(null);
         const [appsRes, followupsRes] = await Promise.allSettled([
           applicationsApi.list(),
@@ -228,9 +233,9 @@ export function AppContent() {
   }, [fetchData, user?.id]);
 
   useEffect(() => {
-    if (!user?.hasGoogleLinked || user.gmailSyncMode !== 'activity') return;
+    if (!user?.hasGoogleLinked || user.gmailSyncMode !== 'activity' || user.deletionReady || user.accountDeletionPending) return;
     return subscribeToActivitySync(() => { void fetchData(); void handleSyncGmail('auto'); });
-  }, [user?.id, user?.hasGoogleLinked, user?.gmailSyncMode, handleSyncGmail]);
+  }, [user?.id, user?.hasGoogleLinked, user?.gmailSyncMode, user?.deletionReady, user?.accountDeletionPending, handleSyncGmail]);
 
   // Handle OAuth Token and Error from Redirect Callback URL
   useEffect(() => {
@@ -238,6 +243,7 @@ export function AppContent() {
     const token = params.get('token');
     const authCode = params.get('auth_code');
     const authError = params.get('error');
+    if (params.get('account_action') === 'delete') setIsProfilePage(true);
     if (params.get('gmail_watch') === 'failed') {
       setGmailWatchWarning('Gmail connected, but automatic tracking could not be started. You can still sync manually.');
     }
@@ -421,8 +427,8 @@ export function AppContent() {
 
   const profileSettings = (
     <ProfilePopover
-      isOpen={isProfilePage || isProfileOpen}
-      presentation={isProfilePage ? 'page' : 'modal'}
+      isOpen={isProfilePage || isProfileOpen || Boolean(user?.accountDeletionPending)}
+      presentation={isProfilePage || user?.accountDeletionPending ? 'page' : 'modal'}
       onClose={isProfilePage ? closeProfilePage : () => setIsProfileOpen(false)}
       user={user}
       onLogout={() => {
@@ -434,6 +440,14 @@ export function AppContent() {
         if (isProfilePage) closeProfilePage();
       }}
       onProfileUpdated={setUser}
+      onAccountDeleted={result => {
+        setUser(null); setApplications([]); setPendingFollowUps([]);
+        setIsProfileOpen(false); setIsProfilePage(false);
+        window.history.replaceState({}, '', '/');
+        setAccountDeletedMessage(result.providerCleanupIncomplete
+          ? 'Your ApplyTrack account was deleted. Some provider permissions could not be revoked; remove ApplyTrack in your provider’s connected-app settings.'
+          : 'Your ApplyTrack account and stored data have been permanently deleted.');
+      }}
       applications={applications}
       gmailSync={{
         isSyncing,
@@ -445,7 +459,7 @@ export function AppContent() {
     />
   );
 
-  if (isProfilePage) {
+  if (isProfilePage || user?.accountDeletionPending) {
     return (
       <>
         {profileSettings}
@@ -509,6 +523,7 @@ export function AppContent() {
 
         {/* View Content */}
         <main className="has-mobile-bottom-nav" style={{ flex: 1 }}>
+          {accountDeletedMessage && <div role="status" className="workspace-sync-notice">{accountDeletedMessage}</div>}
           {gmailSyncMessage && <div role="status" className="workspace-sync-notice"><span>{gmailSyncMessage}</span><button type="button" onClick={() => setGmailSyncMessage(null)}>Dismiss</button></div>}
           {gmailSyncError && (
             <div role="alert" className="workspace-sync-error">

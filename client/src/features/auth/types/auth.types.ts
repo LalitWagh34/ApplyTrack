@@ -11,6 +11,8 @@ export interface User {
   googleWatchExpiry?: string | null;
   gmailLastSyncAt?: string | null;
   gmailSyncMode?: 'activity' | 'push';
+  accountDeletionPending?: boolean;
+  deletionReady?: boolean;
   hasGithubLinked?: boolean;
   googleId?: string | null;
   githubId?: string | null;

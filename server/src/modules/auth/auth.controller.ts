@@ -47,13 +47,15 @@ export class AuthController {
     }
 
     try {
-      if (!state || !(await authService.consumeOAuthState(request.server.redis, state, 'google'))) {
+      const context = state ? await authService.consumeOAuthContext(request.server.redis, state, 'google') : null;
+      if (!context) {
         return reply.redirect(buildClientRedirectUrl('/?error=Invalid%20or%20expired%20Google%20login%20state'));
       }
 
-      const userProfile = await authService.handleGoogleCallback(code);
+      const userProfile = await authService.handleGoogleCallback(code, context.userId);
+      if (context.userId && userProfile.userId !== context.userId) throw new Error('Reauthentication account mismatch.');
       let watchSetupFailed = false;
-      if (env.GMAIL_SYNC_MODE === 'push') try {
+      if (env.GMAIL_SYNC_MODE === 'push' && context.purpose !== 'delete') try {
         // Finish persisting watch status before the browser fetches its profile.
         await gmailService.setupWatch(userProfile.userId);
         request.log.info({ userId: userProfile.userId }, 'Gmail watch registered after Google OAuth.');
@@ -65,12 +67,16 @@ export class AuthController {
         userId: userProfile.userId,
         email: userProfile.email,
         fullName: userProfile.fullName,
-        avatarUrl: userProfile.avatarUrl
+        avatarUrl: userProfile.avatarUrl,
+        ...(context.purpose === 'delete' && {
+          deletionProof: await authService.createDeletionProof(request.server.redis, userProfile.userId),
+          deletionVerifiedAt: Math.floor(Date.now() / 1000)
+        })
       });
 
-      return reply.redirect(buildClientRedirectUrl(`/?auth_code=${encodeURIComponent(exchangeCode)}${watchSetupFailed ? '&gmail_watch=failed' : ''}`));
+      return reply.redirect(buildClientRedirectUrl(`/?auth_code=${encodeURIComponent(exchangeCode)}${context.purpose === 'delete' ? '&account_action=delete' : ''}${watchSetupFailed ? '&gmail_watch=failed' : ''}`));
     } catch (error) {
-      request.log.error({ err: error }, 'Google callback error:');
+      request.log.error({ errorType: error instanceof Error ? error.name : 'unknown' }, 'Google callback error:');
       return reply.redirect(buildClientRedirectUrl(`/?error=${encodeURIComponent(getErrorMessage(error, 'Failed to authenticate with Google'))}`));
     }
   }
@@ -99,21 +105,27 @@ export class AuthController {
     }
 
     try {
-      if (!state || !(await authService.consumeOAuthState(request.server.redis, state, 'github'))) {
+      const context = state ? await authService.consumeOAuthContext(request.server.redis, state, 'github') : null;
+      if (!context) {
         return reply.redirect(buildClientRedirectUrl('/?error=Invalid%20or%20expired%20GitHub%20login%20state'));
       }
 
-      const userProfile = await authService.handleGitHubCallback(code);
+      const userProfile = await authService.handleGitHubCallback(code, context.userId);
+      if (context.userId && userProfile.userId !== context.userId) throw new Error('Reauthentication account mismatch.');
       const exchangeCode = await authService.createAuthExchangeCode(request.server.redis, {
         userId: userProfile.userId,
         email: userProfile.email,
         fullName: userProfile.fullName,
-        avatarUrl: userProfile.avatarUrl
+        avatarUrl: userProfile.avatarUrl,
+        ...(context.purpose === 'delete' && {
+          deletionProof: await authService.createDeletionProof(request.server.redis, userProfile.userId),
+          deletionVerifiedAt: Math.floor(Date.now() / 1000)
+        })
       });
 
-      return reply.redirect(buildClientRedirectUrl(`/?auth_code=${encodeURIComponent(exchangeCode)}`));
+      return reply.redirect(buildClientRedirectUrl(`/?auth_code=${encodeURIComponent(exchangeCode)}${context.purpose === 'delete' ? '&account_action=delete' : ''}`));
     } catch (error) {
-      request.log.error({ err: error }, 'GitHub callback error:');
+      request.log.error({ errorType: error instanceof Error ? error.name : 'unknown' }, 'GitHub callback error:');
       return reply.redirect(buildClientRedirectUrl(`/?error=${encodeURIComponent(getErrorMessage(error, 'Failed to authenticate with GitHub'))}`));
     }
   }
@@ -123,7 +135,7 @@ export class AuthController {
     reply: FastifyReply
   ) {
     const sessionPayload = await authService.consumeAuthExchangeCode(request.server.redis, request.body.code);
-    if (!sessionPayload) {
+    if (!sessionPayload || !(await authService.sessionAccountExists(sessionPayload.userId))) {
       return reply.status(401).send(errorResponse('Authentication code is invalid or expired'));
     }
 
@@ -141,7 +153,16 @@ export class AuthController {
       return reply.status(404).send(errorResponse('User profile not found'));
     }
 
-    return reply.send(successResponse(profile));
+    return reply.send(successResponse({ ...profile, deletionReady: Boolean(request.user.deletionProof
+      && request.user.deletionVerifiedAt && Date.now() / 1000 - request.user.deletionVerifiedAt < 300) }));
+  }
+
+  public async reauthenticateForDeletion(request: FastifyRequest<{ Body: { provider?: string } }>, reply: FastifyReply) {
+    const provider = request.body?.provider;
+    if (provider !== 'google' && provider !== 'github') return reply.status(400).send(errorResponse('Choose a linked sign-in provider.'));
+    if (!(await authService.canReauthenticate(request.user.userId, provider))) return reply.status(403).send(errorResponse('That sign-in provider is not linked to your account.'));
+    const state = await authService.createOAuthState(request.server.redis, provider, { purpose: 'delete', userId: request.user.userId });
+    return reply.send(successResponse({ url: provider === 'google' ? authService.getGoogleAuthUrl(state) : authService.getGitHubAuthUrl(state) }));
   }
 
   /**

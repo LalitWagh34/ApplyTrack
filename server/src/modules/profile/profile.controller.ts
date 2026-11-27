@@ -7,8 +7,32 @@ import { profileService } from './profile.service.js';
 import { ParseResumeRequest, UpdateProfileRequest } from './profile.types.js';
 import { successResponse, errorResponse } from '../../utils/apiResponse.js';
 import { AiError, aiOptionsSchema } from '../../services/ai-provider.service.js';
+import { authService } from '../auth/auth.service.js';
+import { AccountDeletionError, deleteConfirmedAccount } from './account-deletion.service.js';
+import { z } from 'zod';
+const deleteAccountBody = z.object({ userId: z.string().min(1).max(100), email: z.string().min(1).max(320), confirmation: z.literal('DELETE') }).strict();
 
 export class ProfileController {
+  public async deleteAccount(request: FastifyRequest<{ Body: { userId?: string; email?: string; confirmation?: string } }>, reply: FastifyReply) {
+    reply.header('cache-control', 'no-store');
+    const parsed = deleteAccountBody.safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send(errorResponse('Enter DELETE and the email for this account.'));
+    const body = parsed.data;
+    const account = await authService.getUserProfile(request.user.userId);
+    if (!account || body?.userId !== request.user.userId || body.confirmation !== 'DELETE'
+      || body.email?.trim().toLowerCase() !== account.email.toLowerCase()) {
+      return reply.status(400).send(errorResponse('Enter DELETE and the email for this account.'));
+    }
+    const proof = request.user.deletionProof;
+    if (!proof || !(await authService.consumeDeletionProof(request.server.redis, proof, request.user.userId))) {
+      return reply.status(403).send(errorResponse('Verify your linked account again before deleting.'));
+    }
+    try { return reply.send(successResponse(await deleteConfirmedAccount(request.user.userId, request.server.redis))); }
+    catch (error) {
+      return reply.status(error instanceof AccountDeletionError ? error.statusCode : 503).send(errorResponse(
+        error instanceof AccountDeletionError ? error.message : 'Deletion could not finish. Verify again to resume cleanup.'));
+    }
+  }
   /**
    * Get current user profile and AI context
    */

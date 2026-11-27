@@ -10,7 +10,7 @@ function setup(t: TestContext, watch: () => Promise<void>, validState = true, mo
   let expiry: string | null = null;
   const stubs: Array<[string, unknown]> = [
     ['./auth.service.js', { authService: {
-      consumeOAuthState: async () => validState,
+      consumeOAuthContext: async () => validState ? { provider: 'google' } : null,
       handleGoogleCallback: async () => {
         events.push('save-google-connection');
         return { userId: 'account-a', email: 'a@example.test' };

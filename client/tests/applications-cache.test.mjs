@@ -18,13 +18,22 @@ const cacheUrl = moduleUrl('../src/features/applications/cache/applicationsCache
 const { createApplicationsCache, applicationsCache, getCacheUserId } = await import(cacheUrl);
 const configUrl = `data:text/javascript;base64,${Buffer.from(`export const API_ENDPOINTS = {
   APPLICATIONS: '/api/v1/applications',
+  PROFILE: '/api/v1/profile',
   AUTH: { ME: '/api/v1/auth/me', LOGOUT: '/api/v1/auth/logout', EXCHANGE: '/api/v1/auth/exchange' }
 };`).toString('base64')}`;
 const { applicationsApi } = await import(moduleUrl('../src/features/applications/api/applicationsApi.ts', [
   ["from '../cache/applicationsCache.js'", `from '${cacheUrl}'`],
   ["from '../../../config/api.config.js'", `from '${configUrl}'`]
 ]));
+const aiSettingsUrl = moduleUrl('../src/features/ai/aiSettings.ts', [["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`]]);
+const deletionUrl = moduleUrl('../src/features/profile/api/accountDeletionApi.ts', [
+  ["from '../../../config/api.config.js'", `from '${configUrl}'`],
+  ["from '../../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`],
+  ["from '../../ai/aiSettings.js'", `from '${aiSettingsUrl}'`]
+]);
+const { accountDeletionApi } = await import(deletionUrl);
 const { authApi, getCachedSessionUser } = await import(moduleUrl('../src/features/auth/api/authApi.ts', [
+  ["from '../../profile/api/accountDeletionApi.js'", `from '${deletionUrl}'`],
   ["from '../../ai/aiSettings.js'", `from '${moduleUrl('../src/features/ai/aiSettings.ts', [["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`]])}'`],
   ["from '../../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`],
   ["from '../../../config/api.config.js'", `from '${configUrl}'`]
@@ -93,6 +102,42 @@ test('automatic sync coalesces requests and cooldown responses leave the cached 
   assert.equal((await first).skipped, true);
   assert.equal(calls, 1);
   assert.equal(applicationsCache.isCurrent(session), true);
+});
+
+test('a deleted-account response clears its saved AI vault and sync hints while retaining other accounts vaults', async t => {
+  const storage = browser(t);
+  storage.setItem('applytrack_ai_vault:v1:account-a', 'encrypted-fixture');
+  storage.setItem('applytrack_ai_vault:v1:account-b', 'other-encrypted-fixture');
+  storage.setItem('applytrack_gmail_auto_after_account-a', '123');
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ code: 'ACCOUNT_DELETED' }), { status: 401 }));
+  assert.equal(await authApi.getMe(), null);
+  assert.equal(storage.getItem('applytrack_ai_vault:v1:account-a'), null);
+  assert.equal(storage.getItem('applytrack_gmail_auto_after_account-a'), null);
+  assert.equal(storage.getItem('applytrack_ai_vault:v1:account-b'), 'other-encrypted-fixture');
+  assert.equal(storage.getItem('applytrack_token'), null);
+});
+
+test('an account switch while parsing a deletion response cannot clear the new account', async t => {
+  const storage = browser(t);
+  const body = deferred();
+  t.mock.method(globalThis, 'fetch', async () => ({ status: 401, json: () => body.promise }));
+  const pending = authApi.getMe();
+  await Promise.resolve(); await Promise.resolve();
+  const nextToken = token('account-b'); storage.setItem('applytrack_token', nextToken);
+  body.resolve({ code: 'ACCOUNT_DELETED' });
+  await pending;
+  assert.equal(storage.getItem('applytrack_token'), nextToken);
+});
+
+test('finishing deletion from an old session never signs out a newly selected account', async t => {
+  const storage = browser(t);
+  const gate = deferred();
+  t.mock.method(globalThis, 'fetch', async () => gate.promise);
+  const pending = accountDeletionApi.deleteAccount('account-a', 'account-a@example.test', 'DELETE');
+  const nextToken = token('account-b'); storage.setItem('applytrack_token', nextToken);
+  gate.resolve(response({ deleted: true, providerCleanupIncomplete: false }));
+  await assert.rejects(pending, /previous account was deleted/);
+  assert.equal(storage.getItem('applytrack_token'), nextToken);
 });
 
 test('a sync response from the old account cannot invalidate the new account cache', async t => {

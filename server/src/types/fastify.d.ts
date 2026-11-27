@@ -10,6 +10,9 @@ import { RateLimitHandler, RateLimitOptions } from '../plugins/rate-limit.plugin
 import { UserSessionPayload } from '../modules/auth/auth.types.js';
 
 declare module 'fastify' {
+  interface FastifyContextConfig {
+    allowDuringAccountDeletion?: boolean;
+  }
   interface FastifyInstance {
     prisma: PrismaClient;
     redis: Redis;

@@ -11,6 +11,8 @@ import { Application } from '../../applications/types/application.types.js';
 import { exportApplicationsToCSV } from '../../../utils/csvExport.utils.js';
 import { GmailSyncStatus, GmailSyncStatusProps } from '../../../components/GmailSyncStatus.js';
 import { AiSettingsPanel } from '../../ai/AiSettingsPanel.js';
+import { AccountDeletionPanel } from './AccountDeletionPanel.js';
+import type { AccountDeletionResult } from '../api/accountDeletionApi.js';
 import {
   X,
   ArrowLeft,
@@ -41,6 +43,7 @@ interface ProfilePopoverProps {
   applications?: Application[];
   presentation?: 'modal' | 'page';
   gmailSync: Omit<GmailSyncStatusProps, 'user'>;
+  onAccountDeleted: (result: AccountDeletionResult) => void;
 }
 
 type ProfileSection = 'personal' | 'connections' | 'drafts' | 'notifications' | 'data';
@@ -49,7 +52,7 @@ const profileSections: Array<{ id: ProfileSection; label: string }> = [
   { id: 'connections', label: 'Connections' },
   { id: 'drafts', label: 'Draft context' },
   { id: 'notifications', label: 'Notifications' },
-  { id: 'data', label: 'Data export' }
+  { id: 'data', label: 'Data & account' }
 ];
 
 export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
@@ -60,13 +63,14 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   onProfileUpdated,
   applications = [],
   presentation = 'modal',
-  gmailSync
+  gmailSync,
+  onAccountDeleted
 }) => {
   const isPage = presentation === 'page';
   const headingRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [activeSection, setActiveSection] = useState<ProfileSection>('personal');
-  useEffect(() => { setActiveSection('personal'); }, [user?.id]);
+  useEffect(() => { setActiveSection(user?.deletionReady || user?.accountDeletionPending ? 'data' : 'personal'); }, [user?.id, user?.deletionReady, user?.accountDeletionPending]);
   // Personal Profile state
   const [fullName, setFullName] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -480,7 +484,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
         </div>
 
         <nav className="profile-sections" aria-label="Profile sections">
-          {profileSections.map(section => (
+          {profileSections.filter(section => !user.accountDeletionPending || section.id === 'data').map(section => (
             <button
               key={section.id}
               type="button"
@@ -1014,6 +1018,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           </div>
 
           {/* CARD 4: DATA PORTABILITY & EXPORT */}
+          {activeSection === 'data' && <AccountDeletionPanel user={user} onDeleted={onAccountDeleted} />}
           <div
             hidden={activeSection !== 'data'}
             style={{

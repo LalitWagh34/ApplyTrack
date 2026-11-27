@@ -26,6 +26,8 @@ export interface OAuthUserProfile {
 }
 
 export interface UserSessionPayload {
+  deletionProof?: string;
+  deletionVerifiedAt?: number;
   userId: string;
   email: string;
   fullName?: string | null;

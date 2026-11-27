@@ -5,6 +5,7 @@ import { User } from '../types/auth.types.js';
 import { API_ENDPOINTS } from '../../../config/api.config.js';
 import { applicationsCache } from '../../applications/cache/applicationsCache.js';
 import { aiSettings } from '../../ai/aiSettings.js';
+import { purgeDeletedAccountData } from '../../profile/api/accountDeletionApi.js';
 
 let pendingProfile: { token: string; generation: number | undefined; request: Promise<User | null> } | null = null;
 
@@ -75,6 +76,10 @@ export const authApi = {
           || (session && !applicationsCache.isSameSession(session))) return null;
 
         if (res.status === 401) {
+          const failure = await res.json().catch(() => ({})) as { code?: string };
+          if (localStorage.getItem('applytrack_token') !== token
+            || (session && !applicationsCache.isSameSession(session))) return null;
+          if (failure.code === 'ACCOUNT_DELETED' && session) purgeDeletedAccountData(session.userId);
           // Token is genuinely expired or invalidated by server
           localStorage.removeItem('applytrack_token');
           localStorage.removeItem('applytrack_user');
