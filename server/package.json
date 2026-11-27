@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "prestart": "npm run build",
+    "start:build": "npm run build && npm run start",
     "start": "node dist/server.js",
     "lint": "oxlint",
     "prisma:generate": "prisma generate",

@@ -6,7 +6,7 @@ services:
     plan: free
     region: oregon
     buildCommand: npm install && npm run build:server
-    startCommand: npm run start:server
+    startCommand: node server/dist/server.js
     healthCheckPath: /health
     autoDeploy: true
     envVars:

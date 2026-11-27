@@ -327,8 +327,10 @@ expiring within 48 hours. This change does not add a follow-up reminder schedule
 Queue and worker commands share one Redis connection to reuse Lua scripts, while blocking
 commands use dedicated connections. `/health` and `/api/v1/health` report process liveness
 without querying PostgreSQL or Redis. `/ready` and `/api/v1/ready` check both dependencies,
-with results cached for 30 seconds. `npm start` rebuilds the server before starting so stale
-compiled workers are not accidentally launched. Active jobs, security checks, readiness probes,
+with results cached for 30 seconds. Build the server before starting it; Render runs
+`node server/dist/server.js` after its build step. Startup does not run TypeScript again.
+For local build-and-start, use `npm run start:build --workspace=applytrack-server`.
+Active jobs, security checks, readiness probes,
 recovery scans, restarts and additional backend instances still use Redis.
 
 ---
