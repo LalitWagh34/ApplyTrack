@@ -188,9 +188,9 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
           <span
             className="badge"
             style={{
-              backgroundColor: 'rgba(59, 130, 246, 0.08)',
+              backgroundColor: 'var(--accent-subtle)',
               color: 'var(--accent)',
-              border: '1px solid rgba(59, 130, 246, 0.2)',
+              border: '1px solid var(--accent-border)',
               fontSize: '0.68rem',
               fontWeight: 500
             }}

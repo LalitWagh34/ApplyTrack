@@ -13,6 +13,7 @@ import { GmailSyncStatus, GmailSyncStatusProps } from '../../../components/Gmail
 import { AiSettingsPanel } from '../../ai/AiSettingsPanel.js';
 import { AccountDeletionPanel } from './AccountDeletionPanel.js';
 import { ProfileIdentity } from './ProfileIdentity.js';
+import { useDialogFocus } from '../../../hooks/useDialogFocus.js';
 import type { AccountDeletionResult } from '../api/accountDeletionApi.js';
 import {
   X,
@@ -93,6 +94,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isTestingPush, setIsTestingPush] = useState(false);
+  const dialogRef = useDialogFocus(isOpen && !isPage && Boolean(user), onClose, !isSaving && !isUploading);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -344,6 +346,13 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
 
   // Save All Changes
   const handleSave = async () => {
+    if (isSaving) return;
+    if (portfolioLink.trim()) {
+      try {
+        const url = new URL(portfolioLink.trim());
+        if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Unsupported link');
+      } catch { showStatus('error', 'Enter a full http:// or https:// portfolio URL before saving.'); setActiveSection('drafts'); return; }
+    }
     setIsSaving(true);
     clearStatus();
 
@@ -358,7 +367,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
         avatarUrl,
         targetRole,
         topSkills,
-        portfolioLink,
+        portfolioLink: portfolioLink.trim(),
         topProjects: projectsArr,
         followUpCadenceDays: followUpCadence,
         notificationsEnabled: isPushEnabled
@@ -401,6 +410,11 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           }}
         >
           <div
+            ref={dialogRef}
+            role={isPage ? undefined : 'dialog'}
+            aria-modal={isPage ? undefined : true}
+            aria-labelledby="profile-settings-title"
+            tabIndex={-1}
             className={isPage ? 'profile-page-content profile-settings-content' : 'profile-settings-content'}
             style={{
               width: '100%',
@@ -436,6 +450,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className={isPage ? 'profile-page-title' : undefined} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <ProfileHeading
+                id="profile-settings-title"
                 ref={headingRef}
                 tabIndex={isPage ? -1 : undefined}
                 aria-label={isPage ? 'Profile and settings' : undefined}
@@ -456,7 +471,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                   padding: '2px 8px',
                   borderRadius: '9999px',
                   backgroundColor: 'rgba(22, 163, 74, 0.12)',
-                  color: '#16a34a',
+                  color: 'var(--stage-offer)',
                   border: '1px solid rgba(22, 163, 74, 0.25)'
                 }}
               >
@@ -571,7 +586,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                     width: '74px',
                     height: '74px',
                     borderRadius: '50%',
-                    backgroundColor: 'var(--accent)',
+                    backgroundColor: 'var(--action-bg)',
                     color: '#ffffff',
                     display: 'flex',
                     alignItems: 'center',
@@ -749,7 +764,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                   padding: '11px 14px',
                   borderRadius: '10px',
                   border: '1.5px dashed var(--accent)',
-                  backgroundColor: 'rgba(34, 197, 94, 0.08)',
+                  backgroundColor: 'var(--accent-subtle)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -980,7 +995,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                     padding: '6px 14px',
                     borderRadius: '8px',
                     border: 'none',
-                    backgroundColor: isPushEnabled ? 'rgba(244, 63, 94, 0.12)' : '#16a34a',
+                    backgroundColor: isPushEnabled ? 'rgba(244, 63, 94, 0.12)' : 'var(--action-bg)',
                     color: isPushEnabled ? '#e11d48' : '#ffffff',
                     fontSize: '0.78rem',
                     fontWeight: 700,
@@ -1115,12 +1130,12 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
               padding: '9px 22px',
               borderRadius: '8px',
               border: 'none',
-              backgroundColor: '#16a34a',
+              backgroundColor: 'var(--action-bg)',
               color: '#ffffff',
               fontSize: '0.84rem',
               fontWeight: 700,
               cursor: isSaving ? 'not-allowed' : 'pointer',
-              boxShadow: '0 2px 8px rgba(22, 163, 74, 0.28)'
+              boxShadow: 'var(--shadow-sm)'
             }}
           >
             <Check size={16} />
@@ -1134,8 +1149,9 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
       {/* Global Floating Toaster (Portal to document.body: Stays visible for 5s even if profile modal is closed!) */}
       {statusMessage && createPortal(
         <div
-          role="status"
-          aria-live="polite"
+          className="profile-save-feedback"
+          role={statusMessage.type === 'error' ? 'alert' : 'status'}
+          aria-live={statusMessage.type === 'error' ? 'assertive' : 'polite'}
           style={{
             position: 'fixed',
             bottom: '28px',
@@ -1151,18 +1167,18 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             display: 'flex',
             alignItems: 'center',
             gap: '12px',
-            backgroundColor: statusMessage.type === 'success' ? '#0b2318' : '#2b0e14',
-            border: `1.5px solid ${statusMessage.type === 'success' ? 'rgba(34, 197, 94, 0.45)' : 'rgba(244, 63, 94, 0.45)'}`,
-            color: statusMessage.type === 'success' ? '#4ade80' : '#fb7185',
+            backgroundColor: 'var(--bg-elevated)',
+            border: `1px solid ${statusMessage.type === 'success' ? 'var(--stage-offer)' : 'var(--stage-rejected)'}`,
+            color: statusMessage.type === 'success' ? 'var(--stage-offer)' : 'var(--stage-rejected)',
             boxShadow: '0 12px 36px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.3)',
             backdropFilter: 'blur(12px)',
             animation: 'fadeInUp 0.22s ease-out'
           }}
         >
           {statusMessage.type === 'success' ? (
-            <CheckCircle2 size={18} style={{ flexShrink: 0, color: '#22c55e' }} />
+            <CheckCircle2 size={18} style={{ flexShrink: 0 }} />
           ) : (
-            <ShieldAlert size={18} style={{ flexShrink: 0, color: '#f43f5e' }} />
+            <ShieldAlert size={18} style={{ flexShrink: 0 }} />
           )}
           <span style={{ lineHeight: 1.4 }}>{statusMessage.text}</span>
           <button
@@ -1171,7 +1187,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             aria-label="Dismiss toast"
             title="Close (✕)"
             style={{
-              background: 'rgba(255, 255, 255, 0.12)',
+              background: 'var(--bg-subtle)',
               border: 'none',
               color: 'currentColor',
               cursor: 'pointer',

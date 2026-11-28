@@ -246,8 +246,8 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
                 width: '36px',
                 height: '36px',
                 borderRadius: '10px',
-                backgroundColor: 'rgba(59, 130, 246, 0.1)',
-                border: '1px solid rgba(59, 130, 246, 0.2)',
+                backgroundColor: 'var(--accent-subtle)',
+                border: '1px solid var(--accent-border)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -342,8 +342,8 @@ export const CalendarPickerModal: React.FC<CalendarPickerModalProps> = ({
               transition: 'all 0.12s ease'
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = 'rgba(59, 130, 246, 0.08)';
-              e.currentTarget.style.borderColor = 'rgba(59, 130, 246, 0.3)';
+              e.currentTarget.style.backgroundColor = 'var(--accent-subtle)';
+              e.currentTarget.style.borderColor = 'var(--accent-border)';
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.backgroundColor = 'var(--bg-subtle)';

@@ -13,20 +13,26 @@ interface ApplicationsListViewProps {
   onSelectApplication: (app: Application) => void;
   onArchive?: (id: string) => void;
   onBatchArchive?: (ids: string[]) => void;
+  hasFilters?: boolean;
+  onClearFilters?: () => void;
+  onAddApplication?: () => void;
 }
 
 export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
   applications,
   onSelectApplication,
   onArchive,
-  onBatchArchive
+  onBatchArchive,
+  hasFilters = false,
+  onClearFilters,
+  onAddApplication
 }) => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   if (applications.length === 0) {
     return (
       <div
-        className="applications-desktop-table"
+        className="applications-empty"
         style={{
           padding: '60px 24px',
           textAlign: 'center',
@@ -35,10 +41,11 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
         }}
       >
         <Building2 size={36} style={{ margin: '0 auto 12px', opacity: 0.5 }} />
-        <p style={{ fontWeight: 600, color: 'var(--text-primary)' }}>No applications found</p>
+        <p style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{hasFilters ? 'No matching applications' : 'No applications yet'}</p>
         <p style={{ fontSize: '0.8rem', marginTop: '4px' }}>
-          Add your first application with "+ New Application" or connect your Gmail account.
+          {hasFilters ? 'Try another search or clear your filters.' : 'Add your first application or connect Gmail from your profile.'}
         </p>
+        {hasFilters && onClearFilters ? <button type="button" onClick={onClearFilters}>Clear filters</button> : onAddApplication && <button type="button" onClick={onAddApplication}>Add application</button>}
       </div>
     );
   }
@@ -110,6 +117,8 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
 
   const getStatusPill = (status: string) => {
     switch (status) {
+      case 'GHOSTED':
+        return <span className="badge" style={{ color: 'var(--stage-ghosted)', backgroundColor: 'var(--bg-subtle)' }}>Ghosted</span>;
       case 'OFFER':
         return <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '0.74rem', fontWeight: 600, color: 'var(--stage-offer)', backgroundColor: 'rgba(16, 185, 129, 0.12)' }}>Offer</span>;
       case 'INTERVIEW':
@@ -281,7 +290,7 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
                     borderBottom: '1px solid var(--border-color)',
                     cursor: 'pointer',
                     transition: 'background-color 0.12s ease',
-                    backgroundColor: isSelected ? 'rgba(59, 130, 246, 0.08)' : 'transparent'
+                    backgroundColor: isSelected ? 'var(--accent-subtle)' : 'transparent'
                   }}
                   onMouseEnter={(e) => {
                     if (!isSelected) e.currentTarget.style.backgroundColor = 'var(--bg-subtle)';

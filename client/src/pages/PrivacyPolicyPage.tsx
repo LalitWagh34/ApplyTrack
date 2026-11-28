@@ -85,13 +85,13 @@ export const PrivacyPolicyPage: React.FC = () => {
           style={{
             padding: '24px',
             borderRadius: '12px',
-            backgroundColor: 'rgba(59, 130, 246, 0.08)',
-            border: '1px solid rgba(59, 130, 246, 0.25)',
+            backgroundColor: 'var(--accent-subtle)',
+            border: '1px solid var(--accent-border)',
             marginBottom: '32px'
           }}
         >
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-            <Lock size={20} style={{ color: '#60a5fa', marginTop: '2px', flexShrink: 0 }} />
+            <Lock size={20} style={{ color: 'var(--accent)', marginTop: '2px', flexShrink: 0 }} />
             <div>
               <h3 style={{ fontSize: '1rem', fontWeight: 700, margin: '0 0 8px 0', color: '#93c5fd' }}>
                 Google API Services User Data Policy Compliance
@@ -102,7 +102,7 @@ export const PrivacyPolicyPage: React.FC = () => {
                   href="https://developers.google.com/terms/api-services-user-data-policy"
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ color: '#60a5fa', textDecoration: 'underline' }}
+                  style={{ color: 'var(--accent)', textDecoration: 'underline' }}
                 >
                   Google API Services User Data Policy
                 </a>

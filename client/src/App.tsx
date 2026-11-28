@@ -1,7 +1,7 @@
 /**
  * ApplyTrack - Root React Application
  * Linear / Meta + Cal AI Hybrid Desktop Workspace
- * Dual Theme (Light & Dark) • Midnight Slate • Zero AI-Slop Purple
+ * Warm ivory and charcoal themes with restrained teal accents.
  */
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ThemeProvider } from './context/ThemeContext.js';
@@ -9,6 +9,7 @@ import { Sidebar, ActiveNavView } from './components/Sidebar.js';
 import { Navbar } from './components/Navbar.js';
 import { GmailSyncFeedback, GmailSyncFeedbackState } from './components/GmailSyncFeedback.js';
 import { MobileBottomNav } from './components/MobileBottomNav.js';
+import { WorkspaceLoading, WorkspaceLoadError } from './components/ui/WorkspaceLoading.js';
 
 import { KanbanBoard } from './features/kanban/components/KanbanBoard.js';
 import { PipelineToolbar } from './features/kanban/components/PipelineToolbar.js';
@@ -66,6 +67,10 @@ export function AppContent() {
   const dismissSyncFeedback = useCallback(() => setGmailSyncFeedback(null), []);
   const [accountDeletedMessage, setAccountDeletedMessage] = useState<string | null>(null);
   const [gmailWatchWarning, setGmailWatchWarning] = useState<string | null>(null);
+  const [authExchanging, setAuthExchanging] = useState(returningFromLogin);
+  const [workspaceLoading, setWorkspaceLoading] = useState(() => Boolean(localStorage.getItem('applytrack_token') && !applicationsCache.read()));
+  const [workspaceError, setWorkspaceError] = useState(false);
+  const loadSequence = useRef(0);
 
   const openProfile = useCallback(() => {
     if (window.matchMedia('(max-width: 768px)').matches) {
@@ -137,15 +142,20 @@ export function AppContent() {
 
   // Fetch applications & user profile from backend
   const fetchData = useCallback(async () => {
+    const loadId = ++loadSequence.current;
     const token = localStorage.getItem('applytrack_token');
     const session = applicationsCache.getSession();
     if (!token) {
+      setWorkspaceLoading(false);
+      setWorkspaceError(false);
       setUser(null);
       setApplications([]);
       setPendingFollowUps([]);
       return;
     }
 
+    if (!applicationsCache.read()) setWorkspaceLoading(true);
+    setWorkspaceError(false);
     try {
       const currentUser = await authApi.getMe();
       if (localStorage.getItem('applytrack_token') !== token) {
@@ -175,11 +185,14 @@ export function AppContent() {
         if (!applicationsCache.isSameSession(session)) return;
         if (appsRes.status === 'fulfilled' && appsRes.value?.applications) {
           setApplications(appsRes.value.applications);
+        } else if (!applicationsCache.read()) {
+          setWorkspaceError(true);
         }
         if (followupsRes.status === 'fulfilled' && Array.isArray(followupsRes.value)) {
           setPendingFollowUps(followupsRes.value);
         }
       } else {
+        if (localStorage.getItem('applytrack_token') === token && !currentUser) setWorkspaceError(true);
         // Only reset if token was removed due to 401 Unauthorized
         if (!localStorage.getItem('applytrack_token')) {
           setUser(null);
@@ -188,12 +201,15 @@ export function AppContent() {
         }
       }
     } catch {
+      if (localStorage.getItem('applytrack_token') === token && !applicationsCache.read()) setWorkspaceError(true);
       // On temporary network drop or Render cold-start, keep cached user session
       if (!localStorage.getItem('applytrack_token')) {
         setUser(null);
         setApplications([]);
         setPendingFollowUps([]);
       }
+    } finally {
+      if (loadId === loadSequence.current && localStorage.getItem('applytrack_token') === token) setWorkspaceLoading(false);
     }
   }, []);
 
@@ -278,7 +294,7 @@ export function AppContent() {
         })
         .catch(() => {
           alert('Authentication code expired or could not be verified. Please sign in again.');
-        });
+        }).finally(() => setAuthExchanging(false));
     } else if (token) {
       // Transitional compatibility for callbacks from a previously deployed backend.
       applicationsCache.clear();
@@ -288,7 +304,7 @@ export function AppContent() {
       setPendingFollowUps([]);
       localStorage.setItem('applytrack_token', token);
       window.history.replaceState({}, document.title, window.location.pathname);
-      void fetchData();
+      void fetchData().finally(() => setAuthExchanging(false));
     }
 
     // Handle Mobile Share Target (PWA) incoming parameters from query string or hash
@@ -475,20 +491,21 @@ export function AppContent() {
     <GmailSyncFeedback key={`${user.id}:${gmailSyncFeedback.kind}:${gmailSyncFeedback.message}`}
       feedback={gmailSyncFeedback} onDismiss={dismissSyncFeedback} onSettings={openProfile} />
   ) : null;
+  const showWorkspaceLoading = authExchanging || (workspaceLoading && Boolean(localStorage.getItem('applytrack_token')));
 
   if (isProfilePage || user?.accountDeletionPending) {
     return (
       <>
         {profileSettings}
         {syncFeedback}
-        {!user && (
+        {!user && (showWorkspaceLoading ? <WorkspaceLoading view="profile" /> : workspaceError ? <WorkspaceLoadError onRetry={() => { void fetchData(); }} /> : (
           <main className="profile-page-empty">
             <button type="button" className="profile-page-back" onClick={closeProfilePage}>Back</button>
             <h1>Profile & Settings</h1>
             <p>Sign in to manage your profile and job search settings.</p>
             <button type="button" className="profile-page-login" onClick={() => setIsLoginModalOpen(true)}>Sign in</button>
           </main>
-        )}
+        ))}
         <LoginModal isOpen={isLoginModalOpen} onClose={() => setIsLoginModalOpen(false)} />
       </>
     );
@@ -547,12 +564,13 @@ export function AppContent() {
           {activeView === 'board' && (
             <div>
               <PipelineToolbar count={filteredApplications.length} total={applications.length}
+                loading={showWorkspaceLoading && applications.length === 0}
                 search={searchQuery} onSearch={setSearchQuery} priority={selectedPriority} onPriority={setSelectedPriority}
                 sort={pipelineSort} onSort={setPipelineSort}
                 onAdd={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)} />
 
               {/* Kanban Multi-Column Board */}
-              <KanbanBoard
+              {showWorkspaceLoading && applications.length === 0 ? <WorkspaceLoading /> : workspaceError && applications.length === 0 ? <WorkspaceLoadError onRetry={() => { void fetchData(); }} /> : <KanbanBoard
                 applications={filteredApplications}
                 onCardClick={(app) => setSelectedApp(app)}
                 onStatusChange={handleStatusChange}
@@ -561,7 +579,7 @@ export function AppContent() {
                 hasFilters={Boolean(searchQuery.trim() || selectedPriority)}
                 onClearFilters={() => { setSearchQuery(''); setSelectedPriority(null); }}
                 onAddApplication={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)}
-              />
+              />}
             </div>
           )}
 
@@ -577,12 +595,15 @@ export function AppContent() {
                 </p>
               </div>
 
-              <ApplicationsListView
+              {showWorkspaceLoading && applications.length === 0 ? <WorkspaceLoading view="list" /> : workspaceError && applications.length === 0 ? <WorkspaceLoadError onRetry={() => { void fetchData(); }} /> : <ApplicationsListView
                 applications={filteredApplications}
                 onSelectApplication={(app) => setSelectedApp(app)}
                 onArchive={handleArchiveApplication}
                 onBatchArchive={handleBatchArchive}
-              />
+                hasFilters={Boolean(searchQuery.trim() || selectedPriority)}
+                onClearFilters={() => { setSearchQuery(''); setSelectedPriority(null); }}
+                onAddApplication={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)}
+              />}
             </div>
           )}
 

@@ -20,7 +20,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem('applytrack_theme');
     if (saved === 'light' || saved === 'dark') return saved;
-    // Default to dark mode (deep midnight slate)
+    // Default to the warm charcoal theme while respecting saved preferences.
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'dark';
   });
 

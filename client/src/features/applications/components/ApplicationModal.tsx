@@ -360,7 +360,7 @@ export const ApplicationModal: React.FC<ApplicationModalProps> = ({
                 padding: '7px 16px',
                 borderRadius: '6px',
                 border: 'none',
-                backgroundColor: 'var(--accent)',
+                backgroundColor: 'var(--action-bg)',
                 color: '#ffffff',
                 fontSize: '0.8rem',
                 fontWeight: 600,

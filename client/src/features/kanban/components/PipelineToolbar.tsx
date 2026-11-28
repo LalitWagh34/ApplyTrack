@@ -12,13 +12,14 @@ interface PipelineToolbarProps {
   sort: PipelineSort;
   onSort: (value: PipelineSort) => void;
   onAdd: () => void;
+  loading?: boolean;
 }
 
-export function PipelineToolbar({ count, total, search, onSearch, priority, onPriority, sort, onSort, onAdd }: PipelineToolbarProps) {
+export function PipelineToolbar({ count, total, search, onSearch, priority, onPriority, sort, onSort, onAdd, loading = false }: PipelineToolbarProps) {
   const filtered = Boolean(search.trim() || priority);
   return <section className="pipeline-toolbar" aria-label="Pipeline controls">
     <div className="pipeline-heading-row">
-      <div><span className="pipeline-eyebrow">YOUR JOB SEARCH</span><h1>Pipeline <span>{filtered ? `${count} of ${total}` : total}</span></h1><p>Every opportunity. One clear view.</p></div>
+      <div><span className="pipeline-eyebrow">YOUR JOB SEARCH</span><h1>Pipeline <span>{loading ? '…' : filtered ? `${count} of ${total}` : total}</span></h1><p>Every opportunity. One clear view.</p></div>
       <button type="button" className="pipeline-add" onClick={onAdd}><Plus size={17} /><span>Add application</span></button>
     </div>
     <div className="pipeline-controls">

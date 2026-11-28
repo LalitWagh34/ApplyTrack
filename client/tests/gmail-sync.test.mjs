@@ -59,6 +59,18 @@ test('navbar Sync uses manual sync for linked Gmail regardless of watch status',
   }
 });
 
+test('primary action restores its readable filled-button colour after hovering', () => {
+  const tree = Navbar({ activeView: 'list', setActiveView() {}, pendingFollowUpsCount: 0, totalApplicationsCount: 0,
+    searchQuery: '', setSearchQuery() {}, onOpenNewModal() {}, user: null, onOpenLogin() {}, onLogout() {} });
+  const action = elements(tree).find(element => element.type === 'button' && text(element) === 'New');
+  assert.ok(action);
+  const style = {};
+  action.props.onMouseEnter({ currentTarget: { style } });
+  assert.equal(style.backgroundColor, 'var(--action-hover)');
+  action.props.onMouseLeave({ currentTarget: { style } });
+  assert.equal(style.backgroundColor, 'var(--action-bg)');
+});
+
 test('status keeps manual sync available when automatic tracking is inactive or fails', () => {
   for (const googleWatchExpiry of expiryCases) {
     for (const error of [null, 'Automatic tracking could not be started.']) {

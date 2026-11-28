@@ -8,6 +8,7 @@ import { applicationsApi } from '../api/applicationsApi.js';
 import { PriorityLevel } from '../types/application.types.js';
 import { X, Plus, Sparkles, Globe, Link2, Building2, Briefcase, ChevronDown, ChevronUp, Calendar } from 'lucide-react';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
+import { useDialogFocus } from '../../../hooks/useDialogFocus.js';
 
 export interface AddApplicationModalInitialData {
   companyName?: string;
@@ -94,6 +95,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const dialogRef = useDialogFocus(isOpen, onClose, !isSubmitting);
 
   // Auto-populate when opened with initialData (e.g. from Mobile Share Target or LinkedIn)
   useEffect(() => {
@@ -173,9 +175,16 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!companyName.trim() || !roleTitle.trim()) {
       setError('Company name and Role title are required');
       return;
+    }
+    if (jobUrl.trim()) {
+      try {
+        const parsedUrl = new URL(jobUrl.trim());
+        if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') throw new Error('Unsupported link');
+      } catch { setError('Enter a full http:// or https:// job URL.'); return; }
     }
 
     setIsSubmitting(true);
@@ -196,8 +205,8 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
 
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to create application. Check network or server.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to create application. Check network or server.');
     } finally {
       setIsSubmitting(false);
     }
@@ -219,6 +228,11 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-application-title"
+        tabIndex={-1}
         style={{
           width: '100%',
           maxWidth: '500px',
@@ -245,8 +259,8 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                 width: '28px',
                 height: '28px',
                 borderRadius: '6px',
-                backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                color: 'var(--stage-applied)',
+                backgroundColor: 'var(--accent-subtle)',
+                color: 'var(--accent)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center'
@@ -255,7 +269,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
               <Plus size={16} />
             </div>
             <div>
-              <h3 style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+              <h3 id="add-application-title" style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                 Track New Application
               </h3>
               <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
@@ -266,6 +280,9 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
 
           <button
             onClick={onClose}
+            type="button"
+            aria-label="Close new application dialog"
+            disabled={isSubmitting}
             style={{
               background: 'none',
               border: 'none',
@@ -281,9 +298,11 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} style={{ padding: '20px', maxHeight: 'calc(88vh - 70px)', overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
+        <form onSubmit={handleSubmit} aria-busy={isSubmitting} aria-describedby={error ? 'application-form-error' : undefined} style={{ padding: '20px', maxHeight: 'calc(88vh - 70px)', overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
           {error && (
             <div
+              id="application-form-error"
+              role="alert"
               style={{
                 marginBottom: '14px',
                 padding: '8px 12px',
@@ -328,6 +347,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
 
               <div style={{ flex: 1, minWidth: 0 }}>
                 <label
+                  htmlFor="application-company"
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -342,6 +362,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                   Company Name *
                 </label>
                 <input
+                  id="application-company"
                   type="text"
                   required
                   autoFocus
@@ -388,7 +409,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                     fontWeight: 600,
                     padding: '2px 8px',
                     borderRadius: '4px',
-                    backgroundColor: 'rgba(59, 130, 246, 0.1)'
+                    backgroundColor: 'var(--accent-subtle)'
                   }}
                 >
                   ⚡ Auto-matched for Email Sync
@@ -414,11 +435,12 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
 
             {/* 2. Role Title */}
             <div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+              <label htmlFor="application-role" style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
                 <Briefcase size={13} />
                 Role Title *
               </label>
               <input
+                id="application-role"
                 type="text"
                 required
                 value={roleTitle}
@@ -454,7 +476,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                         padding: '4px 10px',
                         borderRadius: '6px',
                         border: isSelected ? '1px solid var(--accent)' : '1px solid var(--border-color)',
-                        backgroundColor: isSelected ? 'rgba(59, 130, 246, 0.12)' : 'var(--bg-subtle)',
+                        backgroundColor: isSelected ? 'var(--accent-subtle)' : 'var(--bg-subtle)',
                         color: isSelected ? 'var(--accent)' : 'var(--text-secondary)',
                         fontSize: '0.76rem',
                         fontWeight: isSelected ? 600 : 400,
@@ -471,11 +493,12 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
 
             {/* 4. Job Link (Optional with auto-extract) */}
             <div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
+              <label htmlFor="application-url" style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
                 <Link2 size={13} />
                 Job URL (Optional)
               </label>
               <input
+                id="application-url"
                 type="url"
                 value={jobUrl}
                 onChange={handleJobUrlChange}
@@ -577,7 +600,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                             padding: '5px 8px',
                             borderRadius: '6px',
                             border: priority === lvl ? '1px solid var(--accent)' : '1px solid var(--border-color)',
-                            backgroundColor: priority === lvl ? 'rgba(59, 130, 246, 0.12)' : 'var(--bg-subtle)',
+                            backgroundColor: priority === lvl ? 'var(--accent-subtle)' : 'var(--bg-subtle)',
                             color: priority === lvl ? 'var(--accent)' : 'var(--text-secondary)',
                             fontSize: '0.74rem',
                             fontWeight: priority === lvl ? 600 : 400,
@@ -647,7 +670,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                 padding: '7px 16px',
                 borderRadius: '6px',
                 border: 'none',
-                backgroundColor: 'var(--accent)',
+                backgroundColor: 'var(--action-bg)',
                 color: '#ffffff',
                 fontSize: '0.82rem',
                 fontWeight: 600,

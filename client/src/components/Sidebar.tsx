@@ -132,7 +132,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               ApplyTrack
             </span>
             <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-              Cal AI Tracker
+              Job application tracker
             </span>
           </div>
         </div>
@@ -195,7 +195,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         padding: '1px 6px',
                         borderRadius: '9999px',
                         backgroundColor: item.badgeColor || 'var(--border-color)',
-                        color: item.badgeColor ? '#0f172a' : 'var(--text-primary)'
+                        color: item.badgeColor ? 'var(--on-warning)' : 'var(--text-primary)'
                       }}
                     >
                       {item.badge}
@@ -311,7 +311,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {theme === 'dark' ? <Moon size={14} /> : <Sun size={14} />}
-            <span>{theme === 'dark' ? 'Midnight Theme' : 'Light Slate'}</span>
+            <span>{theme === 'dark' ? 'Warm charcoal' : 'Warm ivory'}</span>
           </div>
           <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Toggle</span>
         </button>
@@ -345,7 +345,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     width: '24px',
                     height: '24px',
                     borderRadius: '50%',
-                    backgroundColor: 'var(--accent)',
+                    backgroundColor: 'var(--action-bg)',
                     color: '#ffffff',
                     display: 'flex',
                     alignItems: 'center',
@@ -403,7 +403,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               width: '100%',
               padding: '8px',
               borderRadius: '6px',
-              backgroundColor: 'var(--accent)',
+              backgroundColor: 'var(--action-bg)',
               color: '#ffffff',
               border: 'none',
               fontSize: '0.82rem',

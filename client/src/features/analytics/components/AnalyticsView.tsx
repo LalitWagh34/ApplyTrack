@@ -368,7 +368,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       height: `${Math.max(heightPercent, 4)}%`,
                       maxHeight: '120px',
                       borderRadius: '5px 5px 0 0',
-                      backgroundColor: week.count > 0 ? 'var(--accent)' : 'var(--border-color)',
+                      backgroundColor: week.count > 0 ? 'var(--action-bg)' : 'var(--border-color)',
                       transition: 'height 0.3s ease'
                     }}
                   />
@@ -409,7 +409,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   fontSize: '0.7rem',
                   fontWeight: 700,
                   backgroundColor: 'var(--stage-oa)',
-                  color: '#0f172a',
+                  color: 'var(--on-warning)',
                   padding: '1px 6px',
                   borderRadius: '9999px'
                 }}
@@ -502,7 +502,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       gap: '6px',
                       padding: '6px 12px',
                       borderRadius: '6px',
-                      backgroundColor: 'var(--accent)',
+                      backgroundColor: 'var(--action-bg)',
                       color: '#ffffff',
                       border: 'none',
                       fontSize: '0.78rem',

@@ -1,7 +1,7 @@
 /**
  * Mobile Bottom Navigation Bar
  * Ultra-responsive thumb-friendly bottom nav for ApplyTrack Mobile
- * iOS / Android safe area inset aware • Linear Midnight Slate Design
+ * iOS / Android safe-area navigation with shared theme colours.
  */
 import React from 'react';
 import { ActiveNavView } from './Sidebar.js';
@@ -104,13 +104,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             width: '44px',
             height: '44px',
             borderRadius: '12px',
-            backgroundColor: 'var(--accent)',
+            backgroundColor: 'var(--action-bg)',
             color: '#ffffff',
             border: 'none',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: '0 4px 10px rgba(37, 99, 235, 0.4)',
+            boxShadow: 'var(--shadow-md)',
             cursor: 'pointer',
             transition: 'transform 0.12s ease',
             transform: 'translateY(-4px)'
@@ -176,7 +176,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 top: '-4px',
                 right: '-8px',
                 backgroundColor: 'var(--stage-oa)',
-                color: '#ffffff',
+                color: 'var(--on-warning)',
                 fontSize: '0.62rem',
                 fontWeight: 700,
                 width: '16px',

@@ -226,7 +226,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             height: '34px',
             padding: '0 12px',
             borderRadius: '7px',
-            backgroundColor: 'var(--accent)',
+            backgroundColor: 'var(--action-bg)',
             color: '#ffffff',
             border: 'none',
             fontSize: '0.82rem',
@@ -235,8 +235,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             boxShadow: 'var(--shadow-sm)',
             transition: 'background-color 0.12s ease'
           }}
-          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--accent-hover)')}
-          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--accent)')}
+          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--action-hover)')}
+          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--action-bg)')}
         >
           <Plus size={15} />
           <span>New</span>
@@ -279,7 +279,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     width: '26px',
                     height: '26px',
                     borderRadius: '50%',
-                    backgroundColor: 'var(--accent)',
+                    backgroundColor: 'var(--action-bg)',
                     color: '#ffffff',
                     display: 'flex',
                     alignItems: 'center',

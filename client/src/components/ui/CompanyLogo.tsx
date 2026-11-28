@@ -106,6 +106,7 @@ export const CompanyLogo: React.FC<CompanyLogoProps> = ({
 }) => {
   // Step 0: Clearbit high-res, Step 1: Google S2 Favicon, Step 2: Monogram fallback
   const [sourceStep, setSourceStep] = useState<number>(0);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const cleanDomain = resolveDomain(domain, companyName);
   const palette = getPalette(companyName || 'Company');
   const initials = getInitials(companyName || 'C');
@@ -113,6 +114,7 @@ export const CompanyLogo: React.FC<CompanyLogoProps> = ({
   // Reset step whenever domain or companyName changes
   useEffect(() => {
     setSourceStep(0);
+    setLoadedUrl(null);
   }, [cleanDomain, companyName]);
 
   const containerStyle: React.CSSProperties = {
@@ -159,20 +161,25 @@ export const CompanyLogo: React.FC<CompanyLogoProps> = ({
     // If image returned is a tiny 16px blurry icon or empty generic placeholder, fallback immediately
     if (img.naturalWidth <= 16 && img.naturalHeight <= 16) {
       setSourceStep((prev) => prev + 1);
-    }
+    } else setLoadedUrl(imageUrl);
   };
 
   return (
     <div className={`company-logo ${className}`} style={containerStyle} title={companyName}>
-      {showImage ? (
+      {showImage && (
         <img
           key={imageUrl}
           src={imageUrl}
           alt={`${companyName} logo`}
           loading="lazy"
+          referrerPolicy="no-referrer"
           onLoad={handleImageLoad}
           onError={handleImageError}
           style={{
+            position: 'absolute',
+            inset: 0,
+            opacity: loadedUrl === imageUrl ? 1 : 0,
+            backgroundColor: 'var(--bg-surface)',
             width: '100%',
             height: '100%',
             objectFit: 'contain',
@@ -180,7 +187,8 @@ export const CompanyLogo: React.FC<CompanyLogoProps> = ({
             padding: `${Math.max(2, Math.round(size * 0.1))}px`
           }}
         />
-      ) : (
+      )}
+      {(
         <div
           style={{
             width: '100%',

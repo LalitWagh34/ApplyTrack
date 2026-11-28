@@ -104,7 +104,7 @@ export function ActionFirstDashboard({
               {summary.needsAttention > 0 ? `${summary.needsAttention} application${summary.needsAttention === 1 ? '' : 's'} need attention.` : 'Your pipeline has no dated actions today.'}
             </p>
           </div>
-          <button type="button" onClick={primaryAction.onClick} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 11px', borderRadius: '7px', border: 'none', backgroundColor: 'var(--accent)', color: '#ffffff', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}>
+          <button type="button" onClick={primaryAction.onClick} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 11px', borderRadius: '7px', border: 'none', backgroundColor: 'var(--action-bg)', color: '#ffffff', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}>
             {primaryAction.label}<ArrowRight size={14} />
           </button>
         </div>
