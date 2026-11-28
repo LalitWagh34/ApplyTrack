@@ -104,6 +104,24 @@ test('automatic sync coalesces requests and cooldown responses leave the cached 
   assert.equal(applicationsCache.isCurrent(session), true);
 });
 
+test('manual sync already in progress is informational and preserves the current application cache', async t => {
+  browser(t);
+  const session = applicationsCache.getSession();
+  applicationsCache.write(session, list(application('a')));
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls++;
+    assert.ok(String(url).endsWith('/sync-gmail'));
+    return response({ skipped: true, reason: 'busy', syncedCount: 0, message: 'Gmail sync is already running.', completedAt: null });
+  });
+  const result = await applicationsApi.syncGmail('manual');
+  assert.equal(result.reason, 'busy');
+  assert.equal(result.skipped, true);
+  assert.equal(calls, 1);
+  assert.equal(applicationsCache.isCurrent(session), true);
+  assert.equal(applicationsCache.read().applications[0].id, 'a');
+});
+
 test('a deleted-account response clears its saved AI vault and sync hints while retaining other accounts vaults', async t => {
   const storage = browser(t);
   storage.setItem('applytrack_ai_vault:v1:account-a', 'encrypted-fixture');

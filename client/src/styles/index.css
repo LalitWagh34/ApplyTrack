@@ -245,6 +245,48 @@ body {
 .workspace-sync-error button { background: transparent; color: var(--text-primary); border: none; text-decoration: underline; cursor: pointer; font: inherit; }
 .workspace-sync-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 20px; padding: 12px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-subtle); font-size: 0.8rem; }
 .workspace-sync-notice button { margin-left: auto; background: transparent; border: none; color: var(--text-secondary); cursor: pointer; font: inherit; }
+.gmail-feedback {
+  --feedback-color: var(--accent);
+  position: fixed;
+  top: 76px;
+  right: 20px;
+  z-index: 1200;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: min(370px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 17px 14px 19px;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 14px 44px rgb(0 0 0 / 16%), 0 2px 8px rgb(0 0 0 / 6%);
+  animation: gmail-feedback-enter 280ms cubic-bezier(.16, 1, .3, 1) both;
+}
+.gmail-feedback--success { --feedback-color: var(--stage-offer); }
+.gmail-feedback--error { --feedback-color: var(--stage-rejected); }
+.gmail-feedback--leaving { animation: gmail-feedback-exit 220ms ease-in both; }
+.gmail-feedback-icon { position: relative; flex: 0 0 38px; height: 38px; display: grid; place-items: center; color: var(--feedback-color); border-radius: 13px; background: var(--bg-subtle); }
+.gmail-feedback--progress .gmail-feedback-icon svg, .gmail-feedback--busy .gmail-feedback-icon svg { animation: gmail-feedback-spin 1.8s linear infinite; }
+.gmail-feedback--success .gmail-feedback-icon svg { animation: gmail-feedback-check 350ms cubic-bezier(.16, 1, .3, 1) both; }
+.gmail-feedback-content { min-width: 0; flex: 1; }
+.gmail-feedback-content strong { display: block; padding-top: 1px; font-size: .82rem; font-weight: 650; letter-spacing: -.01em; }
+.gmail-feedback-content p { margin: 5px 0 0; color: var(--text-secondary); font-size: .76rem; line-height: 1.55; overflow-wrap: anywhere; }
+.gmail-feedback-dismiss { display: grid; place-items: center; padding: 3px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.gmail-feedback-dismiss:hover { background: var(--bg-subtle); color: var(--text-primary); }
+.gmail-feedback-dismiss:focus-visible, .gmail-feedback-settings:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.gmail-feedback-settings { margin-top: 9px; padding: 0; border: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: .75rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.gmail-feedback-track { position: absolute; inset: auto 0 0; height: 3px; background: var(--bg-subtle); overflow: hidden; }
+.gmail-feedback-track span { display: block; width: 36%; height: 100%; border-radius: 4px; background: var(--feedback-color); animation: gmail-feedback-sweep 1.9s ease-in-out infinite; }
+@keyframes gmail-feedback-enter { from { opacity: 0; transform: translateY(-10px) scale(.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes gmail-feedback-exit { to { opacity: 0; transform: translateY(-8px) scale(.98); } }
+@keyframes gmail-feedback-spin { to { transform: rotate(360deg); } }
+@keyframes gmail-feedback-check { from { opacity: 0; transform: scale(.55); } to { opacity: 1; transform: scale(1); } }
+@keyframes gmail-feedback-sweep { from { transform: translateX(-110%); } to { transform: translateX(390%); } }
+@media (max-width: 768px) { .gmail-feedback { top: calc(84px + env(safe-area-inset-top, 0px)); right: 16px; } }
+@media (prefers-reduced-motion: reduce) { .gmail-feedback, .gmail-feedback-icon svg, .gmail-feedback-track span { animation: none !important; } .gmail-feedback--leaving { opacity: 0; } }
 .account-deletion { padding: 18px; border: 1px solid var(--stage-rejected); border-radius: 14px; }
 .account-deletion h3 { margin: 0 0 10px; font-size: 0.96rem; }
 .account-deletion p { font-size: 0.8rem; color: var(--text-secondary); line-height: 1.6; }

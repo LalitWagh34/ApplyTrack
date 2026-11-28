@@ -7,6 +7,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { ThemeProvider } from './context/ThemeContext.js';
 import { Sidebar, ActiveNavView } from './components/Sidebar.js';
 import { Navbar } from './components/Navbar.js';
+import { GmailSyncFeedback, GmailSyncFeedbackState } from './components/GmailSyncFeedback.js';
 import { MobileBottomNav } from './components/MobileBottomNav.js';
 
 import { KanbanBoard } from './features/kanban/components/KanbanBoard.js';
@@ -59,7 +60,8 @@ export function AppContent() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastManualSyncAt, setLastManualSyncAt] = useState<string | null>(null);
   const [gmailSyncError, setGmailSyncError] = useState<string | null>(null);
-  const [gmailSyncMessage, setGmailSyncMessage] = useState<string | null>(null);
+  const [gmailSyncFeedback, setGmailSyncFeedback] = useState<GmailSyncFeedbackState | null>(null);
+  const dismissSyncFeedback = useCallback(() => setGmailSyncFeedback(null), []);
   const [accountDeletedMessage, setAccountDeletedMessage] = useState<string | null>(null);
   const [gmailWatchWarning, setGmailWatchWarning] = useState<string | null>(null);
 
@@ -126,7 +128,8 @@ export function AppContent() {
   useEffect(() => {
     // Application details from the previous account must not survive a switch.
     setSelectedApp(null);
-    setGmailSyncMessage(null);
+    setGmailSyncFeedback(null);
+    setGmailSyncError(null);
     setDraftModalData(previous => ({ ...previous, isOpen: false }));
   }, [user?.id]);
 
@@ -207,10 +210,14 @@ export function AppContent() {
     syncInFlight.current = session;
     setIsSyncing(true);
     setGmailSyncError(null);
-    setGmailSyncMessage(null);
+    if (trigger === 'manual') setGmailSyncFeedback({ kind: 'progress', message: 'Looking for new applications and stage updates.' });
     try {
       const result = await applicationsApi.syncGmail(trigger);
       if (!applicationsCache.isSameSession(session)) return;
+      if (result.reason === 'busy') {
+        if (trigger === 'manual') setGmailSyncFeedback({ kind: 'busy', message: 'Gmail is already being checked. You can keep using ApplyTrack.' });
+        return;
+      }
       if (result.nextAutoSyncAt) {
         const next = Date.parse(result.nextAutoSyncAt);
         if (Number.isFinite(next)) try { localStorage.setItem(cooldownKey, String(next)); } catch { /* Optional browser hint. */ }
@@ -221,11 +228,14 @@ export function AppContent() {
       }
       if (!result.skipped) {
         await fetchData();
-        if (trigger === 'manual' && applicationsCache.isSameSession(session)) setGmailSyncMessage(result.message);
+        if (applicationsCache.isSameSession(session)) setGmailSyncFeedback({ kind: 'success', message: result.message });
+      } else if (trigger === 'manual') {
+        setGmailSyncFeedback({ kind: 'success', message: result.message });
       }
     } catch (error: unknown) {
       if (!applicationsCache.isSameSession(session)) return;
       setGmailSyncError(error instanceof Error ? error.message : 'Unable to sync Gmail right now.');
+      setGmailSyncFeedback({ kind: 'error', message: error instanceof Error ? error.message : 'Unable to sync Gmail right now.' });
       if (trigger === 'auto') try { localStorage.setItem(cooldownKey, String(Date.now() + 30_000)); } catch { /* Optional retry hint. */ }
     } finally {
       if (syncInFlight.current === session) { syncInFlight.current = null; setIsSyncing(false); }
@@ -459,10 +469,16 @@ export function AppContent() {
     />
   );
 
+  const syncFeedback = user && gmailSyncFeedback ? (
+    <GmailSyncFeedback key={`${user.id}:${gmailSyncFeedback.kind}:${gmailSyncFeedback.message}`}
+      feedback={gmailSyncFeedback} onDismiss={dismissSyncFeedback} onSettings={openProfile} />
+  ) : null;
+
   if (isProfilePage || user?.accountDeletionPending) {
     return (
       <>
         {profileSettings}
+        {syncFeedback}
         {!user && (
           <main className="profile-page-empty">
             <button type="button" className="profile-page-back" onClick={closeProfilePage}>Back</button>
@@ -524,13 +540,7 @@ export function AppContent() {
         {/* View Content */}
         <main className="has-mobile-bottom-nav" style={{ flex: 1 }}>
           {accountDeletedMessage && <div role="status" className="workspace-sync-notice">{accountDeletedMessage}</div>}
-          {gmailSyncMessage && <div role="status" className="workspace-sync-notice"><span>{gmailSyncMessage}</span><button type="button" onClick={() => setGmailSyncMessage(null)}>Dismiss</button></div>}
-          {gmailSyncError && (
-            <div role="alert" className="workspace-sync-error">
-              <span>{gmailSyncError}</span>
-              <button type="button" onClick={openProfile}>View profile settings</button>
-            </div>
-          )}
+          {syncFeedback}
           {/* VIEW 1: KANBAN BOARD */}
           {activeView === 'board' && (
             <div>

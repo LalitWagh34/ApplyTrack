@@ -57,6 +57,11 @@ test('automatic sync is gated across callers; manual sync bypasses cooldown and 
   const first = syncGmailForUser('a', 'auto');
   const concurrent = await syncGmailForUser('a', 'auto');
   assert.equal(concurrent.reason, 'busy');
+  const manualWhileBusy = await syncGmailForUser('a', 'manual');
+  assert.equal(manualWhileBusy.reason, 'busy');
+  assert.equal(manualWhileBusy.skipped, true);
+  assert.equal(syncCalls, 1);
+  assert.equal(redisCalls, 1);
   finish(); await first; wait = undefined;
   assert.equal(syncCalls, 1); assert.equal(redisCalls, 1);
   const skipped = await syncGmailForUser('a', 'auto');

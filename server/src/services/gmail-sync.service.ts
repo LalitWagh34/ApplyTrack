@@ -47,7 +47,6 @@ export async function syncGmailForUser(userId: string, trigger: 'manual' | 'auto
     const state = states[0];
     if (!state?.linked) throw new GmailSyncError('Connect Gmail before syncing.', 400);
     const busy = Boolean(state.gmailSyncLeaseUntil && state.gmailSyncLeaseUntil.getTime() > Date.now());
-    if (trigger === 'manual' && busy) throw new GmailSyncError('Gmail sync is already running. Please try again shortly.', 429);
     return { syncedCount: 0, skipped: true, reason: busy ? 'busy' : 'cooldown',
       message: busy ? 'Gmail sync is already running.' : 'Gmail was checked recently.',
       completedAt: state.gmailLastSyncAt?.toISOString() || null, nextAutoSyncAt: nextAutoSyncAt(state) };
