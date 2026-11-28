@@ -12,6 +12,7 @@ import { exportApplicationsToCSV } from '../../../utils/csvExport.utils.js';
 import { GmailSyncStatus, GmailSyncStatusProps } from '../../../components/GmailSyncStatus.js';
 import { AiSettingsPanel } from '../../ai/AiSettingsPanel.js';
 import { AccountDeletionPanel } from './AccountDeletionPanel.js';
+import { ProfileIdentity } from './ProfileIdentity.js';
 import type { AccountDeletionResult } from '../api/accountDeletionApi.js';
 import {
   X,
@@ -50,7 +51,7 @@ type ProfileSection = 'personal' | 'connections' | 'drafts' | 'notifications' | 
 const profileSections: Array<{ id: ProfileSection; label: string }> = [
   { id: 'personal', label: 'Personal' },
   { id: 'connections', label: 'Connections' },
-  { id: 'drafts', label: 'Draft context' },
+  { id: 'drafts', label: 'AI & drafts' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'data', label: 'Data & account' }
 ];
@@ -400,10 +401,10 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           }}
         >
           <div
-            className={isPage ? 'profile-page-content' : undefined}
+            className={isPage ? 'profile-page-content profile-settings-content' : 'profile-settings-content'}
             style={{
               width: '100%',
-              maxWidth: isPage ? '680px' : '540px',
+              maxWidth: isPage ? '680px' : '620px',
               backgroundColor: 'var(--bg-surface)',
               border: isPage ? 'none' : '1px solid var(--border-color)',
               borderRadius: isPage ? 0 : '18px',
@@ -417,7 +418,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           >
         {/* Header: Title & Close Button (Image 3 Inspiration) */}
         <div
-          className={isPage ? 'profile-page-header' : undefined}
+          className={isPage ? 'profile-page-header profile-shell-header' : 'profile-shell-header'}
           style={{
             padding: '18px 24px 14px',
             borderBottom: '1px solid var(--border-color)',
@@ -483,6 +484,8 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           </button>}
         </div>
 
+        <ProfileIdentity user={user} onConnections={() => { setActiveSection('connections'); bodyRef.current?.scrollTo({ top: 0 }); }} />
+
         <nav className="profile-sections" aria-label="Profile sections">
           {profileSections.filter(section => !user.accountDeletionPending || section.id === 'data').map(section => (
             <button
@@ -507,13 +510,13 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             <p className="profile-section-description">Manage Gmail sync and check your linked accounts.</p>
             <div className="profile-connection-row">
               <div><strong>Google / Gmail</strong><p>{user.email}</p></div>
-              <span className="profile-connection-badge">{user.hasGoogleLinked ? 'Connected' : 'Not connected'}</span>
+              <span className="profile-connection-badge" data-connected={Boolean(user.hasGoogleLinked)}>{user.hasGoogleLinked ? 'Connected' : 'Not connected'}</span>
             </div>
             <GmailSyncStatus user={user} {...gmailSync} />
             {user.hasGoogleLinked && <button type="button" className="profile-page-back" style={{ marginTop: '12px', fontSize: '0.78rem' }} onClick={gmailSync.onConnect}>Reconnect Google</button>}
             <div className="profile-connection-row">
               <div><strong>GitHub</strong><p>Account sign-in</p></div>
-              <span className="profile-connection-badge">{user.hasGithubLinked ? 'Connected' : 'Not connected'}</span>
+              <span className="profile-connection-badge" data-connected={Boolean(user.hasGithubLinked)}>{user.hasGithubLinked ? 'Connected' : 'Not connected'}</span>
             </div>
           </section>
           {/* CARD 1: PERSONAL PROFILE (Exact Reference Image 3 Design) */}
@@ -535,6 +538,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
 
             {/* Photo Avatar Preview & Action Buttons */}
             <div
+              className="profile-photo-editor"
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -1018,7 +1022,6 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           </div>
 
           {/* CARD 4: DATA PORTABILITY & EXPORT */}
-          {activeSection === 'data' && <AccountDeletionPanel user={user} onDeleted={onAccountDeleted} />}
           <div
             hidden={activeSection !== 'data'}
             style={{
@@ -1062,6 +1065,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
               <span>Export Applications as CSV ({applications.length} records)</span>
             </button>
           </div>
+          {activeSection === 'data' && <AccountDeletionPanel user={user} onDeleted={onAccountDeleted} />}
         </div>
 
         {/* Footer: Cancel & Update Profile (Image 3 Style) */}
