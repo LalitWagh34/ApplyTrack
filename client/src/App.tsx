@@ -11,6 +11,8 @@ import { GmailSyncFeedback, GmailSyncFeedbackState } from './components/GmailSyn
 import { MobileBottomNav } from './components/MobileBottomNav.js';
 
 import { KanbanBoard } from './features/kanban/components/KanbanBoard.js';
+import { PipelineToolbar } from './features/kanban/components/PipelineToolbar.js';
+import type { PipelineSort } from './features/kanban/pipelinePresentation.js';
 import { ApplicationsListView } from './features/applications/components/ApplicationsListView.js';
 import { ActionFirstDashboard } from './features/applications/components/ActionFirstDashboard.js';
 import { AnalyticsView } from './features/analytics/components/AnalyticsView.js';
@@ -34,7 +36,6 @@ import { subscribeToActivitySync } from './features/applications/sync/activityGm
 import { Application, ApplicationStatus } from './features/applications/types/application.types.js';
 import { PendingFollowUp } from './features/followups/types/followup.types.js';
 import { User } from './features/auth/types/auth.types.js';
-import { Filter, ArrowUpDown } from 'lucide-react';
 
 export function AppContent() {
   const loginParams = new URLSearchParams(window.location.search);
@@ -47,6 +48,7 @@ export function AppContent() {
   const [activeView, setActiveView] = useState<ActiveNavView>('board');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPriority, setSelectedPriority] = useState<string | null>(null);
+  const [pipelineSort, setPipelineSort] = useState<PipelineSort>('newest');
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
@@ -426,7 +428,7 @@ export function AppContent() {
         return false;
       }
       if (!searchQuery.trim()) return true;
-      const query = searchQuery.toLowerCase();
+      const query = searchQuery.trim().toLowerCase();
       return (
         app.companyName.toLowerCase().includes(query) ||
         app.roleTitle.toLowerCase().includes(query) ||
@@ -544,48 +546,10 @@ export function AppContent() {
           {/* VIEW 1: KANBAN BOARD */}
           {activeView === 'board' && (
             <div>
-              {/* Header Title & Subtitle Strip (Matching Image 1) */}
-              <div
-                style={{
-                  padding: '16px 20px 0',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '12px'
-                }}
-              >
-                <div>
-                  <h1 style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-                    Pipeline
-                  </h1>
-                  <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                    Track and manage applications • {filteredApplications.length} application{filteredApplications.length !== 1 ? 's' : ''}
-                    {selectedPriority && ` (Filtered by ${selectedPriority})`}
-                  </p>
-                </div>
-
-                {/* Quick Filters Pill Bar */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  {selectedPriority && (
-                    <button
-                      onClick={() => setSelectedPriority(null)}
-                      style={{
-                        padding: '5px 10px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--border-color)',
-                        backgroundColor: 'var(--bg-subtle)',
-                        color: 'var(--text-primary)',
-                        fontSize: '0.76rem',
-                        fontWeight: 600,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Clear {selectedPriority} filter ✕
-                    </button>
-                  )}
-                </div>
-              </div>
+              <PipelineToolbar count={filteredApplications.length} total={applications.length}
+                search={searchQuery} onSearch={setSearchQuery} priority={selectedPriority} onPriority={setSelectedPriority}
+                sort={pipelineSort} onSort={setPipelineSort}
+                onAdd={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)} />
 
               {/* Kanban Multi-Column Board */}
               <KanbanBoard
@@ -593,6 +557,10 @@ export function AppContent() {
                 onCardClick={(app) => setSelectedApp(app)}
                 onStatusChange={handleStatusChange}
                 onArchive={handleArchiveApplication}
+                sortBy={pipelineSort}
+                hasFilters={Boolean(searchQuery.trim() || selectedPriority)}
+                onClearFilters={() => { setSearchQuery(''); setSelectedPriority(null); }}
+                onAddApplication={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)}
               />
             </div>
           )}

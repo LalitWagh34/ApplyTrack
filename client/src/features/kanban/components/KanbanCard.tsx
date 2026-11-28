@@ -3,8 +3,9 @@
  * Linear-inspired minimal card with drag handle, status badges, and overdue follow-up indicators
  */
 import React, { useState } from 'react';
-import { Application } from '../../applications/types/application.types.js';
-import { MapPin, DollarSign, Clock, Calendar, AlertCircle, Trash2 } from 'lucide-react';
+import { Application, ApplicationStatus } from '../../applications/types/application.types.js';
+import { MapPin, DollarSign, Clock, Calendar, AlertCircle, Trash2, MoreHorizontal, ArrowUpRight } from 'lucide-react';
+import { PIPELINE_STAGES } from '../pipelinePresentation.js';
 import { CalendarPickerModal } from './CalendarPickerModal.js';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
 
@@ -13,13 +14,15 @@ interface KanbanCardProps {
   onClick: (app: Application) => void;
   onDragStart: (e: React.DragEvent, id: string) => void;
   onArchive?: (id: string, e: React.MouseEvent) => void;
+  onStatusChange?: (id: string, status: ApplicationStatus) => void;
 }
 
 export const KanbanCard: React.FC<KanbanCardProps> = ({
   application,
   onClick,
   onDragStart,
-  onArchive
+  onArchive,
+  onStatusChange
 }) => {
   const [isCalendarPickerOpen, setIsCalendarPickerOpen] = useState(false);
   const isOverdue =
@@ -44,25 +47,34 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
   };
 
   const formatRelativeDate = (dateStr: string) => {
+    const timestamp = Date.parse(dateStr);
+    if (!Number.isFinite(timestamp)) return 'Date unavailable';
     const diffDays = Math.floor(
-      (Date.now() - new Date(dateStr).getTime()) / (1000 * 60 * 60 * 24)
+      (Date.now() - timestamp) / (1000 * 60 * 60 * 24)
     );
     if (diffDays === 0) return 'Today';
     if (diffDays === 1) return 'Yesterday';
+    if (diffDays < 0) return new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
     return `${diffDays}d ago`;
   };
 
   return (
-    <div
+    <article
       draggable
-      onDragStart={(e) => onDragStart(e, application.id)}
+      onDragStart={(e) => {
+        if (e.target instanceof HTMLElement && e.target.closest('button, select, summary, details')) { e.preventDefault(); return; }
+        onDragStart(e, application.id);
+      }}
       onClick={() => onClick(application)}
-      className="card-hover"
+      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onClick(application); } }}
+      tabIndex={0}
+      aria-label={`${application.companyName}, ${application.roleTitle}. Open application details`}
+      className="card-hover pipeline-card"
       style={{
         backgroundColor: 'var(--bg-surface)',
         border: '1px solid var(--border-color)',
-        borderRadius: '8px',
-        padding: '14px',
+        borderRadius: '14px',
+        padding: '16px',
         cursor: 'grab',
         position: 'relative',
         userSelect: 'none'
@@ -74,7 +86,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
           <CompanyLogo
             companyName={application.companyName}
             domain={application.companyDomain}
-            size={22}
+            size={30}
           />
           <h4
             style={{
@@ -100,43 +112,33 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
                 color: 'var(--stage-oa)',
                 border: '1px solid var(--stage-oa)'
               }}
-              title="7+ days without reply. Follow-up recommended!"
+              title="Follow-up due. Review this application in Radar."
             >
               <AlertCircle size={11} />
               Follow-up
             </span>
           )}
 
-          {onArchive && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onArchive(application.id, e);
-              }}
-              title="Delete / Archive card"
-              style={{
-                background: 'none',
-                border: 'none',
-                color: 'var(--text-muted)',
-                cursor: 'pointer',
-                padding: '2px 4px',
-                borderRadius: '4px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'color 0.12s ease'
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--stage-rejected)')}
-              onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--text-muted)')}
-            >
-              <Trash2 size={13} />
-            </button>
-          )}
+          <details className="pipeline-card-menu" onClick={event => event.stopPropagation()}
+            onKeyDown={event => { if (event.key === 'Escape') { event.currentTarget.open = false; event.stopPropagation(); } }}
+            onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) event.currentTarget.open = false; }}>
+            <summary aria-label={`Actions for ${application.companyName}`}><MoreHorizontal size={18} /></summary>
+            <div className="pipeline-card-actions">
+              <button type="button" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); onClick(application); }}><ArrowUpRight size={15} />Open details</button>
+              {onStatusChange && <label>Move to stage<select aria-label={`Move ${application.companyName} to stage`} value={application.status} onChange={event => {
+                const stage = PIPELINE_STAGES.find(item => item.id === event.target.value);
+                if (stage && stage.id !== application.status) onStatusChange(application.id, stage.id);
+                event.currentTarget.closest('details')?.removeAttribute('open');
+              }}>{PIPELINE_STAGES.map(stage => <option key={stage.id} value={stage.id}>{stage.title}</option>)}</select></label>}
+              {onArchive && <button type="button" className="pipeline-archive" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); onArchive(application.id, event); }}><Trash2 size={14} />Archive application</button>}
+            </div>
+          </details>
         </div>
       </div>
 
       {/* Role Title */}
       <p
+        className="pipeline-card-role"
         style={{
           fontSize: '0.82rem',
           color: 'var(--text-secondary)',
@@ -148,9 +150,11 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
       </p>
 
       {/* Meta Pills (Domain, Due Date, Source, Location, Salary) */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
+      <div className="pipeline-card-meta" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px' }}>
         {application.stageDueDate && (
           <button
+            className="pipeline-deadline"
+            data-overdue={(application.status === 'OA_TEST' || application.status === 'INTERVIEW') && Date.parse(application.stageDueDate) < Date.now()}
             type="button"
             onClick={(e) => {
               e.stopPropagation();
@@ -253,6 +257,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
       >
         <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
           <Clock size={11} />
+          <span>Applied</span>
           {formatRelativeDate(application.appliedDate)}
         </span>
 
@@ -262,7 +267,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
           </span>
         ) : application.followUpCount > 0 ? (
           <span>{application.followUpCount} sent</span>
-        ) : null}
+        ) : <span className={`pipeline-priority pipeline-priority--${application.priority.toLowerCase()}`}>{application.priority.toLowerCase()} priority</span>}
       </div>
 
       {/* Calendar Picker Modal */}
@@ -279,7 +284,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
           }}
         />
       )}
-    </div>
+    </article>
   );
 };
 

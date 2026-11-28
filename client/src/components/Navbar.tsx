@@ -40,7 +40,6 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({
   activeView,
-  setActiveView,
   pendingFollowUpsCount,
   totalApplicationsCount: _totalApplicationsCount,
   searchQuery,
@@ -59,10 +58,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   const automaticTrackingInactive = Boolean(user?.hasGoogleLinked && user.gmailSyncMode !== 'activity' && !hasActiveGmailWatch);
 
   const views: Array<{ id: ActiveNavView; label: string; icon: React.ElementType; badge?: number }> = [
-    { id: 'board', label: 'Board', icon: Trello },
-    { id: 'list', label: 'List', icon: ListFilter },
-    { id: 'analytics', label: 'Stats & Insights', icon: BarChart3 },
-    { id: 'radar', label: 'Radar', icon: Clock, badge: pendingFollowUpsCount > 0 ? pendingFollowUpsCount : undefined }
+    { id: 'board', label: 'Pipeline', icon: Trello },
+    { id: 'list', label: 'Applications', icon: ListFilter },
+    { id: 'analytics', label: 'Insights', icon: BarChart3 },
+    { id: 'radar', label: 'Follow-ups', icon: Clock, badge: pendingFollowUpsCount > 0 ? pendingFollowUpsCount : undefined }
   ];
 
   return (
@@ -103,58 +102,21 @@ export const Navbar: React.FC<NavbarProps> = ({
         </span>
       </div>
 
-      {/* 2. Desktop View Switcher Pills (Hidden on Mobile) */}
+      {/* The sidebar owns navigation; the topbar shows the current workspace. */}
       <div
-        className="desktop-only"
+        className="desktop-only workspace-context"
         style={{
           alignItems: 'center',
-          backgroundColor: 'var(--bg-subtle)',
-          borderRadius: '8px',
-          padding: '3px',
-          border: '1px solid var(--border-color)'
+          gap: '10px',
+          fontSize: '0.8rem',
+          color: 'var(--text-secondary)'
         }}
       >
-        {views.map((v) => {
+        <span>Workspace</span><span aria-hidden="true">/</span>
+        {views.filter(view => view.id === activeView).map((v) => {
           const Icon = v.icon;
-          const isActive = activeView === v.id;
-
           return (
-            <button
-              key={v.id}
-              onClick={() => setActiveView(v.id)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '5px 12px',
-                borderRadius: '6px',
-                border: 'none',
-                backgroundColor: isActive ? 'var(--bg-surface)' : 'transparent',
-                color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                boxShadow: isActive ? 'var(--shadow-sm)' : 'none',
-                fontSize: '0.82rem',
-                fontWeight: isActive ? 600 : 500,
-                cursor: 'pointer',
-                transition: 'all 0.12s ease'
-              }}
-            >
-              <Icon size={14} style={{ color: isActive ? 'var(--accent)' : 'inherit' }} />
-              <span>{v.label}</span>
-              {v.badge && (
-                <span
-                  style={{
-                    backgroundColor: 'var(--stage-oa)',
-                    color: '#0f172a',
-                    borderRadius: '9999px',
-                    fontSize: '0.68rem',
-                    fontWeight: 700,
-                    padding: '0 5px'
-                  }}
-                >
-                  {v.badge}
-                </span>
-              )}
-            </button>
+            <span key={v.id} className="workspace-context-current"><Icon size={14} aria-hidden="true" />{v.label}</span>
           );
         })}
       </div>
@@ -162,12 +124,12 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* 3. Controls: Search, Theme Toggle, Sync Gmail, Action Button */}
       <div className="app-topbar-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         {/* Search Bar (Desktop / Tablet) */}
-        <div
-          className="desktop-only"
+        {activeView !== 'board' && <div
+          className="desktop-only workspace-search"
           style={{
             position: 'relative',
             alignItems: 'center',
-            width: '240px'
+            width: 'clamp(120px, 16vw, 240px)'
           }}
         >
           <Search
@@ -198,7 +160,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onFocus={(e) => (e.target.style.borderColor = 'var(--accent)')}
             onBlur={(e) => (e.target.style.borderColor = 'var(--border-color)')}
           />
-        </div>
+        </div>}
 
         {/* Theme Switcher Toggle (Essential for mobile users) */}
         <button
@@ -250,12 +212,12 @@ export const Navbar: React.FC<NavbarProps> = ({
               animation: isSyncing ? 'spin 1s linear infinite' : 'none'
             }}
           />
-          <span className="desktop-only">{isSyncing ? 'Syncing...' : user?.hasGoogleLinked ? 'Sync Gmail' : 'Connect Gmail'}</span>
+          <span className="desktop-only workspace-sync-label">{isSyncing ? 'Syncing...' : user?.hasGoogleLinked ? 'Sync Gmail' : 'Connect Gmail'}</span>
           <span className="mobile-only">{isSyncing ? '...' : 'Sync'}</span>
         </button>
 
         {/* Primary Action Button (Desktop) */}
-        <button
+        {activeView !== 'board' && <button
           onClick={onOpenNewModal}
           className="desktop-only"
           style={{
@@ -278,7 +240,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         >
           <Plus size={15} />
           <span>New</span>
-        </button>
+        </button>}
 
         {/* User Avatar / Profile Dropdown Trigger */}
         {user ? (
@@ -330,7 +292,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
               )}
               <span
-                className="desktop-only"
+                className="desktop-only workspace-profile-name"
                 style={{
                   fontSize: '0.78rem',
                   fontWeight: 600,

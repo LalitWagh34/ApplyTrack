@@ -51,23 +51,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems = [
     {
       id: 'board' as ActiveNavView,
-      label: 'Pipeline (Board)',
+      label: 'Pipeline',
       icon: Trello,
       badge: totalApplicationsCount > 0 ? String(totalApplicationsCount) : undefined
     },
     {
       id: 'list' as ActiveNavView,
-      label: 'Applications (List)',
+      label: 'Applications',
       icon: ListFilter
     },
     {
       id: 'analytics' as ActiveNavView,
-      label: 'Stats & Insights',
+      label: 'Insights',
       icon: BarChart3
     },
     {
       id: 'radar' as ActiveNavView,
-      label: 'Follow-Up Radar',
+      label: 'Follow-ups',
       icon: Clock,
       badge: pendingFollowUpsCount > 0 ? String(pendingFollowUpsCount) : undefined,
       badgeColor: 'var(--stage-oa)'
@@ -207,8 +207,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </nav>
         </div>
 
-        {/* FILTER BY PRIORITY */}
-        <div style={{ padding: '14px 12px 8px' }}>
+        {/* Pipeline filters live in its toolbar; the list retains these controls. */}
+        {activeView === 'list' && <div style={{ padding: '14px 12px 8px' }}>
           <div
             style={{
               fontSize: '0.68rem',
@@ -258,7 +258,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               );
             })}
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* Bottom Footer Section */}
@@ -279,12 +279,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {user?.hasGoogleLinked ? (
             <>
               <CheckCircle2 size={13} style={{ color: 'var(--stage-offer)' }} />
-              <span>Gmail Live Sync</span>
+              <span>Gmail connected</span>
             </>
           ) : (
             <>
               <ShieldCheck size={13} style={{ color: 'var(--stage-applied)' }} />
-              <span>Cloud PostgreSQL</span>
+              <span>{user ? 'Gmail not connected' : 'Your job search workspace'}</span>
             </>
           )}
         </div>

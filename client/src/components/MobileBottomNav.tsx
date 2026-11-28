@@ -143,7 +143,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       >
         <BarChart3 size={20} strokeWidth={activeView === 'analytics' ? 2.4 : 1.8} />
         <span style={{ fontSize: '0.68rem', fontWeight: activeView === 'analytics' ? 700 : 500 }}>
-          Stats
+          Insights
         </span>
       </button>
 
@@ -193,7 +193,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           )}
         </div>
         <span style={{ fontSize: '0.68rem', fontWeight: activeView === 'radar' ? 700 : 500 }}>
-          Radar
+          Follow-ups
         </span>
       </button>
     </nav>

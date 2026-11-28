@@ -15,6 +15,8 @@ interface KanbanColumnProps {
   onDragStart: (e: React.DragEvent, id: string) => void;
   onDrop: (e: React.DragEvent, targetStatus: ApplicationStatus) => void;
   onArchive?: (id: string) => void;
+  onStatusChange?: (id: string, status: ApplicationStatus) => void;
+  mobileHidden?: boolean;
 }
 
 export const KanbanColumn: React.FC<KanbanColumnProps> = ({
@@ -25,7 +27,9 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
   onCardClick,
   onDragStart,
   onDrop,
-  onArchive
+  onArchive,
+  onStatusChange,
+  mobileHidden = false
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
 
@@ -46,7 +50,7 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
 
   return (
     <div
-      className="kanban-scroll-column"
+      className={`kanban-scroll-column${mobileHidden ? ' pipeline-column--mobile-hidden' : ''}`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -55,7 +59,7 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
         minWidth: '320px',
         display: 'flex',
         flexDirection: 'column',
-        borderRadius: '10px',
+        borderRadius: '14px',
         backgroundColor: 'var(--bg-subtle)',
         border: `1px solid ${isDragOver ? accentColor : 'var(--border-color)'}`,
         transition: 'border-color 0.15s ease, background-color 0.15s ease',
@@ -65,6 +69,7 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
     >
       {/* Column Header */}
       <div
+        className="pipeline-column-heading"
         style={{
           padding: '14px 16px',
           display: 'flex',
@@ -112,6 +117,7 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
 
       {/* Cards Scrollable Area */}
       <div
+        className="pipeline-column-cards"
         style={{
           flex: 1,
           overflowY: 'auto',
@@ -128,6 +134,7 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
             onClick={onCardClick}
             onDragStart={onDragStart}
             onArchive={onArchive ? (id) => onArchive(id) : undefined}
+            onStatusChange={onStatusChange}
           />
         ))}
 
@@ -142,7 +149,8 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
               borderRadius: '6px'
             }}
           >
-            Drop cards here
+            <span className="desktop-only">Drop an application here</span>
+            <span className="mobile-only">No applications in this stage yet</span>
           </div>
         )}
       </div>

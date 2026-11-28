@@ -5,27 +5,31 @@
 import React, { useState } from 'react';
 import { Application, ApplicationStatus } from '../../applications/types/application.types.js';
 import { KanbanColumn } from './KanbanColumn.js';
+import { Briefcase, Plus, SearchX } from 'lucide-react';
+import { PIPELINE_STAGES, sortPipelineApplications, PipelineSort } from '../pipelinePresentation.js';
 
 interface KanbanBoardProps {
   applications: Application[];
   onCardClick: (app: Application) => void;
   onStatusChange: (id: string, newStatus: ApplicationStatus) => void;
   onArchive?: (id: string) => void;
+  sortBy?: PipelineSort;
+  hasFilters?: boolean;
+  onClearFilters?: () => void;
+  onAddApplication?: () => void;
 }
 
-const COLUMNS: Array<{ id: ApplicationStatus; title: string; colorVar: string }> = [
-  { id: 'APPLIED', title: 'Applied', colorVar: 'var(--stage-applied)' },
-  { id: 'OA_TEST', title: 'OA / Assessment', colorVar: 'var(--stage-oa)' },
-  { id: 'INTERVIEW', title: 'Interview', colorVar: 'var(--stage-interview)' },
-  { id: 'OFFER', title: 'Offer', colorVar: 'var(--stage-offer)' },
-  { id: 'REJECTED', title: 'Rejected', colorVar: 'var(--stage-rejected)' }
-];
+const COLUMNS = PIPELINE_STAGES;
 
 export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   applications,
   onCardClick,
   onStatusChange,
-  onArchive
+  onArchive,
+  sortBy = 'newest',
+  hasFilters = false,
+  onClearFilters,
+  onAddApplication
 }) => {
   const [draggedAppId, setDraggedAppId] = useState<string | null>(null);
   const [mobileSelectedStage, setMobileSelectedStage] = useState<ApplicationStatus | 'ALL'>('ALL');
@@ -44,15 +48,16 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     setDraggedAppId(null);
   };
 
-  const displayedColumns = mobileSelectedStage === 'ALL'
-    ? COLUMNS
-    : COLUMNS.filter((col) => col.id === mobileSelectedStage);
+  // Responsive CSS limits the mobile stage without hiding desktop columns.
+  const displayedColumns = COLUMNS;
 
   return (
     <div>
       {/* Mobile Stage Selector Pill Strip */}
       <div
-        className="mobile-only"
+        className="mobile-only pipeline-stage-tabs"
+        role="group"
+        aria-label="Filter pipeline by stage"
         style={{
           display: 'flex',
           gap: '8px',
@@ -65,6 +70,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       >
         <button
           type="button"
+          aria-pressed={mobileSelectedStage === 'ALL'}
           onClick={() => setMobileSelectedStage('ALL')}
           style={{
             padding: '5px 12px',
@@ -88,6 +94,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             <button
               key={col.id}
               type="button"
+              aria-pressed={isSelected}
               onClick={() => setMobileSelectedStage(col.id)}
               style={{
                 display: 'flex',
@@ -124,20 +131,20 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
       {/* Columns Container */}
       <div
-        className="kanban-scroll-container"
+        className="kanban-scroll-container pipeline-board"
         style={{
           minHeight: 'calc(100vh - 120px)',
           alignItems: 'flex-start'
         }}
       >
-        {displayedColumns.map((col) => {
-          const colApps = applications
-            .filter((app) => app.status === col.id)
-            .sort((a, b) => {
-              const timeA = a.appliedDate ? new Date(a.appliedDate).getTime() : 0;
-              const timeB = b.appliedDate ? new Date(b.appliedDate).getTime() : 0;
-              return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
-            });
+        {applications.length === 0 ? <div className="pipeline-empty">
+          <span className="pipeline-empty-icon">{hasFilters ? <SearchX size={26} /> : <Briefcase size={26} />}</span>
+          <h2>{hasFilters ? 'No matching applications' : 'Your next opportunity starts here'}</h2>
+          <p>{hasFilters ? 'Try another search or clear your filters to see your pipeline.' : 'Add your first application, or connect Gmail from your profile to bring in recent applications.'}</p>
+          {hasFilters && onClearFilters ? <button type="button" onClick={onClearFilters}>Clear filters</button>
+            : onAddApplication && <button type="button" onClick={onAddApplication}><Plus size={16} />Add application</button>}
+        </div> : displayedColumns.map((col) => {
+          const colApps = sortPipelineApplications(applications.filter((app) => app.status === col.id), sortBy);
           return (
             <KanbanColumn
               key={col.id}
@@ -149,6 +156,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               onDragStart={handleDragStart}
               onDrop={handleDrop}
               onArchive={onArchive}
+              onStatusChange={onStatusChange}
+              mobileHidden={mobileSelectedStage === 'ALL' ? colApps.length === 0 : mobileSelectedStage !== col.id}
             />
           );
         })}
