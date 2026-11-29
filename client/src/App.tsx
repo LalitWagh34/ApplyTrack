@@ -25,7 +25,6 @@ import { filterApplicationList } from './features/applications/listPresentation.
 import { AnalyticsView } from './features/analytics/components/AnalyticsView.js';
 import type { InsightsCohort, InsightsMetric, InsightsRange } from './features/analytics/insightsPresentation.js';
 import { FollowUpRadarView } from './features/followups/components/FollowUpRadarView.js';
-import { FollowUpBanner } from './features/followups/components/FollowUpBanner.js';
 
 import { DraftModal } from './features/followups/components/DraftModal.js';
 import { ApplicationModal } from './features/applications/components/ApplicationModal.js';
@@ -53,6 +52,11 @@ export function AppContent() {
   });
   const applicationOwner = useRef(applicationsCache.getSession()?.userId ?? null);
   const [pendingFollowUps, setPendingFollowUps] = useState<PendingFollowUp[]>([]);
+  const [followupsLoading, setFollowupsLoading] = useState(() => Boolean(localStorage.getItem('applytrack_token')));
+  const [followupsError, setFollowupsError] = useState<string | null>(null);
+  const [followupsSearch, setFollowupsSearch] = useState('');
+  const followupsRevision = useRef(0);
+  const snoozingFollowUps = useRef(new Set<string>());
   const [activeView, setActiveView] = useState<ActiveNavView>('board');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPriority, setSelectedPriority] = useState<string | null>(null);
@@ -154,6 +158,7 @@ export function AppContent() {
 
   useEffect(() => {
     // Application details from the previous account must not survive a switch.
+    setFollowupsSearch('');
     setSelectedApp(null);
     setGmailSyncFeedback(null);
     setGmailSyncError(null);
@@ -166,6 +171,8 @@ export function AppContent() {
     const token = localStorage.getItem('applytrack_token');
     const session = applicationsCache.getSession();
     if (!token) {
+      setFollowupsLoading(false);
+      setFollowupsError(null);
       setInsightsRefreshing(false);
       setInsightsRead(null);
       setWorkspaceLoading(false);
@@ -176,6 +183,10 @@ export function AppContent() {
       return;
     }
 
+    setFollowupsLoading(true);
+    setFollowupsError(null);
+    let followupsResolved = false;
+    const followupsVersion = followupsRevision.current;
     setInsightsRefreshing(true);
     setInsightsRead(applicationsApi.getListReadState());
     if (!applicationsCache.read()) setWorkspaceLoading(true);
@@ -214,8 +225,9 @@ export function AppContent() {
         } else if (!applicationsCache.read()) {
           setWorkspaceError(true);
         }
-        if (followupsRes.status === 'fulfilled' && Array.isArray(followupsRes.value)) {
-          setPendingFollowUps(followupsRes.value);
+        if (loadId === loadSequence.current) {
+          followupsResolved = followupsRes.status === 'fulfilled';
+          if (followupsRes.status === 'fulfilled' && followupsVersion === followupsRevision.current) setPendingFollowUps(followupsRes.value);
         }
       } else {
         if (localStorage.getItem('applytrack_token') === token && !currentUser) setWorkspaceError(true);
@@ -235,7 +247,10 @@ export function AppContent() {
         setPendingFollowUps([]);
       }
     } finally {
-      if (loadId === loadSequence.current && localStorage.getItem('applytrack_token') === token) { setWorkspaceLoading(false); setInsightsRefreshing(false); }
+      if (loadId === loadSequence.current && localStorage.getItem('applytrack_token') === token) {
+        setWorkspaceLoading(false); setInsightsRefreshing(false); setFollowupsLoading(false);
+        if (!followupsResolved) setFollowupsError('Unable to refresh follow-ups. Please try again.');
+      }
     }
   }, []);
 
@@ -465,12 +480,19 @@ export function AppContent() {
   };
 
   const handleDismissFollowUp = async (appId: string) => {
-    setPendingFollowUps((prev) => prev.filter((p) => p.applicationId !== appId));
+    const session = applicationsCache.getSession();
+    if (!session || snoozingFollowUps.current.has(appId)) throw new Error('This reminder is already being updated.');
+    snoozingFollowUps.current.add(appId);
     try {
-      await followupsApi.dismiss(appId, 7);
-    } catch {
-      // Offline fallback
-    }
+      const nextFollowUpDate = await followupsApi.dismiss(appId, 7);
+      if (!applicationsCache.isSameSession(session)) throw new Error('Your session changed. Refresh to check this reminder.');
+      followupsRevision.current++;
+      const cached = applicationsCache.read()?.applications.find(application => application.id === appId);
+      if (cached) applicationsCache.upsert(session, { ...cached, nextFollowUpDate });
+      else applicationsCache.markChanged(session);
+      setApplications(previous => previous.map(application => application.id === appId ? { ...application, nextFollowUpDate } : application));
+      setPendingFollowUps(previous => previous.filter(item => item.applicationId !== appId));
+    } finally { snoozingFollowUps.current.delete(appId); }
   };
 
   // Filter applications by search query and sidebar priority filter
@@ -581,8 +603,6 @@ export function AppContent() {
           setActiveView={setActiveView}
           pendingFollowUpsCount={pendingFollowUps.length}
           totalApplicationsCount={applications.length}
-          searchQuery={searchQuery}
-          setSearchQuery={setSearchQuery}
           onOpenNewModal={openNewOpportunity}
           user={user}
           onOpenLogin={() => setIsLoginModalOpen(true)}
@@ -676,19 +696,17 @@ export function AppContent() {
 
           {/* VIEW 4: FOLLOW-UP RADAR */}
           {activeView === 'radar' && (
-            <>
-            <FollowUpBanner
-              pendingFollowUps={pendingFollowUps}
-              onOpenRadarView={() => setActiveView('radar')}
-              onOpenDraft={handleOpenDraft}
-            />
             <FollowUpRadarView
+              key={user?.id || 'signed-out'}
               pendingFollowUps={pendingFollowUps}
+              loading={authExchanging || followupsLoading}
+              error={followupsError}
+              search={followupsSearch} onSearch={setFollowupsSearch}
+              onRefresh={() => { void fetchData(); }}
               onOpenDraft={handleOpenDraft}
               onDismiss={handleDismissFollowUp}
               onNavigateToBoard={() => setActiveView('board')}
             />
-            </>
           )}
         </main>
       </div>

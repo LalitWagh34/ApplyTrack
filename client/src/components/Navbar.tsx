@@ -11,7 +11,6 @@ import {
   BarChart3,
   Clock,
   Plus,
-  Search,
   RotateCw,
   Briefcase,
   Sun,
@@ -28,8 +27,6 @@ interface NavbarProps {
   setActiveView: (view: ActiveNavView) => void;
   pendingFollowUpsCount: number;
   totalApplicationsCount: number;
-  searchQuery: string;
-  setSearchQuery: (q: string) => void;
   onOpenNewModal: () => void;
   user: User | null;
   onOpenLogin: () => void;
@@ -43,8 +40,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   activeView,
   pendingFollowUpsCount,
   totalApplicationsCount: _totalApplicationsCount,
-  searchQuery,
-  setSearchQuery,
   onOpenNewModal,
   user,
   onOpenLogin,
@@ -123,46 +118,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         })}
       </div>
 
-      {/* 3. Controls: Search, Theme Toggle, Sync Gmail, Action Button */}
+      {/* 3. Controls: Theme Toggle, Sync Gmail, Action Button */}
       <div className="app-topbar-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        {/* Search Bar (Desktop / Tablet) */}
-        {activeView === 'radar' && <div
-          className="desktop-only workspace-search"
-          style={{
-            position: 'relative',
-            alignItems: 'center',
-            width: 'clamp(120px, 16vw, 240px)'
-          }}
-        >
-          <Search
-            size={14}
-            style={{
-              position: 'absolute',
-              left: '10px',
-              color: 'var(--text-muted)',
-              pointerEvents: 'none'
-            }}
-          />
-          <input
-            type="text"
-            placeholder="Search applications..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '6px 10px 6px 32px',
-              borderRadius: '6px',
-              border: '1px solid var(--border-color)',
-              backgroundColor: 'var(--bg-subtle)',
-              color: 'var(--text-primary)',
-              fontSize: '0.8rem',
-              outline: 'none',
-              transition: 'border-color 0.15s ease'
-            }}
-            onFocus={(e) => (e.target.style.borderColor = 'var(--accent)')}
-            onBlur={(e) => (e.target.style.borderColor = 'var(--border-color)')}
-          />
-        </div>}
 
         {/* Theme Switcher Toggle (Essential for mobile users) */}
         <button

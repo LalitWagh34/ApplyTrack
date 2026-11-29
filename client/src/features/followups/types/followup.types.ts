@@ -8,6 +8,7 @@ export interface PendingFollowUp {
   companyName: string;
   roleTitle: string;
   appliedDate: string;
+  nextFollowUpDate?: string | null;
   followUpCount: number;
 }
 

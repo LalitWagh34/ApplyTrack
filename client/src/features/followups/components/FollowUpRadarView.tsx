@@ -2,201 +2,86 @@
  * Follow-Up Radar Dedicated View
  * Displays all overdue applications needing follow-up with snooze, company logos, and draft triggers
  */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { PendingFollowUp } from '../types/followup.types.js';
-import { Clock, Send, BellOff, CheckCircle, ArrowRight } from 'lucide-react';
+import { Clock, Send, BellOff, CheckCircle, ArrowRight, RefreshCw, Search, X } from 'lucide-react';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
+import { WorkspaceLoading } from '../../../components/ui/WorkspaceLoading.js';
+import { filterFollowUps, followUpDueLabel } from '../followupsPresentation.js';
 
 interface FollowUpRadarViewProps {
   pendingFollowUps: PendingFollowUp[];
+  loading?: boolean;
+  error?: string | null;
+  search: string;
+  onSearch: (value: string) => void;
+  onRefresh: () => void;
   onOpenDraft: (applicationId: string, companyName: string, roleTitle: string) => void;
-  onDismiss: (applicationId: string) => void;
+  onDismiss: (applicationId: string) => Promise<void>;
   onNavigateToBoard?: () => void;
 }
 
 export const FollowUpRadarView: React.FC<FollowUpRadarViewProps> = ({
-  pendingFollowUps,
-  onOpenDraft,
-  onDismiss,
-  onNavigateToBoard
+  pendingFollowUps, loading, error, search, onSearch, onRefresh,
+  onOpenDraft, onDismiss, onNavigateToBoard
 }) => {
-  const [snoozeToast, setSnoozeToast] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const pending = useRef(false);
+  const rows = filterFollowUps(pendingFollowUps, search);
 
-  const handleSnooze = (item: PendingFollowUp) => {
-    onDismiss(item.applicationId);
-    setSnoozeToast(`Snoozed follow-up for ${item.companyName} by 7 days`);
-    setTimeout(() => setSnoozeToast(null), 3000);
+  const handleSnooze = async (item: PendingFollowUp) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusyId(item.applicationId);
+    setNotice(null);
+    setActionError(null);
+    try {
+      await onDismiss(item.applicationId);
+      setNotice(`Follow-up for ${item.companyName} snoozed for 7 days.`);
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : 'Unable to snooze this follow-up. Please try again.');
+    } finally {
+      pending.current = false;
+      setBusyId(null);
+    }
   };
 
-  return (
-    <div style={{ maxWidth: '860px', margin: '0 auto', padding: '20px 16px' }}>
-      <div style={{ marginBottom: '20px' }}>
-        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-          Follow-Up Radar
-        </h2>
-        <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-          Applications with no recruiter response in 7+ days. 90% of conversions happen on follow-ups!
-        </p>
-      </div>
-
-      {snoozeToast && (
-        <div
-          style={{
-            marginBottom: '16px',
-            padding: '10px 16px',
-            borderRadius: '8px',
-            backgroundColor: 'var(--accent-subtle)',
-            border: '1px solid var(--accent-border)',
-            color: 'var(--accent)',
-            fontSize: '0.82rem',
-            fontWeight: 500,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px'
-          }}
-        >
-          <BellOff size={15} />
-          <span>{snoozeToast}</span>
-        </div>
-      )}
-
-      {pendingFollowUps.length === 0 ? (
-        <div
-          style={{
-            padding: '48px 24px',
-            textAlign: 'center',
-            backgroundColor: 'var(--bg-surface)',
-            border: '1px solid var(--border-color)',
-            borderRadius: '14px',
-            boxShadow: 'var(--shadow-sm)'
-          }}
-        >
-          <CheckCircle size={40} style={{ color: 'var(--stage-offer)', margin: '0 auto 12px' }} />
-          <h3 style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-            All caught up! 🎉
-          </h3>
-          <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '6px', maxWidth: '420px', margin: '6px auto 16px' }}>
-            No dormant applications require attention right now. All your job applications remain safely tracked on your Kanban Board.
-          </p>
-          {onNavigateToBoard && (
-            <button
-              onClick={onNavigateToBoard}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '8px 18px',
-                borderRadius: '8px',
-                backgroundColor: 'var(--action-bg)',
-                color: '#ffffff',
-                border: 'none',
-                fontSize: '0.82rem',
-                fontWeight: 600,
-                cursor: 'pointer'
-              }}
-            >
-              <span>Back to Kanban Board</span>
-              <ArrowRight size={14} />
-            </button>
-          )}
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {pendingFollowUps.map((item) => (
-            <div
-              key={item.applicationId}
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid var(--border-color)',
-                borderRadius: '12px',
-                padding: '16px 18px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '12px',
-                boxShadow: 'var(--shadow-sm)'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <CompanyLogo companyName={item.companyName} size={36} />
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <h4 style={{ fontSize: '0.96rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      {item.companyName}
-                    </h4>
-                    <span
-                      className="badge"
-                      style={{
-                        backgroundColor: 'rgba(245, 158, 11, 0.15)',
-                        color: 'var(--stage-oa)',
-                        border: '1px solid var(--stage-oa)'
-                      }}
-                    >
-                      <Clock size={11} />
-                      7+ Days Dormant
-                    </span>
-                  </div>
-                  <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                    {item.roleTitle}
-                  </p>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <button
-                  onClick={() => handleSnooze(item)}
-                  title="Snooze reminder for 7 days"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '7px 14px',
-                    borderRadius: '8px',
-                    border: '1px solid var(--border-color)',
-                    backgroundColor: 'var(--bg-subtle)',
-                    color: 'var(--text-secondary)',
-                    fontSize: '0.78rem',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                    transition: 'all 0.12s ease'
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--border-color)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-subtle)')}
-                >
-                  <BellOff size={13} />
-                  <span>Snooze 7d</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    const targetId = item.applicationId || (item as any).id;
-                    onOpenDraft(targetId, item.companyName, item.roleTitle);
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '7px 16px',
-                    borderRadius: '8px',
-                    border: 'none',
-                    backgroundColor: 'var(--action-bg)',
-                    color: '#ffffff',
-                    fontSize: '0.78rem',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  <Send size={13} />
-                  <span>1-Click Draft</span>
-                </button>
-              </div>
+  return <div className="followups-page">
+    <header className="followups-heading">
+      <div><span className="pipeline-eyebrow">KEEP THE CONVERSATION GOING</span><h1>Follow-ups</h1><p>Due reminders for applications without a detected reply. Prepare a draft, then send it yourself.</p></div>
+      <button type="button" className="followups-button" onClick={onRefresh} disabled={loading || busyId !== null}><RefreshCw size={15} className={loading ? 'followups-refreshing' : undefined} />{loading ? 'Refreshing…' : 'Refresh'}</button>
+    </header>
+    {notice && <div className="followups-notice" role="status"><CheckCircle size={17} /><span>{notice}</span><button type="button" aria-label="Dismiss confirmation" onClick={() => setNotice(null)}><X size={16} /></button></div>}
+    {actionError && <div className="pipeline-feedback" role="alert"><span>{actionError}</span><button type="button" onClick={() => setActionError(null)}>Dismiss</button></div>}
+    {error && <div className="pipeline-feedback" role="alert"><span>{error}{pendingFollowUps.length > 0 ? ' Showing previously loaded reminders.' : ''}</span><button type="button" onClick={onRefresh} disabled={loading || busyId !== null}>Try again</button></div>}
+    {loading && pendingFollowUps.length === 0 ? <WorkspaceLoading view="followups" />
+      : error && pendingFollowUps.length === 0 ? null
+      : <>
+        {pendingFollowUps.length > 0 && <div className="followups-toolbar">
+          <label className="followups-search"><Search size={17} aria-hidden="true" /><span className="pipeline-sr-only">Search follow-ups</span><input type="search" value={search} onChange={event => onSearch(event.target.value)} placeholder="Search company or role…" /></label>
+          <span role="status">{search.trim() ? `${rows.length} of ${pendingFollowUps.length} matching` : `${pendingFollowUps.length} follow-up${pendingFollowUps.length === 1 ? '' : 's'} due`}</span>
+          <span className="followups-sort">Oldest due first</span>
+        </div>}
+        {pendingFollowUps.length === 0 ? <section className="followups-empty">
+          <CheckCircle size={32} aria-hidden="true" /><h2>No follow-ups due</h2><p>No scheduled follow-up reminders are due right now. Future reminders will appear when their date arrives.</p>
+          {onNavigateToBoard && <button type="button" className="followups-button" onClick={onNavigateToBoard}>Open pipeline<ArrowRight size={15} /></button>}
+        </section>
+          : rows.length === 0 ? <section className="followups-empty"><Search size={28} aria-hidden="true" /><h2>No matching follow-ups</h2><p>Try another company or role.</p><button type="button" className="followups-button" onClick={() => onSearch('')}>Clear search</button></section>
+          : <ul className="followups-list" aria-label="Due follow-ups">{rows.map(item => <li key={item.applicationId} className="followups-row" aria-busy={busyId === item.applicationId}>
+            <div className="followups-identity"><CompanyLogo companyName={item.companyName} size={34} /><div><h2>{item.companyName}</h2><p>{item.roleTitle}</p></div></div>
+            <div className="followups-details">
+              <span className="followups-due"><Clock size={13} />{followUpDueLabel(item.nextFollowUpDate)}</span>
+              <span>{item.nextFollowUpDate && Number.isFinite(Date.parse(item.nextFollowUpDate)) ? new Date(item.nextFollowUpDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Refresh to check the date'} · Follow-up #{item.followUpCount + 1}</span>
             </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+            <div className="followups-actions">
+              <button type="button" className="followups-button" disabled={busyId !== null || loading} aria-label={'Snooze ' + item.companyName + ' for 7 days'} onClick={() => { void handleSnooze(item); }}><BellOff size={15} />{busyId === item.applicationId ? 'Snoozing…' : 'Snooze 7 days'}</button>
+              <button type="button" className="followups-button followups-button--primary" disabled={busyId !== null || loading} aria-label={'Prepare draft for ' + item.companyName} onClick={() => { setNotice(null); setActionError(null); onOpenDraft(item.applicationId, item.companyName, item.roleTitle); }}><Send size={15} />Prepare draft</button>
+            </div>
+          </li>)}</ul>}
+      </>}
+  </div>;
 };
 
 export default FollowUpRadarView;

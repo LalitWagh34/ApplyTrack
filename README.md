@@ -414,6 +414,12 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ## 🚢 Production Deployment Guide
 
+### Follow-ups
+
+The Follow-ups page lists scheduled reminders that are due and have no detected reply, ordered by their actual reminder date. Search matches company and role; each row shows the due date and next follow-up attempt. Loading, request failures, search results and an empty due list have separate states. Failed refreshes keep previously loaded reminders visible with a warning.
+
+Snooze confirms the server's new reminder date before removing a row and updates the account-scoped application cache. Failed requests preserve the row for retry. Prepare draft opens an editable draft; the user sends the email separately and can then mark it sent. HTTP failures cannot report a successful snooze or sent log. These changes add no polling, Redis usage or automatic AI calls.
+
 ### Insights
 
 Insights reports current application stages for applications submitted in the selected last-7-days, last-30-days, or all-time period. Date ranges include today using local calendar boundaries; future and invalid application dates are excluded with a visible count. All six stages, including Ghosted, contribute to the status chart. History buckets cover the entire selected period. Reply rate counts applications with a detected reply and displays its numerator and denominator. These metrics describe currently tracked applications; archived applications and Saved Jobs are excluded, and stage changes are not a historical conversion funnel.

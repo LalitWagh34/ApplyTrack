@@ -8,6 +8,16 @@ import { aiSettings } from '../../ai/aiSettings.js';
 const API_BASE = API_ENDPOINTS.FOLLOWUPS;
 const pendingDrafts = new Map<string, Promise<FollowUpDraft>>();
 
+function isPendingFollowUp(value: unknown): value is PendingFollowUp {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.applicationId === 'string' && row.applicationId.length > 0
+    && typeof row.companyName === 'string' && typeof row.roleTitle === 'string'
+    && typeof row.appliedDate === 'string' && typeof row.followUpCount === 'number'
+    && Number.isInteger(row.followUpCount) && row.followUpCount >= 0
+    && (row.nextFollowUpDate === undefined || row.nextFollowUpDate === null || typeof row.nextFollowUpDate === 'string');
+}
+
 function getAuthHeaders(): HeadersInit {
   const token = localStorage.getItem('applytrack_token');
   return {
@@ -21,8 +31,10 @@ export const followupsApi = {
     const res = await fetch(`${API_BASE}/pending`, {
       headers: getAuthHeaders()
     });
-    const json = await res.json();
-    return json.data || [];
+    if (!res.ok) throw new Error('Unable to load follow-ups. Please try again.');
+    const json = await res.json() as { data?: unknown };
+    if (!Array.isArray(json.data) || !json.data.every(isPendingFollowUp)) throw new Error('Invalid follow-ups response. Please try again.');
+    return json.data;
   },
 
   generateDraft(
@@ -53,20 +65,26 @@ export const followupsApi = {
     return request;
   },
 
-  async dismiss(id: string, snoozeDays = 7): Promise<void> {
-    await fetch(`${API_BASE}/${id}/dismiss`, {
+  async dismiss(id: string, snoozeDays = 7): Promise<string> {
+    const res = await fetch(`${API_BASE}/${id}/dismiss`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ snoozeDays })
     });
+    if (!res.ok) throw new Error('Unable to snooze this follow-up. Please try again.');
+    const json = await res.json() as { data?: { nextFollowUpDate?: string } };
+    const date = json.data?.nextFollowUpDate;
+    if (!date || !Number.isFinite(Date.parse(date))) throw new Error('Could not confirm the new reminder date. Refresh and try again.');
+    return date;
   },
 
   async markSent(id: string, draftBody?: string): Promise<void> {
-    await fetch(`${API_BASE}/${id}/sent`, {
+    const res = await fetch(`${API_BASE}/${id}/sent`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ draftBody })
     });
+    if (!res.ok) throw new Error('Unable to log this follow-up. Please try again.');
   }
 };
 
