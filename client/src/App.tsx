@@ -55,6 +55,9 @@ export function AppContent() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPriority, setSelectedPriority] = useState<string | null>(null);
   const [pipelineSort, setPipelineSort] = useState<PipelineSort>('newest');
+  const [mobileBoardStage, setMobileBoardStage] = useState<ApplicationStatus | 'ALL'>('ALL');
+  const [boardError, setBoardError] = useState<string | null>(null);
+  const pendingStageChanges = useRef(new Set<string>());
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
@@ -67,6 +70,7 @@ export function AppContent() {
   const [isShareChoiceOpen, setIsShareChoiceOpen] = useState(false);
   const [sharedSavedJob, setSharedSavedJob] = useState<SavedJobInput | null>(null);
   const [user, setUser] = useState<User | null>(() => returningFromLogin ? null : getCachedSessionUser());
+  useEffect(() => { setMobileBoardStage('ALL'); setBoardError(null); }, [user?.id]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastManualSyncAt, setLastManualSyncAt] = useState<string | null>(null);
   const [gmailSyncError, setGmailSyncError] = useState<string | null>(null);
@@ -378,6 +382,10 @@ export function AppContent() {
   // Handle Drag-and-Drop Column Shifts (Optimistic UI)
   const handleStatusChange = async (appId: string, newStatus: ApplicationStatus) => {
     const session = applicationsCache.getSession();
+    const previous = applications.find(application => application.id === appId);
+    if (!session || session.userId !== user?.id || !previous || previous.status === newStatus || pendingStageChanges.current.has(appId)) return;
+    pendingStageChanges.current.add(appId);
+    setBoardError(null);
     setApplications((prev) =>
       prev.map((app) => (app.id === appId ? { ...app, status: newStatus } : app))
     );
@@ -389,10 +397,12 @@ export function AppContent() {
       }
     } catch {
       if (applicationsCache.isSameSession(session)) {
-        const cached = applicationsCache.read();
-        if (cached) setApplications(cached.applications);
+        setApplications(current => current.map(application => application.id === appId ? { ...application, status: previous.status } : application));
+        setBoardError(`Couldn't confirm the stage change for ${previous.companyName}. Please try again.`);
         void fetchData();
       }
+    } finally {
+      pendingStageChanges.current.delete(appId);
     }
   };
 
@@ -408,7 +418,7 @@ export function AppContent() {
   const handleArchiveApplication = async (appId: string) => {
     const target = applications.find((a) => a.id === appId);
     const company = target?.companyName || 'this application';
-    if (!window.confirm(`Are you sure you want to delete/archive "${company}"?`)) {
+    if (!window.confirm(`Archive "${company}"?`)) {
       return;
     }
 
@@ -590,12 +600,15 @@ export function AppContent() {
                 onAdd={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)} />
 
               {/* Kanban Multi-Column Board */}
+              {boardError && <div className="pipeline-feedback" role="alert"><span>{boardError}</span><button type="button" onClick={() => setBoardError(null)} aria-label="Dismiss stage update error">Dismiss</button></div>}
               {showWorkspaceLoading && applications.length === 0 ? <WorkspaceLoading /> : workspaceError && applications.length === 0 ? <WorkspaceLoadError onRetry={() => { void fetchData(); }} /> : <KanbanBoard
                 applications={filteredApplications}
                 onCardClick={(app) => setSelectedApp(app)}
                 onStatusChange={handleStatusChange}
                 onArchive={handleArchiveApplication}
                 sortBy={pipelineSort}
+                mobileStage={mobileBoardStage}
+                onMobileStageChange={setMobileBoardStage}
                 hasFilters={Boolean(searchQuery.trim() || selectedPriority)}
                 onClearFilters={() => { setSearchQuery(''); setSelectedPriority(null); }}
                 onAddApplication={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)}

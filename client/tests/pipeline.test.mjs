@@ -85,6 +85,21 @@ test('empty pipeline distinguishes first use from filters and offers the matchin
   assert.deepEqual([additions, clears], [1, 1]);
 });
 
+test('a stage owned by the parent survives remounting the mobile board and accepts stage changes', () => {
+  let selected = 'INTERVIEW';
+  const props = { applications: [application('one', { status: 'INTERVIEW' })], onCardClick() {}, onStatusChange() {}, onMobileStageChange: value => { selected = value; } };
+  const render = () => KanbanBoard({ ...props, mobileStage: selected });
+  resetStage();
+  assert.deepEqual(elements(render()).filter(node => node.props?.accentColor && !node.props.mobileHidden).map(node => node.props.id), ['INTERVIEW']);
+  resetStage(); // A newly mounted board starts with fresh local hook state.
+  const returned = render();
+  assert.equal(elements(returned).find(node => node.type === 'button' && text(node).startsWith('Interview')).props['aria-pressed'], true);
+  elements(returned).find(node => node.type === 'button' && text(node).startsWith('Applied')).props.onClick();
+  assert.equal(selected, 'APPLIED');
+  assert.deepEqual(elements(render()).filter(node => node.props?.accentColor && !node.props.mobileHidden).map(node => node.props.id), ['APPLIED']);
+  resetStage();
+});
+
 test('card menu moves stages and archives only the selected application; keyboard opens details', () => {
   const moves = []; const archives = []; const opened = [];
   const app = application('owner-application');

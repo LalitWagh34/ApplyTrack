@@ -17,6 +17,8 @@ interface KanbanBoardProps {
   hasFilters?: boolean;
   onClearFilters?: () => void;
   onAddApplication?: () => void;
+  mobileStage?: ApplicationStatus | 'ALL';
+  onMobileStageChange?: (stage: ApplicationStatus | 'ALL') => void;
 }
 
 const COLUMNS = PIPELINE_STAGES;
@@ -29,10 +31,14 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   sortBy = 'newest',
   hasFilters = false,
   onClearFilters,
-  onAddApplication
+  onAddApplication,
+  mobileStage,
+  onMobileStageChange
 }) => {
   const [draggedAppId, setDraggedAppId] = useState<string | null>(null);
-  const [mobileSelectedStage, setMobileSelectedStage] = useState<ApplicationStatus | 'ALL'>('ALL');
+  const [localMobileStage, setLocalMobileStage] = useState<ApplicationStatus | 'ALL'>('ALL');
+  const mobileSelectedStage = mobileStage ?? localMobileStage;
+  const setMobileSelectedStage = onMobileStageChange ?? setLocalMobileStage;
 
   const handleDragStart = (_e: React.DragEvent, id: string) => {
     setDraggedAppId(id);
