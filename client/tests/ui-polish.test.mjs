@@ -14,6 +14,7 @@ function moduleUrl(path, replacements = []) {
   } }).outputText);
 }
 const imports = [["from 'react'", `from '${import.meta.resolve('react')}'`], ["from 'lucide-react'", `from '${import.meta.resolve('lucide-react')}'`]];
+const scrollLockUrl = moduleUrl('../src/hooks/documentScrollLock.ts');
 const { WorkspaceLoading, WorkspaceLoadError } = await import(moduleUrl('../src/components/ui/WorkspaceLoading.tsx', imports));
 const { ApplicationsListView } = await import(moduleUrl('../src/features/applications/components/ApplicationsListView.tsx', [
   ...imports, ["from '../../../components/ui/CompanyLogo.js'", `from '${dataModule('export const CompanyLogo = () => null;')}'`]
@@ -70,7 +71,7 @@ test('modal keyboard focus wraps, Escape respects busy state, and closing restor
   globalThis.__dialogFixture = { dialog, setCleanup: value => { cleanup = value; } };
   t.after(() => Reflect.deleteProperty(globalThis, '__dialogFixture'));
   const hooks = dataModule(`export const useRef = initial => ({current: initial === null ? globalThis.__dialogFixture.dialog : initial}); export const useEffect = effect => globalThis.__dialogFixture.setCleanup(effect());`);
-  const { useDialogFocus } = await import(moduleUrl('../src/hooks/useDialogFocus.ts', [["from 'react'", `from '${hooks}'`]]));
+  const { useDialogFocus } = await import(moduleUrl('../src/hooks/useDialogFocus.ts', [["from 'react'", `from '${hooks}'`], ["from './documentScrollLock.js'", `from '${scrollLockUrl}'`]]));
   let closes = 0;
   useDialogFocus(true, () => closes++);
   assert.equal(page.activeElement, first);
@@ -80,4 +81,32 @@ test('modal keyboard focus wraps, Escape respects busy state, and closing restor
   key('Escape'); assert.equal(closes, 1);
   cleanup(); assert.equal(page.activeElement, previous); assert.equal(listeners.size, 0);
   useDialogFocus(true, () => closes++, false); key('Escape'); assert.equal(closes, 1);
+});
+
+test('modal scroll lock preserves the page position and prior styles until the last dialog closes', async t => {
+  const descriptors = new Map(['document', 'window'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  class Style {
+    values = new Map(); priorities = new Map();
+    getPropertyValue(name) { return this.values.get(name) || ''; }
+    getPropertyPriority(name) { return this.priorities.get(name) || ''; }
+    setProperty(name, value, priority = '') { this.values.set(name, value); this.priorities.set(name, priority); }
+    removeProperty(name) { this.values.delete(name); this.priorities.delete(name); }
+  }
+  const body = { style: new Style() }; const root = { style: new Style(), clientWidth: 980 };
+  body.style.setProperty('overflow', 'auto', 'important'); body.style.setProperty('padding-right', '8px');
+  root.style.setProperty('scroll-behavior', 'smooth'); let restores = 0;
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { body, documentElement: root } });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { scrollX: 12, scrollY: 640, innerWidth: 1000,
+    getComputedStyle: () => ({ paddingRight: '8px' }), scrollTo: (x, y) => { restores++; assert.equal(x, 12); assert.equal(y, 640); assert.equal(root.style.getPropertyValue('scroll-behavior'), 'auto'); }
+  } });
+  const { lockDocumentScroll } = await import(scrollLockUrl); const first = lockDocumentScroll(); const second = lockDocumentScroll();
+  t.after(() => { first(); second(); for (const [key, value] of descriptors) { if (value) Object.defineProperty(globalThis, key, value); else Reflect.deleteProperty(globalThis, key); } });
+  assert.equal(body.style.getPropertyValue('position'), 'fixed'); assert.equal(body.style.getPropertyValue('top'), '-640px');
+  assert.equal(body.style.getPropertyValue('left'), '-12px'); assert.equal(body.style.getPropertyValue('padding-right'), '28px');
+  assert.equal(root.style.getPropertyValue('overflow'), 'hidden'); first(); first(); assert.equal(restores, 0);
+  assert.equal(body.style.getPropertyValue('position'), 'fixed'); second(); assert.equal(restores, 1);
+  assert.equal(body.style.getPropertyValue('position'), ''); assert.equal(body.style.getPropertyValue('overflow'), 'auto');
+  assert.equal(body.style.getPropertyPriority('overflow'), 'important'); assert.equal(body.style.getPropertyValue('padding-right'), '8px');
+  assert.equal(root.style.getPropertyValue('overflow'), ''); assert.equal(root.style.getPropertyValue('overscroll-behavior'), '');
+  assert.equal(root.style.getPropertyValue('scroll-behavior'), 'smooth');
 });

@@ -161,16 +161,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
     }
   }, [user?.id, isOpen]);
 
-  // Pages scroll naturally; only the desktop modal locks the workspace.
-  useEffect(() => {
-    if (isOpen && !isPage) {
-      const originalOverflow = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
-      return () => {
-        document.body.style.overflow = originalOverflow;
-      };
-    }
-  }, [isOpen, isPage]);
+  // useDialogFocus shares the modal scroll lock; routed profile pages scroll naturally.
 
   useEffect(() => {
     if (isOpen && isPage && user) headingRef.current?.focus();

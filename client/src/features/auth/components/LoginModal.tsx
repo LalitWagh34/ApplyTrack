@@ -5,6 +5,7 @@
 import React from 'react';
 import { authApi } from '../api/authApi.js';
 import { X, ShieldCheck } from 'lucide-react';
+import { useModalScrollLock } from '../../../hooks/useDialogFocus.js';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -12,6 +13,7 @@ interface LoginModalProps {
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
+  useModalScrollLock(isOpen);
   if (!isOpen) return null;
 
   const handleGoogleLogin = () => {

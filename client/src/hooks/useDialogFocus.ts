@@ -1,4 +1,9 @@
 import { useEffect, useRef } from 'react';
+import { lockDocumentScroll } from './documentScrollLock.js';
+
+export function useModalScrollLock(open: boolean): void {
+  useEffect(() => { if (open) return lockDocumentScroll(); }, [open]);
+}
 
 /** Keep keyboard focus in an open modal and return it to its trigger on close. */
 export function useDialogFocus(open: boolean, onClose: () => void, canClose = true) {
@@ -12,6 +17,7 @@ export function useDialogFocus(open: boolean, onClose: () => void, canClose = tr
   useEffect(() => {
     const dialog = root.current;
     if (!open || !dialog) return;
+    const unlockScroll = lockDocumentScroll();
     const previous = returnFocus.current.previous || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const elements = () => Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'))
       .filter(element => element.getClientRects().length > 0 && !element.closest('[hidden], [inert], fieldset[disabled]'));
@@ -29,7 +35,8 @@ export function useDialogFocus(open: boolean, onClose: () => void, canClose = tr
     document.addEventListener('keydown', handleKey);
     return () => {
       document.removeEventListener('keydown', handleKey);
-      if (previous?.isConnected && (dialog.contains(document.activeElement) || document.activeElement === document.body)) previous.focus();
+      unlockScroll();
+      if (previous?.isConnected && (dialog.contains(document.activeElement) || document.activeElement === document.body)) previous.focus({ preventScroll: true });
     };
   }, [open]);
   return root;

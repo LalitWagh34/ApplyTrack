@@ -6,6 +6,7 @@ import React, { useState, useEffect } from 'react';
 import { followupsApi } from '../api/followupsApi.js';
 import { FollowUpDraft } from '../types/followup.types.js';
 import { Copy, Check, X, Send, Sparkles, ExternalLink, Zap, Info } from 'lucide-react';
+import { useModalScrollLock } from '../../../hooks/useDialogFocus.js';
 
 interface DraftModalProps {
   applicationId: string | null;
@@ -60,6 +61,7 @@ export const DraftModal: React.FC<DraftModalProps> = ({
   onClose,
   onMarkSentSuccess
 }) => {
+  useModalScrollLock(isOpen);
   const [tone, setTone] = useState<'polite_nudge' | 'value_add' | 'polite_breakup'>('polite_nudge');
   const [draft, setDraft] = useState<FollowUpDraft | null>(null);
   const [isLoading, setIsLoading] = useState(false);

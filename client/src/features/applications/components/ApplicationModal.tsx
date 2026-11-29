@@ -7,6 +7,7 @@ import { Application, ApplicationStatus, PriorityLevel } from '../types/applicat
 import { applicationsApi } from '../api/applicationsApi.js';
 import { X, Trash2, Save, Calendar, CheckCircle2 } from 'lucide-react';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
+import { useModalScrollLock } from '../../../hooks/useDialogFocus.js';
 
 interface ApplicationModalProps {
   application: Application | null;
@@ -15,13 +16,17 @@ interface ApplicationModalProps {
   onUpdateSuccess: () => void;
 }
 
-export const ApplicationModal: React.FC<ApplicationModalProps> = ({
+export const ApplicationModal: React.FC<ApplicationModalProps> = props => {
+  if (!props.isOpen || !props.application) return null;
+  return <ApplicationModalContent key={props.application.id} application={props.application} onClose={props.onClose} onUpdateSuccess={props.onUpdateSuccess} />;
+};
+
+const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application' | 'isOpen'> & { application: Application }> = ({
   application,
-  isOpen,
   onClose,
   onUpdateSuccess
 }) => {
-  if (!isOpen || !application) return null;
+  useModalScrollLock(true);
 
   const [notes, setNotes] = useState(application.notes || '');
   const [status, setStatus] = useState<ApplicationStatus>(application.status);
