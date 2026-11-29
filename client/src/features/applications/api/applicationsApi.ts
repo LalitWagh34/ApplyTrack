@@ -7,6 +7,8 @@ import { applicationsCache, isApplicationListResult } from '../cache/application
 
 const API_BASE = API_ENDPOINTS.APPLICATIONS;
 const pendingLists = new Map<string, Promise<ApplicationListResult>>();
+export interface ApplicationListReadState { source: 'server' | 'cache'; verifiedAt: string | null; failedRefresh: boolean }
+let lastRead: { token: string; generation: number; state: ApplicationListReadState } | null = null;
 
 function filterCachedApplications(cached: ApplicationListResult, filters?: { status?: string; search?: string }): ApplicationListResult {
   if (!filters?.status && !filters?.search) return cached;
@@ -38,6 +40,10 @@ export interface GmailSyncResult {
 const pendingSyncs = new Map<string, Promise<GmailSyncResult>>();
 
 export const applicationsApi = {
+  getListReadState(): ApplicationListReadState | null {
+    const session = applicationsCache.getSession();
+    return session && lastRead?.token === session.token && lastRead.generation === session.generation ? lastRead.state : null;
+  },
   list(filters?: { status?: string; search?: string }): Promise<ApplicationListResult> {
     const session = applicationsCache.getSession();
     const params = new URLSearchParams();
@@ -60,11 +66,20 @@ export const applicationsApi = {
         const json = await res.json() as { data?: unknown };
         if (!isApplicationListResult(json.data)) throw new Error('Invalid applications response');
         if (!applicationsCache.isCurrent(session)) throw new Error('Applications changed while loading');
-        if (!filters?.status && !filters?.search) applicationsCache.write(session, json.data);
+        if (!filters?.status && !filters?.search) {
+          applicationsCache.write(session, json.data);
+          if (session) lastRead = { token: session.token, generation: session.generation, state: { source: 'server', verifiedAt: new Date().toISOString(), failedRefresh: false } };
+        }
         return json.data;
       } catch (error: unknown) {
         const cached = allowCachedFallback && applicationsCache.isCurrent(session) ? applicationsCache.read(session) : null;
-        if (cached) return filterCachedApplications(cached, filters);
+        if (cached) {
+          if (session && !filters?.status && !filters?.search) {
+            const verifiedAt = lastRead?.token === session.token && lastRead.generation === session.generation ? lastRead.state.verifiedAt : null;
+            lastRead = { token: session.token, generation: session.generation, state: { source: 'cache', verifiedAt, failedRefresh: true } };
+          }
+          return filterCachedApplications(cached, filters);
+        }
         throw error;
       }
     })().finally(() => { pendingLists.delete(requestKey); });

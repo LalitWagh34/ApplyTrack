@@ -102,6 +102,18 @@ function browser(t, userId = 'account-a') {
   return storage;
 }
 
+test('application read freshness distinguishes a server result from offline fallback and never crosses accounts', async t => {
+  const storage = browser(t);
+  assert.equal(applicationsApi.getListReadState(), null);
+  t.mock.method(globalThis, 'fetch', async () => response(list(application('a'))));
+  await applicationsApi.list();
+  const verified = applicationsApi.getListReadState(); assert.equal(verified.source, 'server'); assert.equal(verified.failedRefresh, false); assert.ok(Number.isFinite(Date.parse(verified.verifiedAt)));
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Offline fixture'); });
+  await applicationsApi.list(); const cached = applicationsApi.getListReadState(); assert.equal(cached.source, 'cache'); assert.equal(cached.failedRefresh, true); assert.equal(cached.verifiedAt, verified.verifiedAt);
+  storage.setItem('applytrack_token', token('account-b')); storage.setItem('applytrack_user', JSON.stringify({ id: 'account-b' }));
+  assert.equal(applicationsApi.getListReadState(), null);
+});
+
 function savedJob(id, changes = {}) {
   return { id, companyName: 'Example', roleTitle: 'Engineer', jobUrl: 'https://example.test/job/1', location: null,
     salaryRange: null, priority: 'MEDIUM', deadline: null, applicationId: null, appliedAt: null,

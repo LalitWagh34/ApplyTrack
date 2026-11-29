@@ -126,7 +126,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* 3. Controls: Search, Theme Toggle, Sync Gmail, Action Button */}
       <div className="app-topbar-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         {/* Search Bar (Desktop / Tablet) */}
-        {activeView !== 'board' && activeView !== 'saved' && activeView !== 'list' && <div
+        {activeView === 'radar' && <div
           className="desktop-only workspace-search"
           style={{
             position: 'relative',

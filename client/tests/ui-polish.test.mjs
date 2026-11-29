@@ -23,10 +23,10 @@ const { ApplicationsListView } = await import(moduleUrl('../src/features/applica
 ]));
 
 test('loading and retry screens distinguish pending requests from an empty application list', () => {
-  for (const view of ['board', 'list', 'profile', 'saved']) {
+  for (const view of ['board', 'list', 'profile', 'saved', 'insights']) {
     const html = renderToStaticMarkup(createElement(WorkspaceLoading, { view }));
     assert.match(html, /aria-busy="true"/);
-    assert.match(html, view === 'profile' ? /Loading your profile/ : view === 'saved' ? /Loading your saved jobs/ : /Loading your applications/);
+    assert.match(html, view === 'profile' ? /Loading your profile/ : view === 'saved' ? /Loading your saved jobs/ : view === 'insights' ? /Loading your insights/ : /Loading your applications/);
     assert.doesNotMatch(html, /No applications/);
   }
   const failure = renderToStaticMarkup(createElement(WorkspaceLoadError, { onRetry() {} }));

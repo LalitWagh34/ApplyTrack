@@ -414,6 +414,12 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ## 🚢 Production Deployment Guide
 
+### Insights
+
+Insights reports current application stages for applications submitted in the selected last-7-days, last-30-days, or all-time period. Date ranges include today using local calendar boundaries; future and invalid application dates are excluded with a visible count. All six stages, including Ghosted, contribute to the status chart. History buckets cover the entire selected period. Reply rate counts applications with a detected reply and displays its numerator and denominator. These metrics describe currently tracked applications; archived applications and Saved Jobs are excluded, and stage changes are not a historical conversion funnel.
+
+Metric and stage clicks open the application List with the same date cohort and status or reply filter, shown as a removable Insights filter. Next actions use all tracked applications independently of the selected submission period, showing the three earliest actual follow-up or assessment/interview dates that are overdue or fall in the next seven calendar days. Detailed follow-up management remains in the dedicated Follow-ups page. Insights distinguishes loading, errors, empty periods and browser-cache fallback, and displays server-data freshness separately from the last Gmail sync. It uses existing application data, with no extra endpoints, background polling, Redis commands or AI calls.
+
 ### Saved Jobs / Wishlist
 
 Saved Jobs keeps opportunities separate from submitted applications. Save company and role, with an optional job link, description, notes, location, salary, priority and application deadline. Search, filter, sort, export CSV, or archive saved jobs. Marking a job as applied creates and links one application transactionally; retries reuse the same result. Existing applications, including Gmail imports, can be linked explicitly when their URL or company and role match. Suggestions never merge records automatically.

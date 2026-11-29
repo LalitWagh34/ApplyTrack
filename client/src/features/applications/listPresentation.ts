@@ -1,7 +1,7 @@
 import type { Application, ApplicationStatus } from './types/application.types.js';
 import { sortPipelineApplications, PipelineSort } from '../kanban/pipelinePresentation.js';
 
-export interface ListFilters { search: string; priority: string | null; status: ApplicationStatus | 'ALL'; sort: PipelineSort }
+export interface ListFilters { search: string; priority: string | null; status: ApplicationStatus | 'ALL'; sort: PipelineSort; repliedOnly?: boolean; appliedFrom?: number | null; appliedThrough?: number }
 export function formatApplicationDate(value: string | null | undefined): string {
   const timestamp = value ? Date.parse(value) : NaN;
   return Number.isFinite(timestamp) ? new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Date unavailable';
@@ -22,6 +22,8 @@ export function nextApplicationAction(application: Application, now = Date.now()
 export function filterApplicationList(applications: Application[], filters: ListFilters): Application[] {
   const query = filters.search.trim().toLowerCase();
   const rows = applications.filter(application => (filters.status === 'ALL' || application.status === filters.status)
+    && (!filters.repliedOnly || application.hasReply)
+    && (filters.appliedThrough === undefined || Number.isFinite(Date.parse(application.appliedDate)) && Date.parse(application.appliedDate) <= filters.appliedThrough && (filters.appliedFrom === null || filters.appliedFrom === undefined || Date.parse(application.appliedDate) >= filters.appliedFrom))
     && (!filters.priority || application.priority === filters.priority)
     && (!query || [application.companyName, application.roleTitle, application.location || ''].some(value => value.toLowerCase().includes(query))));
   const sorted = sortPipelineApplications(rows, filters.sort === 'deadline' ? 'newest' : filters.sort);

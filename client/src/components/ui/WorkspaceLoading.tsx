@@ -1,8 +1,8 @@
 import React from 'react';
 import { CircleAlert, RefreshCw } from 'lucide-react';
 
-export function WorkspaceLoading({ view = 'board' }: { view?: 'board' | 'list' | 'profile' | 'saved' }) {
-  const label = view === 'profile' ? 'Loading your profile' : view === 'saved' ? 'Loading your saved jobs' : 'Loading your applications';
+export function WorkspaceLoading({ view = 'board' }: { view?: 'board' | 'list' | 'profile' | 'saved' | 'insights' }) {
+  const label = view === 'profile' ? 'Loading your profile' : view === 'saved' ? 'Loading your saved jobs' : view === 'insights' ? 'Loading your insights' : 'Loading your applications';
   return <section className={`workspace-loading workspace-loading--${view}`} role="status" aria-busy="true" aria-label={label}>
     <span className="pipeline-sr-only">{label}…</span>
     <div className="workspace-loading-content" aria-hidden="true">

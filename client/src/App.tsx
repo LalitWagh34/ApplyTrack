@@ -22,8 +22,8 @@ import type { PipelineSort } from './features/kanban/pipelinePresentation.js';
 import { ApplicationsListView } from './features/applications/components/ApplicationsListView.js';
 import { ApplicationsListToolbar } from './features/applications/components/ApplicationsListToolbar.js';
 import { filterApplicationList } from './features/applications/listPresentation.js';
-import { ActionFirstDashboard } from './features/applications/components/ActionFirstDashboard.js';
 import { AnalyticsView } from './features/analytics/components/AnalyticsView.js';
+import type { InsightsCohort, InsightsMetric, InsightsRange } from './features/analytics/insightsPresentation.js';
 import { FollowUpRadarView } from './features/followups/components/FollowUpRadarView.js';
 import { FollowUpBanner } from './features/followups/components/FollowUpBanner.js';
 
@@ -60,6 +60,10 @@ export function AppContent() {
   const [listStatus, setListStatus] = useState<ApplicationStatus | 'ALL'>('ALL');
   const [listSort, setListSort] = useState<PipelineSort>('newest');
   const [isListArchiving, setIsListArchiving] = useState(false);
+  const [insightsRange, setInsightsRange] = useState<InsightsRange>('all');
+  const [listCohort, setListCohort] = useState<(InsightsCohort & { repliedOnly: boolean }) | null>(null);
+  const [insightsRead, setInsightsRead] = useState<ReturnType<typeof applicationsApi.getListReadState>>(null);
+  const [insightsRefreshing, setInsightsRefreshing] = useState(false);
   const [mobileBoardStage, setMobileBoardStage] = useState<ApplicationStatus | 'ALL'>('ALL');
   const [boardError, setBoardError] = useState<string | null>(null);
   const pendingStageChanges = useRef(new Set<string>());
@@ -75,7 +79,7 @@ export function AppContent() {
   const [isShareChoiceOpen, setIsShareChoiceOpen] = useState(false);
   const [sharedSavedJob, setSharedSavedJob] = useState<SavedJobInput | null>(null);
   const [user, setUser] = useState<User | null>(() => returningFromLogin ? null : getCachedSessionUser());
-  useEffect(() => { setMobileBoardStage('ALL'); setBoardError(null); setListStatus('ALL'); setListSort('newest'); setIsListArchiving(false); }, [user?.id]);
+  useEffect(() => { setMobileBoardStage('ALL'); setBoardError(null); setListStatus('ALL'); setListSort('newest'); setIsListArchiving(false); setInsightsRange('all'); setListCohort(null); if (!user) { setInsightsRead(null); setInsightsRefreshing(false); } }, [user?.id]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastManualSyncAt, setLastManualSyncAt] = useState<string | null>(null);
   const [gmailSyncError, setGmailSyncError] = useState<string | null>(null);
@@ -162,6 +166,8 @@ export function AppContent() {
     const token = localStorage.getItem('applytrack_token');
     const session = applicationsCache.getSession();
     if (!token) {
+      setInsightsRefreshing(false);
+      setInsightsRead(null);
       setWorkspaceLoading(false);
       setWorkspaceError(false);
       setUser(null);
@@ -170,6 +176,8 @@ export function AppContent() {
       return;
     }
 
+    setInsightsRefreshing(true);
+    setInsightsRead(applicationsApi.getListReadState());
     if (!applicationsCache.read()) setWorkspaceLoading(true);
     setWorkspaceError(false);
     try {
@@ -199,6 +207,8 @@ export function AppContent() {
           followupsApi.getPending()
         ]);
         if (!applicationsCache.isSameSession(session)) return;
+        const listRead = applicationsApi.getListReadState();
+        setInsightsRead(appsRes.status === 'fulfilled' ? listRead : { source: 'cache', verifiedAt: listRead?.verifiedAt || null, failedRefresh: true });
         if (appsRes.status === 'fulfilled' && appsRes.value?.applications) {
           setApplications(appsRes.value.applications);
         } else if (!applicationsCache.read()) {
@@ -225,7 +235,7 @@ export function AppContent() {
         setPendingFollowUps([]);
       }
     } finally {
-      if (loadId === loadSequence.current && localStorage.getItem('applytrack_token') === token) setWorkspaceLoading(false);
+      if (loadId === loadSequence.current && localStorage.getItem('applytrack_token') === token) { setWorkspaceLoading(false); setInsightsRefreshing(false); }
     }
   }, []);
 
@@ -478,8 +488,13 @@ export function AppContent() {
       );
     });
   }, [applications, searchQuery, selectedPriority]);
-  const listApplications = useMemo(() => filterApplicationList(applications, { search: searchQuery, priority: selectedPriority, status: listStatus, sort: listSort }), [applications, searchQuery, selectedPriority, listStatus, listSort]);
-  const clearListFilters = () => { setSearchQuery(''); setSelectedPriority(null); setListStatus('ALL'); };
+  const listApplications = useMemo(() => filterApplicationList(applications, { search: searchQuery, priority: selectedPriority, status: listStatus, sort: listSort, repliedOnly: listCohort?.repliedOnly, appliedFrom: listCohort?.from, appliedThrough: listCohort?.through }), [applications, searchQuery, selectedPriority, listStatus, listSort, listCohort]);
+  const clearListFilters = () => { setSearchQuery(''); setSelectedPriority(null); setListStatus('ALL'); setListCohort(null); };
+  const openInsightsList = (metric: InsightsMetric, cohort: InsightsCohort) => {
+    setSearchQuery(''); setSelectedPriority(null); setListStatus(metric === 'REPLIED' ? 'ALL' : metric); setListSort('newest');
+    setListCohort({ ...cohort, repliedOnly: metric === 'REPLIED' }); setActiveView('list');
+  };
+  const openInsightsBoard = () => { setSearchQuery(''); setSelectedPriority(null); setMobileBoardStage('ALL'); setActiveView('board'); };
 
   const profileSettings = (
     <ProfilePopover
@@ -628,17 +643,18 @@ export function AppContent() {
               <ApplicationsListToolbar count={listApplications.length} total={applications.length} loading={showWorkspaceLoading && applications.length === 0} busy={isListArchiving}
                 search={searchQuery} onSearch={setSearchQuery} priority={selectedPriority} onPriority={setSelectedPriority}
                 status={listStatus} onStatus={setListStatus} sort={listSort} onSort={setListSort} onClear={clearListFilters}
+                contextLabel={listCohort ? 'Insights: ' + listCohort.label + (listCohort.repliedOnly ? ' · Replied only' : '') : undefined}
                 onAdd={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)} />
 
               {showWorkspaceLoading && applications.length === 0 ? <WorkspaceLoading view="list" /> : workspaceError && applications.length === 0 ? <WorkspaceLoadError onRetry={() => { void fetchData(); }} /> : <ApplicationsListView
                 key={user?.id || 'signed-out'}
                 applications={listApplications}
                 archiving={isListArchiving}
-                selectionScope={JSON.stringify([searchQuery, selectedPriority, listStatus])}
+                selectionScope={JSON.stringify([searchQuery, selectedPriority, listStatus, listCohort])}
                 onSelectApplication={(app) => setSelectedApp(app)}
                 onArchive={id => handleBatchArchive([id])}
                 onBatchArchive={handleBatchArchive}
-                hasFilters={Boolean(searchQuery.trim() || selectedPriority || listStatus !== 'ALL')}
+                hasFilters={Boolean(searchQuery.trim() || selectedPriority || listStatus !== 'ALL' || listCohort)}
                 onClearFilters={clearListFilters}
                 onAddApplication={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)}
               />}
@@ -647,20 +663,16 @@ export function AppContent() {
 
           {/* VIEW 3: CAL AI STATS & INSIGHTS (DESKTOP ADAPTATION) */}
           {activeView === 'analytics' && (
-            <>
-            <ActionFirstDashboard
-              applications={applications}
-              onReviewFollowUps={() => setActiveView('radar')}
-              onOpenPipeline={() => setActiveView('board')}
-              onAddApplication={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)}
-            />
             <AnalyticsView
               applications={applications}
-              pendingFollowUps={pendingFollowUps}
-              onOpenDraft={handleOpenDraft}
-              onNavigateToBoard={() => setActiveView('board')}
+              range={insightsRange} onRangeChange={setInsightsRange}
+              loading={authExchanging || workspaceLoading || insightsRefreshing} error={workspaceError} readState={insightsRead}
+              gmailConnected={user?.hasGoogleLinked} gmailLastSyncedAt={user?.gmailLastSyncAt}
+              onRefresh={() => { void fetchData(); }} onOpenList={openInsightsList}
+              onOpenApplication={application => setSelectedApp(application)}
+              onNavigateToBoard={openInsightsBoard}
+              onAddApplication={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)}
             />
-            </>
           )}
 
           {/* VIEW 4: FOLLOW-UP RADAR */}
