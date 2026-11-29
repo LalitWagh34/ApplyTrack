@@ -28,9 +28,7 @@ export function exportApplicationsToCSV(applications: Application[]): void {
   ];
 
   const escapeCSV = (value: unknown): string => {
-    if (value === null || value === undefined) return '""';
-    const str = String(value).replace(/"/g, '""');
-    return `"${str}"`;
+    return savedJobCsvCell(value);
   };
 
   const rows = applications.map((app) => [

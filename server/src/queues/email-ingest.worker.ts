@@ -5,6 +5,7 @@
  */
 import { Worker, Job } from 'bullmq';
 import { prisma, ApplicationStatus, PriorityLevel } from '@applytrack/database';
+import { followUpCadenceDays } from '../services/followup-cadence.js';
 import { QUEUE_NAMES, queueConnection, gmailIngestQueue } from '../config/bullmq.js';
 import { startQueueWorker } from './worker-lifecycle.js';
 import { gmailService } from '../services/gmail.service.js';
@@ -39,7 +40,8 @@ export function createEmailIngestWorker(): Worker {
           id: true,
           email: true,
           googleHistoryId: true,
-          encryptedGoogleToken: true
+          encryptedGoogleToken: true,
+          preferences: true
         }
       }));
 
@@ -88,7 +90,7 @@ export function createEmailIngestWorker(): Worker {
 
           if (meta.isLikelyJobApplication) {
             // Auto-create application card
-            const initialFollowUp = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+            const initialFollowUp = new Date(meta.date.getTime() + followUpCadenceDays(user.preferences) * 86_400_000);
 
             try {
               await withGmailDbSlot(() => prisma.application.create({

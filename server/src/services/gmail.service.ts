@@ -4,6 +4,7 @@
  * Strictly complies with least-privilege gmail.metadata (ZERO email body storage).
  */
 import { google, gmail_v1 } from 'googleapis';
+import { nextFollowUpDate } from './followup-cadence.js';
 import { prisma, ApplicationStatus } from '@applytrack/database';
 import { env } from '../config/env.js';
 import { cryptoService } from './crypto.service.js';
@@ -926,7 +927,7 @@ export class GmailService {
   public async syncMailbox(userId: string): Promise<{ syncedCount: number; message: string }> {
     const user = await withGmailDbSlot(() => prisma.user.findUnique({
       where: { id: userId, isArchived: false },
-      select: { id: true, email: true, encryptedGoogleToken: true }
+      select: { id: true, email: true, encryptedGoogleToken: true, preferences: true }
     }));
 
     if (!user || !user.encryptedGoogleToken) {
@@ -1064,7 +1065,7 @@ export class GmailService {
                 return;
               }
 
-              const initialFollowUp = new Date(meta.date.getTime() + 7 * 24 * 60 * 60 * 1000);
+              const initialFollowUp = nextFollowUpDate(meta.date, user.preferences);
               const extractedDueDate = this.extractDueDateFromEmail(`${meta.subject} ${meta.snippet}`, meta.date);
 
               const detectedSource = portal.isApplication

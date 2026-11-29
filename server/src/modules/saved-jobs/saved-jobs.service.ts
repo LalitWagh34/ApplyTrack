@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { prisma, Prisma } from '@applytrack/database';
 import { cryptoService } from '../../services/crypto.service.js';
 import { env } from '../../config/env.js';
+import { nextFollowUpDate } from '../../services/followup-cadence.js';
 import { normalizeJobUrl, SavedJobInput, SavedJobUpdate } from './saved-jobs.schemas.js';
 
 const summarySelect = { id: true, companyName: true, roleTitle: true, jobUrl: true, location: true, salaryRange: true,
@@ -130,12 +131,13 @@ export const savedJobsService = {
       const matches = allowDuplicate ? [] : await applicationMatches(transaction, userId, plain, true);
       if (matches.length) throw new SavedJobError('This job is already in your pipeline. Link it or create a separate application.', 409, matches);
       const appliedAt = new Date(`${appliedDate}T00:00:00Z`);
+      const owner = await transaction.user.findUnique({ where: { id: userId }, select: { preferences: true } });
       const description = decode(job.jobDescription);
       const notes = [decode(job.notes), description ? `Job description:\n${description}` : null, job.deadline ? `Original application deadline: ${job.deadline.toISOString().slice(0, 10)}` : null].filter(Boolean).join('\n\n');
       const application = await transaction.application.create({ data: {
         userId, companyName: job.companyName, roleTitle: job.roleTitle, location: job.location, salaryRange: job.salaryRange, jobUrl: job.jobUrl,
         notes: encode(notes), priority: job.priority, status: 'APPLIED', appliedDate: appliedAt,
-        nextFollowUpDate: new Date(appliedAt.getTime() + 7 * 86400000),
+        nextFollowUpDate: nextFollowUpDate(appliedAt, owner?.preferences),
         timeline: { create: { eventType: 'STATUS_CHANGED', description: 'Moved from Saved Jobs to Applied', metadata: { savedJobId: job.id }, createdAt: appliedAt } }
       }, select: { id: true } });
       await transaction.savedJob.update({ where: { id }, data: { applicationId: application.id, appliedAt } });

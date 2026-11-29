@@ -5,7 +5,7 @@ import { AiAllowanceCard, AiKeyStatus, AiUsage, parseAiUsage } from './AiStatusC
 import { FileText, KeyRound, LockKeyhole, Sparkles } from 'lucide-react';
 import { requestAiJson } from './aiRequest.js';
 
-export function AiSettingsPanel({ userId }: { userId: string }) {
+export function AiSettingsPanel({ userId, onDirtyChange }: { userId: string; onDirtyChange?: (dirty: boolean) => void }) {
   const [mode, setMode] = useState<AiOptions['mode']>('free');
   const [provider, setProvider] = useState<AiProvider>('groq');
   const [model, setModel] = useState('');
@@ -55,6 +55,8 @@ export function AiSettingsPanel({ userId }: { userId: string }) {
     finally { running.current = false; setBusy(false); }
   };
   const active = aiSettings.get();
+  const unapplied = JSON.stringify(options()) !== JSON.stringify(active);
+  useEffect(() => { onDirtyChange?.(unapplied); }, [unapplied, onDirtyChange]);
   return <section className="ai-settings" aria-labelledby="ai-settings-title" aria-busy={busy}>
     <div className="ai-settings-heading"><span className="ai-section-icon"><Sparkles size={18} /></span><div><h3 id="ai-settings-title">Make every follow-up yours</h3><p>Choose how ApplyTrack helps you write.</p></div></div>
     <AiAllowanceCard usage={usage} loading={usageLoading} />

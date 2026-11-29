@@ -12,6 +12,7 @@ function fixture(t: TestContext, count = 0) {
   let denied = false;
   const findFirst = async (args: { where: { id: string; userId: string } }) => args.where.id === application.id && args.where.userId === application.userId ? { ...application } : null;
   const transaction = {
+    user: { findUnique: async () => ({ preferences: { followUpCadenceDays: 7 } }) },
     application: { findFirst, updateMany: async (args: {
       where: { id: string; userId: string; followUpCount: number; hasReply: boolean; status: { notIn: string[] } };
       data: { followUpCount: number; nextFollowUpDate: Date | null };

@@ -4,6 +4,7 @@
  */
 import { prisma, ApplicationStatus, PriorityLevel } from '@applytrack/database';
 import { cryptoService } from '../../services/crypto.service.js';
+import { nextFollowUpDate } from '../../services/followup-cadence.js';
 import {
   CreateApplicationDTO,
   UpdateApplicationDTO,
@@ -108,7 +109,8 @@ export class ApplicationsService {
    */
   public async createApplication(userId: string, data: CreateApplicationDTO) {
     // Initial follow-up set for 7 days from now
-    const initialFollowUp = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const owner = await prisma.user.findUnique({ where: { id: userId }, select: { preferences: true } });
+    const initialFollowUp = nextFollowUpDate(new Date(), owner?.preferences);
 
     const notesValue = data.notes || (data.source ? `Source: ${data.source}` : null);
 

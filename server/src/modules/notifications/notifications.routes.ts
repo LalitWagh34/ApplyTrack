@@ -11,6 +11,7 @@ export async function notificationRoutes(fastify: FastifyInstance): Promise<void
 
   // Get public VAPID key
   fastify.get('/vapid-key', notificationsController.getPublicKey.bind(notificationsController));
+  fastify.post<{ Body: { endpoint?: string } }>('/status', notificationsController.status.bind(notificationsController));
 
   // Subscribe to web push
   fastify.post('/subscribe', notificationsController.subscribe.bind(notificationsController));
@@ -19,7 +20,7 @@ export async function notificationRoutes(fastify: FastifyInstance): Promise<void
   fastify.delete('/unsubscribe', notificationsController.unsubscribe.bind(notificationsController));
 
   // Trigger immediate test push notification
-  fastify.post(
+  fastify.post<{ Body: { endpoint?: string } }>(
     '/test',
     { preHandler: [fastify.rateLimit({ keyPrefix: 'notification-test', max: 10, windowSeconds: 3600 })] },
     notificationsController.sendTestPush.bind(notificationsController)

@@ -9,14 +9,15 @@ test('profile reads and saves retain Gmail watch and notification state without 
     googleWatchExpiry: new Date('2030-01-01T00:00:00Z'),
     preferences: { notificationsEnabled: false, targetRole: 'Engineer' }
   };
-  const stubs: Array<[string, unknown]> = [
-    ['@applytrack/database', { prisma: { user: {
+  const store = { user: {
       findUnique: async () => row,
       update: async (args: { data: { fullName?: string; preferences: typeof row.preferences } }) => {
         row = { ...row, ...args.data };
         return row;
       }
-    } } }],
+    }, $queryRaw: async () => [{ id: row.id }] };
+  const stubs: Array<[string, unknown]> = [
+    ['@applytrack/database', { prisma: { ...store, $transaction: async (operation: (value: typeof store) => Promise<unknown>) => operation(store) } }],
     ['pdf-parse', () => { throw new Error('Profile reads must not parse a PDF'); }]
   ];
   for (const [specifier, exports] of stubs) {

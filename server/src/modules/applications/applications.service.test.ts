@@ -14,6 +14,7 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
   const stubs: Array<[string, unknown]> = [
     ['@applytrack/database', {
       prisma: {
+        user: { findUnique: async () => ({ preferences: { followUpCadenceDays: 7 } }) },
         application: {
           findMany: async (query: unknown) => { queries.push(query); return [{ ...row }]; },
           count: async () => 1,

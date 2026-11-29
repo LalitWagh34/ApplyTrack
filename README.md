@@ -416,6 +416,18 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ## 🚢 Production Deployment Guide
 
+### Profile and Settings
+
+Personal details, draft context and follow-up cadence have separate explicit saves. Only changed sections enable their Save button; changing sections retains unsaved fields and unapplied AI settings in memory. Back, Cancel and browser navigation warn before discarding changes. Account-scoped request guards prevent late saves or resume responses from replacing another account. Profile updates validate types, field sizes, web links and supported cadence values, and merge preferences inside a row-locked transaction.
+
+Existing custom names and photos survive Google and GitHub sign-in; provider details initialize new accounts. Existing browser push channels are checked against the authenticated owner on profile entry. Channels the server confirms are unrecognized or disabled are unsubscribed on that device, so a previous account's channel is not shown as enabled. A failed status request does not remove the browser subscription.
+
+Photos are cropped to 256×256 and compressed before upload. Use login photo fetches the linked provider's actual picture only when clicked, and still requires a personal-details save. PDF extraction accepts files up to 5 MB and returns suggestions without writing the profile; review Personal and AI & drafts, then save the sections to keep. Templates use local keyword extraction, while AI parsing uses the selected allowance or BYOK settings.
+
+Cadence choices of 4, 7, 10 or 14 days apply to newly created manual, Saved Job and Gmail applications and subsequent sent follow-ups. Existing scheduled dates are not rewritten, explicit Snooze 7 days stays seven days, and reminders still stop after the third logged follow-up without changing the application stage. Application CSV exports neutralize spreadsheet formulas.
+
+Push subscriptions accept only known browser-push HTTPS hosts and validated key shapes. Disabling a subscription is owner-scoped and marks its keys disabled; new subscriptions cannot take over another owner's record. Stable VAPID keys must be configured: missing or invalid keys disable push rather than rotating them on restart. Account opt-outs are enforced before delivery. Test Alert sends a JSON request for the current device and reports provider acceptance or failure without a local-notification fallback or automatic retry. Browser permission and subscription status are checked separately. Activity mode still does not run scheduled notification workers; enabling push does not turn them on. Sign out unsubscribes this device when no replacement session is active. No new polling or database migration is needed; deploy frontend and backend together for the updated notification-test payload.
+
 ### Follow-ups
 
 The Follow-ups page lists scheduled reminders that are due and have no detected reply, ordered by their actual reminder date. Search matches company and role; each row shows the due date and next follow-up attempt. Loading, request failures, search results and an empty due list have separate states. Failed refreshes keep previously loaded reminders visible with a warning.

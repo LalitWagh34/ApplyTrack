@@ -15,6 +15,7 @@ export async function profileRoutes(fastify: FastifyInstance): Promise<void> {
     preHandler: [fastify.rateLimit({ keyPrefix: 'account-delete', max: 3, windowSeconds: 600 })]
   }, profileController.deleteAccount.bind(profileController));
   fastify.get('/', profileController.getProfile.bind(profileController));
+  fastify.get('/provider-photo', { preHandler: [fastify.rateLimit({ keyPrefix: 'profile-photo', max: 10, windowSeconds: 3600 })] }, profileController.providerPhoto.bind(profileController));
 
   // Upload & parse PDF resume with Groq
   fastify.post<{ Body: ParseResumeRequest }>(

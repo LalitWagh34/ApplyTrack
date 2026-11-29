@@ -129,7 +129,15 @@ export const authApi = {
     localStorage.removeItem('applytrack_token');
     localStorage.removeItem('applytrack_user');
     applicationsCache.clear();
-    await fetch(API_ENDPOINTS.AUTH.LOGOUT, { method: 'POST', headers }).catch(() => {});
+    const closeDevicePush = async () => {
+      if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
+      const registration = await navigator.serviceWorker.getRegistration();
+      const subscription = await registration?.pushManager.getSubscription();
+      if (!subscription || applicationsCache.getSession()) return;
+      await subscription.unsubscribe();
+      await fetch(`${API_ENDPOINTS.NOTIFICATIONS}/unsubscribe`, { method: 'DELETE', headers, body: JSON.stringify({ endpoint: subscription.endpoint }) });
+    };
+    await Promise.allSettled([fetch(API_ENDPOINTS.AUTH.LOGOUT, { method: 'POST', headers, body: JSON.stringify({}) }), closeDevicePush()]);
   }
 };
 

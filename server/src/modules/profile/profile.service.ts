@@ -9,9 +9,30 @@ import { z } from 'zod';
 import type { AiOptions } from '../../services/ai-provider.service.js';
 import { generateAiJson } from '../../services/ai-generation.service.js';
 import { env } from '../../config/env.js';
+import { profileUpdateSchema, ProfileError } from './profile.schemas.js';
+import { avatarSchema } from './profile.schemas.js';
+import { cryptoService } from '../../services/crypto.service.js';
+import { google } from 'googleapis';
 import { UserPreferences, UpdateProfileRequest, ProfileResponse } from './profile.types.js';
 
 export class ProfileService {
+  public async getProviderPhoto(userId: string): Promise<{ avatarUrl: string }> {
+    const user = await prisma.user.findUnique({ where: { id: userId, isArchived: false }, select: { encryptedGoogleToken: true, encryptedGithubToken: true } });
+    if (!user) throw new ProfileError('Account not found.', 404);
+    let picture: unknown;
+    if (user.encryptedGoogleToken) {
+      const client = new google.auth.OAuth2(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, env.GOOGLE_REDIRECT_URI);
+      client.setCredentials({ refresh_token: cryptoService.decrypt(user.encryptedGoogleToken) });
+      picture = (await google.oauth2({ version: 'v2', auth: client }).userinfo.get({}, { timeout: 10_000 })).data.picture;
+    } else if (user.encryptedGithubToken) {
+      const response = await fetch('https://api.github.com/user', { headers: { Authorization: `Bearer ${cryptoService.decrypt(user.encryptedGithubToken)}`, Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10_000) });
+      if (!response.ok) throw new ProfileError('Reconnect GitHub before fetching its photo.', 502);
+      picture = (await response.json() as { avatar_url?: unknown }).avatar_url;
+    } else throw new ProfileError('Connect Google or GitHub before fetching a login photo.');
+    const parsed = avatarSchema.safeParse(picture);
+    if (!parsed.success || !parsed.data || !parsed.data.startsWith('https://')) throw new ProfileError('The provider did not return a valid profile photo.', 502);
+    return { avatarUrl: parsed.data };
+  }
   /**
    * Fetches user profile with saved AI context preferences
    */
@@ -68,6 +89,7 @@ export class ProfileService {
   ): Promise<{ fullName?: string; preferences: UserPreferences }> {
     // 1. Decode base64 buffer in-memory (No file written to disk)
     const buffer = Buffer.from(fileBase64, 'base64');
+    if (buffer.length > 5 * 1024 * 1024 || buffer.subarray(0, 5).toString() !== '%PDF-') throw new ProfileError('Upload a valid PDF no larger than 5 MB.');
     const pdfData = await pdf(buffer);
     const resumeText = (pdfData.text || '').slice(0, 8000); // Take first ~8k chars for AI context
 
@@ -104,42 +126,29 @@ Do not wrap with markdown code blocks or add conversational text. Return only va
     // 3. Fallback extraction if Groq key missing
     if (!extracted.topSkills || extracted.topSkills.length === 0) {
       const techKeywords = ['React', 'Node.js', 'TypeScript', 'JavaScript', 'Python', 'Go', 'Next.js', 'PostgreSQL', 'Tailwind', 'Fastify', 'Docker'];
-      const foundSkills = techKeywords.filter((kw) => new RegExp(`\\b${kw}\\b`, 'i').test(resumeText)).slice(0, 3);
-      extracted.topSkills = foundSkills.length > 0 ? foundSkills : ['Software Engineer'];
-      extracted.targetRole = extracted.targetRole || 'Software Engineer';
+      const tokens = new Set(resumeText.toLowerCase().split(/[^a-z0-9.+#]+/).map(value => value.replace(/^\.+|\.+$/g, '')));
+      const foundSkills = techKeywords.filter(kw => tokens.has(kw.toLowerCase())).slice(0, 4);
+      extracted.topSkills = foundSkills;
     }
 
-    // 4. Update user profile & preferences in Prisma DB
-    const currentUser = await prisma.user.findUnique({ where: { id: userId } });
-    const existingPrefs = (currentUser?.preferences as Record<string, unknown>) || {};
-
-    const updatedPrefs: UserPreferences = {
-      ...existingPrefs,
-      targetRole: extracted.targetRole || (existingPrefs.targetRole as string) || 'Software Engineer',
-      topSkills: (extracted.topSkills && extracted.topSkills.length > 0) ? extracted.topSkills.slice(0, 4) : ((existingPrefs.topSkills as string[]) || []),
-      portfolioLink: extracted.portfolioLink || (existingPrefs.portfolioLink as string) || '',
-      topProjects: (extracted.topProjects && extracted.topProjects.length > 0) ? extracted.topProjects.slice(0, 2) : ((existingPrefs.topProjects as string[]) || [])
-    };
-
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        preferences: updatedPrefs as Prisma.InputJsonObject,
-        ...(extracted.fullName && !currentUser?.fullName ? { fullName: extracted.fullName } : {})
-      }
-    });
-
-    return {
-      fullName: extracted.fullName || currentUser?.fullName || undefined,
-      preferences: updatedPrefs
-    };
+    // Extraction is a preview. Only an explicit profile save persists these fields.
+    return { fullName: extracted.fullName, preferences: {
+      ...(extracted.targetRole && { targetRole: extracted.targetRole }),
+      ...(extracted.topSkills && { topSkills: extracted.topSkills.slice(0, 4) }),
+      ...(extracted.portfolioLink && { portfolioLink: extracted.portfolioLink }),
+      ...(extracted.topProjects && { topProjects: extracted.topProjects.slice(0, 3) })
+    } };
   }
 
   /**
    * Updates user profile and preferences manually
    */
   public async updateProfile(userId: string, data: UpdateProfileRequest): Promise<ProfileResponse> {
-    const currentUser = await prisma.user.findUnique({ where: { id: userId } });
+    data = profileUpdateSchema.parse(data);
+    return prisma.$transaction(async transaction => {
+    const locked = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR UPDATE`;
+    if (!locked.length) throw new ProfileError('This account is unavailable.', 404);
+    const currentUser = await transaction.user.findUnique({ where: { id: userId } });
     const existingPrefs = (currentUser?.preferences as Record<string, unknown>) || {};
 
     const updatedPrefs: UserPreferences = {
@@ -152,7 +161,7 @@ Do not wrap with markdown code blocks or add conversational text. Return only va
       ...(data.notificationsEnabled !== undefined && { notificationsEnabled: data.notificationsEnabled })
     };
 
-    const updatedUser = await prisma.user.update({
+    const updatedUser = await transaction.user.update({
       where: { id: userId },
       data: {
         ...(data.fullName !== undefined && { fullName: data.fullName }),
@@ -184,6 +193,7 @@ Do not wrap with markdown code blocks or add conversational text. Return only va
       hasGithubLinked: Boolean(updatedUser.githubId),
       preferences: updatedPrefs
     };
+    });
   }
 }
 

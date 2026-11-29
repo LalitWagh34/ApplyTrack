@@ -90,8 +90,6 @@ export class AuthService {
       data: { ...(encryptedToken && { encryptedGoogleToken: encryptedToken }) } }) : await prisma.user.upsert({
       where: { email: profile.email },
       update: {
-        fullName: profile.name || undefined,
-        avatarUrl: profile.picture || undefined,
         googleId: profile.id || undefined,
         ...(encryptedToken && { encryptedGoogleToken: encryptedToken }),
         isArchived: false
@@ -269,8 +267,6 @@ export class AuthService {
       data: { encryptedGithubToken: encryptedToken } }) : await prisma.user.upsert({
       where: { email: primaryEmail },
       update: {
-        fullName: ghUser.name || ghUser.login,
-        avatarUrl: ghUser.avatar_url || undefined,
         githubId: String(ghUser.id),
         encryptedGithubToken: encryptedToken,
         isArchived: false

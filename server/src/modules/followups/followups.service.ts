@@ -3,6 +3,7 @@ import { cryptoService } from '../../services/crypto.service.js';
 import { z } from 'zod';
 import { AiError, AiOptions } from '../../services/ai-provider.service.js';
 import { generateAiJson } from '../../services/ai-generation.service.js';
+import { nextFollowUpDate as scheduledFollowUp } from '../../services/followup-cadence.js';
 
 export class FollowUpsService {
   /**
@@ -226,7 +227,8 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
       }
       const newCount = expectedFollowUpCount + 1;
       const sentDate = new Date();
-      const nextFollowUpDate = newCount < 3 ? new Date(sentDate.getTime() + 7 * 86_400_000) : null;
+      const owner = await transaction.user.findUnique({ where: { id: userId }, select: { preferences: true } });
+      const nextFollowUpDate = newCount < 3 ? scheduledFollowUp(sentDate, owner?.preferences) : null;
       // Compare-and-set serializes concurrent confirmations without a new table or Redis lock.
       const changed = await transaction.application.updateMany({
         where: { id: applicationId, userId, isArchived: false, followUpCount: expectedFollowUpCount,

@@ -16,6 +16,7 @@ test('wishlist writes encrypt data, scope ownership, detect duplicates and atomi
     && (where.appliedAt === undefined || row.appliedAt === null) && (where.urlFingerprint === undefined || row.urlFingerprint === where.urlFingerprint)
     && (!where.id || (typeof where.id === 'string' ? row.id === where.id : row.id !== where.id.not));
   const client = {
+    user: { findUnique: async () => ({ preferences: { followUpCadenceDays: 7 } }) },
     $queryRaw: async (parts: TemplateStringsArray, userId: string) => { assert.match(parts.join('?'), /FOR UPDATE/); return userId === 'deleted' ? [] : [{ id: userId }]; },
     savedJob: {
       findUnique: async ({ where }: { where: { userId_createRequestId: { userId: string; createRequestId: string } } }) => [...jobs.values()].find(row => row.userId === where.userId_createRequestId.userId && row.createRequestId === where.userId_createRequestId.createRequestId) || null,

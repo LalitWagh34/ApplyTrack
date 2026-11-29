@@ -15,6 +15,8 @@ import { AccountDeletionPanel } from './AccountDeletionPanel.js';
 import { ProfileIdentity } from './ProfileIdentity.js';
 import { useDialogFocus } from '../../../hooks/useDialogFocus.js';
 import type { AccountDeletionResult } from '../api/accountDeletionApi.js';
+import { applicationsCache } from '../../applications/cache/applicationsCache.js';
+import { compressProfilePhoto } from '../profilePhoto.js';
 import {
   X,
   ArrowLeft,
@@ -46,6 +48,7 @@ interface ProfilePopoverProps {
   presentation?: 'modal' | 'page';
   gmailSync: Omit<GmailSyncStatusProps, 'user'>;
   onAccountDeleted: (result: AccountDeletionResult) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 type ProfileSection = 'personal' | 'connections' | 'drafts' | 'notifications' | 'data';
@@ -66,7 +69,8 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   applications = [],
   presentation = 'modal',
   gmailSync,
-  onAccountDeleted
+  onAccountDeleted,
+  onDirtyChange
 }) => {
   const isPage = presentation === 'page';
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -94,12 +98,30 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isTestingPush, setIsTestingPush] = useState(false);
-  const dialogRef = useDialogFocus(isOpen && !isPage && Boolean(user), onClose, !isSaving && !isUploading);
+  const [isPhotoLoading, setIsPhotoLoading] = useState(false);
+  const [aiDirty, setAiDirty] = useState(false);
+  const [baseline, setBaseline] = useState({ personal: '', drafts: '', notifications: '' });
+  const personalKey = JSON.stringify([fullName, avatarUrl, targetRole]);
+  const draftsKey = JSON.stringify([topSkills, portfolioLink, topProjects]);
+  const notificationsKey = String(followUpCadence);
+  const sectionDirty = { personal: Boolean(baseline.personal && personalKey !== baseline.personal), drafts: Boolean(baseline.drafts && draftsKey !== baseline.drafts), notifications: Boolean(baseline.notifications && notificationsKey !== baseline.notifications), connections: false, data: false };
+  const dirty = Object.values(sectionDirty).some(Boolean) || aiDirty;
+  const renderSession = applicationsCache.getSession();
+  const renderToken = localStorage.getItem('applytrack_token');
+  const current = () => applicationsCache.isSameSession(renderSession);
+  const confirmDiscard = () => {
+    if (isSaving || isUploading || isPhotoLoading) return false;
+    if (dirty && !window.confirm('Discard unsaved profile or AI settings changes?')) return false;
+    onDirtyChange?.(false); return true;
+  };
+  const requestClose = () => { if (confirmDiscard()) onClose(); };
+  const dialogRef = useDialogFocus(isOpen && !isPage && Boolean(user), requestClose, !isSaving && !isUploading && !isPhotoLoading);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Helper to show status with auto-dismiss (default: 5 seconds)
   const showStatus = (type: 'success' | 'error', text: string, autoDismissMs: number = 5000) => {
+    if (renderToken !== localStorage.getItem('applytrack_token')) return;
     if (statusTimerRef.current) {
       clearTimeout(statusTimerRef.current);
     }
@@ -133,6 +155,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   // not overwrite a user's unsaved profile fields while this view is open.
   useEffect(() => {
     if (user) {
+      let cancelled = false;
       setFullName(user.fullName || '');
       setAvatarUrl(user.avatarUrl || null);
       const prefs = user.preferences || {};
@@ -141,6 +164,8 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
       setPortfolioLink(prefs.portfolioLink || '');
       setTopProjects(Array.isArray(prefs.topProjects) ? prefs.topProjects.join('\n') : '');
       setFollowUpCadence(typeof prefs.followUpCadenceDays === 'number' ? prefs.followUpCadenceDays : 7);
+      setBaseline({ personal: JSON.stringify([user.fullName || '', user.avatarUrl || null, prefs.targetRole || '']), drafts: JSON.stringify([Array.isArray(prefs.topSkills) ? prefs.topSkills.slice(0, 4) : [], prefs.portfolioLink || '', Array.isArray(prefs.topProjects) ? prefs.topProjects.join('\n') : '']), notifications: String(prefs.followUpCadenceDays || 7) });
+      setIsSaving(false); setIsUploading(false); setIsPhotoLoading(false); setAiDirty(false);
 
       // Check current notification state: user preference and browser permission
       const userNotificationPref = prefs.notificationsEnabled;
@@ -149,17 +174,27 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
       if (perm === 'denied') {
         setIsPushEnabled(false);
         setPushStatusText('Blocked by Browser');
-      } else if (typeof userNotificationPref === 'boolean') {
-        setIsPushEnabled(userNotificationPref);
-        setPushStatusText(userNotificationPref ? 'Enabled' : 'Disabled');
       } else {
+        setPushStatusText('Checking this device…');
         notificationsApi.isSubscribed().then((subscribed) => {
-          setIsPushEnabled(subscribed);
-          setPushStatusText(subscribed ? 'Enabled' : 'Disabled');
+          if (cancelled || !current()) return;
+          const enabled = subscribed && userNotificationPref !== false;
+          setIsPushEnabled(enabled);
+          setPushStatusText(enabled ? 'Enabled on this device' : 'Not enabled on this device');
         });
       }
+      if (!notificationsApi.isSupported()) setPushStatusText('Unavailable in this browser');
+      return () => { cancelled = true; };
     }
   }, [user?.id, isOpen]);
+
+  useEffect(() => { onDirtyChange?.(isOpen && (dirty || isSaving || isUploading || isPhotoLoading)); }, [dirty, isOpen, isSaving, isUploading, isPhotoLoading, onDirtyChange]);
+  useEffect(() => {
+    if (!isOpen || !dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty, isOpen]);
 
   // useDialogFocus shares the modal scroll lock; routed profile pages scroll naturally.
 
@@ -171,39 +206,22 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   if (!isOpen && !statusMessage) return null;
 
   // Handle Custom Photo Upload
-  const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      showStatus('error', 'Please upload an image file (PNG, JPG, WebP).');
-      return;
-    }
-
-    if (file.size > 2 * 1024 * 1024) {
-      showStatus('error', 'Image size should be under 2MB.');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      setAvatarUrl(result);
-      showStatus('success', 'New photo selected! Click "Update Profile" to save.');
-    };
-    reader.readAsDataURL(file);
+    setIsPhotoLoading(true);
+    try { const value = await compressProfilePhoto(file); if (current()) { setAvatarUrl(value); showStatus('success', 'Photo resized. Save personal details to apply it.'); } }
+    catch (error) { showStatus('error', error instanceof Error ? error.message : 'Unable to prepare this photo.'); }
+    finally { if (current()) setIsPhotoLoading(false); if (photoInputRef.current) photoInputRef.current.value = ''; }
   };
 
   // Revert / Fetch Login Photo from Google OAuth
-  const handleFetchLoginPhoto = () => {
-    if (user.googleId || user.hasGoogleLinked) {
-      // Revert to Google account picture format
-      const googlePic = `https://lh3.googleusercontent.com/a/default-user`;
-      setAvatarUrl(googlePic);
-      showStatus('success', 'Original Google photo fetched!');
-    } else {
-      showStatus('error', 'No external OAuth provider linked for this account.');
-    }
+  const handleFetchLoginPhoto = async () => {
+    setIsPhotoLoading(true);
+    try { const picture = await profileApi.getProviderPhoto(); if (current()) { setAvatarUrl(picture); showStatus('success', 'Login photo loaded. Save personal details to apply it.'); } }
+    catch (error) { showStatus('error', error instanceof Error ? error.message : 'Unable to fetch your login photo.'); }
+    finally { if (current()) setIsPhotoLoading(false); }
   };
 
   // Remove Photo (reset to monogram)
@@ -221,6 +239,8 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
       showStatus('error', 'Please upload a PDF file (.pdf).');
       return;
     }
+    if (file.size > 5 * 1024 * 1024) { showStatus('error', 'Choose a PDF under 5 MB.'); return; }
+    if ((sectionDirty.drafts || sectionDirty.personal) && !window.confirm('Resume suggestions may replace unsaved personal details or draft context. Continue?')) return;
 
     setIsUploading(true);
     clearStatus();
@@ -231,6 +251,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
         try {
           const base64Data = (reader.result as string).split(',')[1];
           const result = await profileApi.parseResume(base64Data, file.name);
+          if (!current()) return;
 
           if (result.fullName && !fullName) {
             setFullName(result.fullName);
@@ -243,15 +264,12 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             if (p.topProjects) setTopProjects(p.topProjects.join('\n'));
           }
 
-          showStatus('success', 'Resume processed. Fields updated below.');
-
-          const updated = await profileApi.getProfile();
-          if (updated) onProfileUpdated(updated);
+          showStatus('success', 'Resume suggestions filled in. Review Personal and AI & drafts, then save each section you want to keep.', 0);
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : 'Failed to parse resume';
           showStatus('error', msg);
         } finally {
-          setIsUploading(false);
+          if (current()) setIsUploading(false);
         }
       };
 
@@ -280,9 +298,10 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
     try {
       if (isPushEnabled) {
         await notificationsApi.unsubscribe();
-        setIsPushEnabled(false);
-        setPushStatusText('Disabled');
         const updated = await profileApi.updateProfile({ notificationsEnabled: false });
+        if (!current()) return;
+        setIsPushEnabled(false);
+        setPushStatusText('Disabled for this account');
         if (updated) onProfileUpdated(updated);
         showStatus('success', 'Push notifications disabled.');
       } else {
@@ -292,17 +311,20 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
         }
 
         await notificationsApi.subscribe();
-        setIsPushEnabled(true);
-        setPushStatusText('Enabled');
         const updated = await profileApi.updateProfile({ notificationsEnabled: true });
+        if (!current()) return;
+        setIsPushEnabled(true);
+        setPushStatusText('Enabled on this device');
         if (updated) onProfileUpdated(updated);
         showStatus('success', '🔔 Desktop & Mobile Push Notifications enabled!');
       }
     } catch (err: unknown) {
-      console.error('Failed to toggle notifications:', err);
+      const subscribed = await notificationsApi.isSubscribed();
+      if (!current()) return;
+      setIsPushEnabled(subscribed); setPushStatusText(subscribed ? 'Device subscribed; check account settings' : 'Not enabled on this device');
       showStatus('error', err instanceof Error ? err.message : 'Failed to toggle notifications.');
     } finally {
-      setIsTogglingPush(false);
+      if (current()) setIsTogglingPush(false);
     }
   };
 
@@ -315,7 +337,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
     } catch (err: unknown) {
       showStatus('error', err instanceof Error ? err.message : 'Enable push notifications first.', 5000);
     } finally {
-      setIsTestingPush(false);
+      if (current()) setIsTestingPush(false);
     }
   };
 
@@ -338,7 +360,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   // Save All Changes
   const handleSave = async () => {
     if (isSaving) return;
-    if (portfolioLink.trim()) {
+    if (activeSection === 'drafts' && portfolioLink.trim()) {
       try {
         const url = new URL(portfolioLink.trim());
         if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Unsupported link');
@@ -353,29 +375,20 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
         .map((p) => p.trim())
         .filter(Boolean);
 
-      const updated = await profileApi.updateProfile({
-        fullName,
-        avatarUrl,
-        targetRole,
-        topSkills,
-        portfolioLink: portfolioLink.trim(),
-        topProjects: projectsArr,
-        followUpCadenceDays: followUpCadence,
-        notificationsEnabled: isPushEnabled
-      });
-
+      const updated = await profileApi.updateProfile(activeSection === 'personal' ? { fullName: fullName.trim(), ...(avatarUrl !== (user.avatarUrl || null) && { avatarUrl }), targetRole: targetRole.trim() }
+        : activeSection === 'drafts' ? { topSkills, portfolioLink: portfolioLink.trim(), topProjects: projectsArr }
+          : { followUpCadenceDays: followUpCadence });
+      if (!current()) return;
       onProfileUpdated(updated);
-      showStatus('success', '✅ Profile & Settings successfully updated!', 3000);
-      if (!isPage) {
-        setTimeout(() => {
-          onClose();
-        }, 900);
-      }
+      setBaseline(previous => ({ ...previous, [activeSection]: activeSection === 'personal' ? JSON.stringify([fullName.trim(), avatarUrl, targetRole.trim()]) : activeSection === 'drafts' ? JSON.stringify([topSkills, portfolioLink.trim(), topProjects]) : notificationsKey }));
+      if (activeSection === 'personal') { setFullName(fullName.trim()); setTargetRole(targetRole.trim()); }
+      if (activeSection === 'drafts') setPortfolioLink(portfolioLink.trim());
+      showStatus('success', activeSection === 'notifications' ? 'Cadence saved for new applications and future follow-ups. Existing reminder dates are unchanged.' : 'Changes saved.', 5000);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to save changes';
       showStatus('error', msg, 5000);
     } finally {
-      setIsSaving(false);
+      if (current()) setIsSaving(false);
     }
   };
 
@@ -434,7 +447,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           }}
         >
           {isPage && (
-            <button type="button" className="profile-page-back" onClick={onClose} aria-label="Back to workspace">
+            <button type="button" className="profile-page-back" disabled={isSaving || isUploading || isPhotoLoading} onClick={requestClose} aria-label="Back to workspace">
               <ArrowLeft size={22} />
             </button>
           )}
@@ -475,7 +488,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           </div>
 
           {!isPage && <button
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Close"
             style={{
               background: 'none',
@@ -511,6 +524,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
 
         {/* Keep sections mounted so switching never discards unsaved form fields. */}
         <div ref={bodyRef} className={isPage ? 'profile-page-body' : undefined} style={{ padding: '20px 24px', overflowY: isPage ? 'visible' : 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '18px', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}>
+          <fieldset className="profile-fields" disabled={isSaving || isUploading || isPhotoLoading}>
           <section hidden={activeSection !== 'connections'} className="profile-connections" aria-labelledby="profile-connections-title">
             <h3 id="profile-connections-title">Connected accounts</h3>
             <p className="profile-section-description">Manage Gmail sync and check your linked accounts.</p>
@@ -521,7 +535,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             <GmailSyncStatus user={user} {...gmailSync} />
             {user.hasGoogleLinked && <button type="button" className="profile-page-back" style={{ marginTop: '12px', fontSize: '0.78rem' }} onClick={gmailSync.onConnect}>Reconnect Google</button>}
             <div className="profile-connection-row">
-              <div><strong>GitHub</strong><p>Account sign-in</p></div>
+              <div><strong>GitHub</strong><p>Sign-in provider; Gmail is used for email sync.</p></div>
               <span className="profile-connection-badge" data-connected={Boolean(user.hasGithubLinked)}>{user.hasGithubLinked ? 'Connected' : 'Not connected'}</span>
             </div>
           </section>
@@ -596,7 +610,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                 <input
                   type="file"
                   ref={photoInputRef}
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp"
                   style={{ display: 'none' }}
                   onChange={handlePhotoSelect}
                 />
@@ -639,7 +653,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                   }}
                 >
                   <RefreshCw size={12} />
-                  Fetch Login Photo
+                  {isPhotoLoading ? 'Loading photo…' : 'Use login photo'}
                 </button>
 
                 {avatarUrl && (
@@ -676,6 +690,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                 <input
                   type="text"
                   value={fullName}
+                  aria-label="Display name" maxLength={100}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="e.g. Lalit wagh"
                   style={{
@@ -699,6 +714,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                 <input
                   type="text"
                   value={targetRole}
+                  aria-label="Target role" maxLength={200}
                   onChange={(e) => setTargetRole(e.target.value)}
                   placeholder="e.g. Full Stack Developer, SDE-1"
                   style={{
@@ -717,7 +733,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
           </div>
 
           {/* CARD 2: AI GHOSTWRITER & RESUME PARSER */}
-          {activeSection === 'drafts' && <AiSettingsPanel userId={user.id} />}
+          <div hidden={activeSection !== 'drafts'}><AiSettingsPanel userId={user.id} onDirtyChange={setAiDirty} /></div>
           <div
             hidden={activeSection !== 'drafts'}
             style={{
@@ -734,7 +750,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
               </h3>
             </div>
             <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', margin: '2px 0 14px' }}>
-              Powers hyper-personalized follow-up emails using Groq Llama 3.3.
+              Context for your selected AI provider. Resume extraction only fills suggestions; save them after review. AI settings above are applied separately.
             </p>
 
             {/* Resume Upload Pill Button */}
@@ -774,7 +790,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                   <>
                     <FileText size={17} style={{ color: 'var(--accent)' }} />
                     <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--accent)' }}>
-                      Upload Resume (PDF) • Instant Auto-Fill
+                      Preview resume suggestions · PDF under 5 MB
                     </span>
                   </>
                 )}
@@ -812,6 +828,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                     <button
                       type="button"
                       onClick={() => handleRemoveSkill(skill)}
+                      aria-label={'Remove ' + skill}
                       style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}
                     >
                       <X size={12} />
@@ -825,6 +842,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                   <input
                     type="text"
                     value={newSkillInput}
+                      aria-label="Add a skill" maxLength={100}
                     onChange={(e) => setNewSkillInput(e.target.value)}
                     onKeyDown={handleAddSkill}
                     placeholder="Add skill (e.g. React) and press Enter"
@@ -868,6 +886,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
               <input
                 type="text"
                 value={portfolioLink}
+                aria-label="Portfolio URL" maxLength={1000}
                 onChange={(e) => setPortfolioLink(e.target.value)}
                 placeholder="e.g. https://github.com/LalitWagh34"
                 style={{
@@ -892,6 +911,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
               <textarea
                 rows={2}
                 value={topProjects}
+                aria-label="Project summaries" maxLength={3002}
                 onChange={(e) => setTopProjects(e.target.value)}
                 placeholder="e.g. ApplyTrack - Minimal Linear-style tracker with automated Gmail Sync"
                 style={{
@@ -927,7 +947,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             </div>
             {user.gmailSyncMode === 'activity' && <p className="profile-section-description">Scheduled background reminders are unavailable in this mode. Open Radar to review due follow-ups. Browser push setup alone does not enable scheduled reminders.</p>}
             <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', margin: '2px 0 14px' }}>
-              Receive lockscreen alerts for OA deadlines, tests, and dormant applications.
+              Enable this device and send a test to check push delivery. Turning notifications off pauses account alerts across devices. Scheduled delivery depends on the server's reminder mode.
             </p>
 
             {/* Web Push Toggle */}
@@ -980,7 +1000,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
 
                 <button
                   type="button"
-                  disabled={isTogglingPush}
+                  disabled={isTogglingPush || !notificationsApi.isSupported()}
                   onClick={handleTogglePush}
                   style={{
                     padding: '6px 14px',
@@ -1006,6 +1026,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
               </label>
               <select
                 value={followUpCadence}
+                aria-label="Default follow-up cadence"
                 onChange={(e) => setFollowUpCadence(Number(e.target.value))}
                 style={{
                   width: '100%',
@@ -1024,6 +1045,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                 <option value={10}>10 Days (Relaxed Cadence)</option>
                 <option value={14}>14 Days (Two Weeks)</option>
               </select>
+              <p className="profile-section-description">Applies to new applications and future follow-up cycles. Existing reminder dates stay unchanged; Snooze 7 days remains an explicit seven-day action.</p>
             </div>
           </div>
 
@@ -1072,6 +1094,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             </button>
           </div>
           {activeSection === 'data' && <AccountDeletionPanel user={user} onDeleted={onAccountDeleted} />}
+          </fieldset>
         </div>
 
         {/* Footer: Cancel & Update Profile (Image 3 Style) */}
@@ -1087,15 +1110,15 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             gap: '10px'
           }}
         >
-          {isPage && (
-            <button type="button" className="profile-page-signout" onClick={onLogout}>
+          {isPage && activeSection === 'data' && (
+            <button type="button" className="profile-page-signout" onClick={() => { if (confirmDiscard()) onLogout(); }}>
               <LogOut size={16} />
               <span>Sign out</span>
             </button>
           )}
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             style={{
               padding: '8px 16px',
               borderRadius: '8px',
@@ -1112,7 +1135,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
 
           {activeSection !== 'connections' && activeSection !== 'data' && <button
             type="button"
-            disabled={isSaving}
+            disabled={isSaving || isUploading || isPhotoLoading || !sectionDirty[activeSection]}
             onClick={handleSave}
             style={{
               display: 'flex',
@@ -1130,7 +1153,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             }}
           >
             <Check size={16} />
-            <span>{isSaving ? 'Updating...' : 'Update Profile'}</span>
+            <span>{isSaving ? 'Saving…' : activeSection === 'personal' ? 'Save personal details' : activeSection === 'drafts' ? 'Save draft context' : 'Save cadence'}</span>
           </button>}
           </div>
         </div>

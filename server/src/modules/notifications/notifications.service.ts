@@ -3,8 +3,9 @@
  * Handles VAPID configuration, client subscription storage, and Web Push delivery
  */
 import webpush from 'web-push';
-import { prisma } from '@applytrack/database';
+import { prisma, Prisma } from '@applytrack/database';
 import { env } from '../../config/env.js';
+import { isTrustedPushEndpoint, pushSubscriptionSchema, PushError } from './notifications.schemas.js';
 
 export interface PushNotificationPayload {
   title: string;
@@ -35,27 +36,12 @@ export class NotificationsService {
         );
         keysLoaded = true;
       } catch (err) {
-        console.warn('[WebPush] ⚠️ Configured VAPID keys are invalid or mismatched. Falling back to fresh keys.', err);
+        console.warn('[WebPush] Push is disabled until stable, valid VAPID keys are configured.');
       }
     }
 
-    // If keys not set or invalid, generate standard cryptographic VAPID keypair automatically
-    if (!keysLoaded) {
-      try {
-        const generated = webpush.generateVAPIDKeys();
-        this.publicKey = generated.publicKey;
-        this.privateKey = generated.privateKey;
-        webpush.setVapidDetails(
-          this.subject,
-          this.publicKey,
-          this.privateKey
-        );
-        console.log('[WebPush] 🔑 Fresh valid VAPID keys generated for active session:');
-        console.log(`[WebPush] Public Key: ${this.publicKey}`);
-      } catch (err) {
-        console.error('[WebPush] Could not initialize VAPID details:', err);
-      }
-    }
+    // Stable configured keys are required; rotating keys on restart invalidates devices.
+    if (!keysLoaded) { this.publicKey = ''; this.privateKey = ''; }
   }
 
   /**
@@ -64,21 +50,27 @@ export class NotificationsService {
   public getPublicKey(): string {
     return this.publicKey;
   }
+  public async isSubscribed(userId: string, endpoint: string): Promise<boolean> {
+    const subscription = await prisma.pushSubscription.findUnique({ where: { endpoint } });
+    return Boolean(subscription?.userId === userId && pushSubscriptionSchema.safeParse({ endpoint, keys: subscription.keys }).success);
+  }
 
   /**
    * Saves or updates a browser Web Push subscription for a user
    */
   public async saveSubscription(userId: string, subscription: webpush.PushSubscription) {
+    subscription = pushSubscriptionSchema.parse(subscription);
     const existing = await prisma.pushSubscription.findUnique({
       where: { endpoint: subscription.endpoint }
     });
 
     if (existing) {
+      if (existing.userId !== userId) throw new PushError('This subscription belongs to another account. Reset notifications on this browser.', 409);
       return prisma.pushSubscription.update({
         where: { endpoint: subscription.endpoint },
         data: {
           userId,
-          keys: subscription.keys as any
+          keys: subscription.keys as unknown as Prisma.InputJsonObject
         }
       });
     }
@@ -87,7 +79,7 @@ export class NotificationsService {
       data: {
         userId,
         endpoint: subscription.endpoint,
-        keys: subscription.keys as any
+        keys: subscription.keys as unknown as Prisma.InputJsonObject
       }
     });
   }
@@ -95,14 +87,8 @@ export class NotificationsService {
   /**
    * Removes a subscription when user revokes permissions
    */
-  public async removeSubscription(endpoint: string) {
-    try {
-      await prisma.pushSubscription.delete({
-        where: { endpoint }
-      });
-    } catch {
-      // Ignored if already removed
-    }
+  public async removeSubscription(userId: string, endpoint: string) {
+    await prisma.pushSubscription.updateMany({ where: { endpoint, userId }, data: { keys: { disabled: true } } });
   }
 
   /**
@@ -110,14 +96,19 @@ export class NotificationsService {
    */
   public async sendPushToUser(
     userId: string,
-    payload: PushNotificationPayload
+    payload: PushNotificationPayload,
+    endpoint?: string
   ): Promise<{ sent: number; failed: number; total: number; errorDetails?: string }> {
     if (!this.publicKey || !this.privateKey) {
       return { sent: 0, failed: 0, total: 0, errorDetails: 'VAPID keys not configured' };
     }
 
+    const account = await prisma.user.findUnique({ where: { id: userId, isArchived: false }, select: { preferences: true } });
+    const preferences = account?.preferences as Record<string, unknown> | null;
+    if (!account || preferences?.notificationsEnabled === false) return { sent: 0, failed: 0, total: 0, errorDetails: 'DISABLED' };
+
     const subscriptions = await prisma.pushSubscription.findMany({
-      where: { userId }
+      where: { userId, ...(endpoint && { endpoint }) }
     });
 
     if (subscriptions.length === 0) {
@@ -138,21 +129,22 @@ export class NotificationsService {
     });
 
     for (const sub of subscriptions) {
+      if (!isTrustedPushEndpoint(sub.endpoint) || !pushSubscriptionSchema.safeParse({ endpoint: sub.endpoint, keys: sub.keys }).success) continue;
       try {
         const pushSub: webpush.PushSubscription = {
           endpoint: sub.endpoint,
-          keys: sub.keys as any
+          keys: sub.keys as unknown as webpush.PushSubscription['keys']
         };
 
-        await webpush.sendNotification(pushSub, notificationString);
+        await webpush.sendNotification(pushSub, notificationString, { timeout: 10_000 });
         sent++;
-      } catch (err: any) {
+      } catch (err: unknown) {
         failed++;
-        lastError = err?.message || String(err);
-        console.error(`[WebPush] ❌ Error sending push notification (status ${err?.statusCode}):`, err?.body || err?.message || err);
+        const status = err && typeof err === 'object' && 'statusCode' in err ? Number(err.statusCode) : 0;
+        lastError = 'Push delivery failed';
         // If device token has expired (404/410 Gone), prune from database
-        if (err?.statusCode === 404 || err?.statusCode === 410) {
-          await this.removeSubscription(sub.endpoint);
+        if (status === 404 || status === 410) {
+          await this.removeSubscription(userId, sub.endpoint);
         }
       }
     }

@@ -79,6 +79,7 @@ export function AppContent() {
     window.location.pathname.toLowerCase().replace(/\/+$/, '') === '/profile'
   );
   const profileReturnScroll = useRef(0);
+  const profileHasUnsaved = useRef(false);
   const [shareInitialData, setShareInitialData] = useState<AddApplicationModalInitialData | null>(null);
   const [isShareChoiceOpen, setIsShareChoiceOpen] = useState(false);
   const [sharedSavedJob, setSharedSavedJob] = useState<SavedJobInput | null>(null);
@@ -124,6 +125,11 @@ export function AppContent() {
   useEffect(() => {
     const handlePopState = () => {
       const profilePage = window.location.pathname.toLowerCase().replace(/\/+$/, '') === '/profile';
+      if (!profilePage && profileHasUnsaved.current && !window.confirm('Discard unsaved profile or AI settings changes?')) {
+        window.history.pushState({ applyTrackProfile: true }, '', '/profile');
+        return;
+      }
+      profileHasUnsaved.current = false;
       setIsProfilePage(profilePage);
       setIsProfileOpen(false);
       window.requestAnimationFrame(() => {
@@ -527,6 +533,7 @@ export function AppContent() {
 
   const profileSettings = (
     <ProfilePopover
+      key={user?.id || 'signed-out'}
       isOpen={isProfilePage || isProfileOpen || Boolean(user?.accountDeletionPending)}
       presentation={isProfilePage || user?.accountDeletionPending ? 'page' : 'modal'}
       onClose={isProfilePage ? closeProfilePage : () => setIsProfileOpen(false)}
@@ -539,7 +546,8 @@ export function AppContent() {
         setIsProfileOpen(false);
         if (isProfilePage) closeProfilePage();
       }}
-      onProfileUpdated={setUser}
+      onProfileUpdated={updated => setUser(previous => previous?.id === updated.id && applicationsCache.getSession()?.userId === updated.id ? { ...previous, ...updated } : previous)}
+      onDirtyChange={dirty => { profileHasUnsaved.current = dirty; }}
       onAccountDeleted={result => {
         setUser(null); setApplications([]); setPendingFollowUps([]);
         setIsProfileOpen(false); setIsProfilePage(false);
