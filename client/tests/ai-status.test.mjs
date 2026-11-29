@@ -56,6 +56,7 @@ test('currently applied provider status is independent of the editable generatio
   const settings = dataModule(`export const aiSettings = { get: () => ({ mode: 'byok', provider: 'openai', model: 'fixture-model', apiKey: 'fixture-key-must-not-be-displayed' }) };`);
   const { AiSettingsPanel } = await import(moduleUrl('../src/features/ai/AiSettingsPanel.tsx', [
     ...imports, ["from './AiStatusCards.js'", `from '${statusUrl}'`], ["from './aiSettings.js'", `from '${settings}'`],
+    ["from './aiRequest.js'", `from '${moduleUrl('../src/features/ai/aiRequest.ts')}'`],
     ["from '../../config/api.config.js'", `from '${dataModule("export const API_BASE_URL = '/api/v1';")}'`]
   ]));
   const { createElement } = await import('react');

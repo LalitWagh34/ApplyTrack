@@ -22,7 +22,9 @@ const { FollowUpRadarView } = await import(moduleUrl('../src/features/followups/
   ["from '../../../components/ui/CompanyLogo.js'", "from 'data:text/javascript,export const CompanyLogo = () => null;'" ]]));
 const config = 'data:text/javascript,export const API_BASE_URL = "/api"; export const API_ENDPOINTS = { FOLLOWUPS: "/followups" };';
 const settings = 'data:text/javascript,export const aiSettings = { get: () => ({mode: "template"}), notifyUsageUpdated: () => {} };';
+const aiRequest = moduleUrl('../src/features/ai/aiRequest.ts');
 const { followupsApi } = await import(moduleUrl('../src/features/followups/api/followupsApi.ts', [
+  ["from '../../ai/aiRequest.js'", `from '${aiRequest}'`],
   ["from '../../../config/api.config.js'", `from '${config}'`], ["from '../../ai/aiSettings.js'", `from '${settings}'`]
 ]));
 const now = new Date(2026, 10, 29, 12).getTime();

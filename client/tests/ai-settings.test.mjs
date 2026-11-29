@@ -15,7 +15,9 @@ const { applicationsCache } = await import(cacheUrl);
 const settingsUrl = moduleUrl('../src/features/ai/aiSettings.ts', [["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`]]);
 const { aiSettings } = await import(settingsUrl);
 const configUrl = `data:text/javascript;base64,${Buffer.from("export const API_BASE_URL = '/api/v1'; export const API_ENDPOINTS = { FOLLOWUPS: '/api/v1/followups' };").toString('base64')}`;
+const aiRequest = moduleUrl('../src/features/ai/aiRequest.ts');
 const { followupsApi } = await import(moduleUrl('../src/features/followups/api/followupsApi.ts', [
+  ["from '../../ai/aiRequest.js'", `from '${aiRequest}'`],
   ["from '../../ai/aiSettings.js'", `from '${settingsUrl}'`],
   ["from '../../../config/api.config.js'", `from '${configUrl}'`]
 ]));

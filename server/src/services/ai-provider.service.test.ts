@@ -41,6 +41,13 @@ test('custom providers reject private, metadata, tunnelling and non-HTTPS target
   assert.equal(aiOptionsSchema.safeParse({ mode: 'byok', provider: 'groq', model: 'model', apiKey: 'key\r\nInjected:yes' }).success, false);
 });
 
+test('Groq GPT-OSS requests use low reasoning effort and keep reasoning out of the JSON content', () => {
+  const options = { mode: 'byok', provider: 'groq', model: 'openai/gpt-oss-120b', apiKey: 'fixture-key' } as const;
+  const body = providerRequest(options, 'system', 'prompt', 600).body as Record<string, unknown>;
+  assert.equal(body.reasoning_effort, 'low'); assert.equal(body.include_reasoning, false);
+  assert.equal(body.max_completion_tokens, 600); assert.equal(body.reasoning_format, undefined);
+});
+
 test('provider outputs are parsed across all formats and malformed output is rejected', () => {
   for (const response of [
     { choices: [{ message: { content: '{"ok":true}' } }] },
@@ -53,19 +60,20 @@ test('provider outputs are parsed across all formats and malformed output is rej
 test('transport rejects private DNS, pins the validated address, and never follows redirects', async t => {
   let address = '127.0.0.1';
   let calls = 0;
+  let responseStatus = 302;
   t.mock.method(dns, 'lookup', (async () => [{ address, family: 4 }]) as unknown as typeof dns.lookup);
   t.mock.method(https, 'request', ((url: URL, options: https.RequestOptions, receive: (response: IncomingMessage) => void) => {
     calls++;
-    assert.equal(url.hostname, 'provider.example');
+    assert.equal(url.hostname, responseStatus === 400 ? 'api.groq.com' : 'provider.example');
     assert.equal(options.family, 4);
     assert.ok(options.lookup);
-    options.lookup('provider.example', { family: 4 }, (error, resolved) => {
+    options.lookup(url.hostname, { family: 4 }, (error, resolved) => {
       assert.equal(error, null);
       assert.equal(resolved, '8.8.8.8');
     });
     const outgoing = Object.assign(new EventEmitter(), {
       end: () => queueMicrotask(() => {
-        const response = Object.assign(new EventEmitter(), { statusCode: 302, destroy: () => {} });
+        const response = Object.assign(new EventEmitter(), { statusCode: responseStatus, destroy: () => {} });
         receive(response as unknown as IncomingMessage);
         outgoing.emit('close');
       }),
@@ -78,5 +86,7 @@ test('transport rejects private DNS, pins the validated address, and never follo
   assert.equal(calls, 0);
   address = '8.8.8.8';
   await assert.rejects(requestProvider(options, 'system', 'prompt', 100), /rejected/);
-  assert.equal(calls, 1);
+  responseStatus = 400;
+  await assert.rejects(requestProvider({ mode: 'byok', provider: 'groq', model: 'llama-3.3-70b-versatile', apiKey: 'fixture-key' }, 'system', 'prompt', 100), /retired.*openai\/gpt-oss-120b/);
+  assert.equal(calls, 2);
 });

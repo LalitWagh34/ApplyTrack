@@ -4,6 +4,7 @@
 import { PendingFollowUp, FollowUpDraft } from '../types/followup.types.js';
 import { API_BASE_URL, API_ENDPOINTS } from '../../../config/api.config.js';
 import { aiSettings } from '../../ai/aiSettings.js';
+import { requestAiJson } from '../../ai/aiRequest.js';
 
 const API_BASE = API_ENDPOINTS.FOLLOWUPS;
 const pendingDrafts = new Map<string, Promise<FollowUpDraft>>();
@@ -29,9 +30,7 @@ function getAuthHeaders(): HeadersInit {
 
 export const followupsApi = {
   async getAiUsage(): Promise<DraftAiUsage> {
-    const res = await fetch(`${API_BASE_URL}/ai/usage`, { headers: getAuthHeaders(), cache: 'no-store' });
-    if (!res.ok) throw new Error('Allowance unavailable. The server will check it when you generate.');
-    const json = await res.json() as { data?: { used?: unknown; limit?: unknown } };
+    const json = await requestAiJson(`${API_BASE_URL}/ai/usage`, { headers: getAuthHeaders(), cache: 'no-store' }, 12_000) as { data?: { used?: unknown; limit?: unknown } };
     const used = json.data?.used, limit = json.data?.limit;
     if (typeof used !== 'number' || !Number.isSafeInteger(used) || used < 0 || typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 0) throw new Error('Allowance unavailable.');
     return { used, limit };
@@ -55,16 +54,11 @@ export const followupsApi = {
     const pending = pendingDrafts.get(key);
     if (pending) return pending;
     const request = (async (): Promise<FollowUpDraft> => {
-    const res = await fetch(`${API_BASE}/${id}/draft`, {
+    const json = await requestAiJson(`${API_BASE}/${id}/draft`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ tone, ai })
-    }).finally(() => { if (ai.mode === 'free') aiSettings.notifyUsageUpdated(); });
-    if (!res.ok) {
-      const error = await res.json() as { message?: string; error?: string };
-      throw new Error(error.message || error.error || 'Unable to generate a draft with the selected provider.');
-    }
-    const json = await res.json() as { data?: FollowUpDraft };
+    }).finally(() => { if (ai.mode === 'free') aiSettings.notifyUsageUpdated(); }) as { data?: FollowUpDraft };
     if (!json?.data || typeof json.data.subject !== 'string' || typeof json.data.body !== 'string' || !json.data.subject.trim() || !json.data.body.trim() || typeof json.data.threadId !== 'string' || typeof json.data.isAiGenerated !== 'boolean') {
       throw new Error('The provider returned an invalid draft. Your current text has been kept.');
     }

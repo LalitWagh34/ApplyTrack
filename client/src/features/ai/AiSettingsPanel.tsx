@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { aiSettings, AiOptions, AiProvider } from './aiSettings.js';
 import { API_BASE_URL } from '../../config/api.config.js';
 import { AiAllowanceCard, AiKeyStatus, AiUsage, parseAiUsage } from './AiStatusCards.js';
 import { FileText, KeyRound, LockKeyhole, Sparkles } from 'lucide-react';
+import { requestAiJson } from './aiRequest.js';
 
 export function AiSettingsPanel({ userId }: { userId: string }) {
   const [mode, setMode] = useState<AiOptions['mode']>('free');
@@ -13,6 +14,11 @@ export function AiSettingsPanel({ userId }: { userId: string }) {
   const [passphrase, setPassphrase] = useState('');
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testNotice, setTestNotice] = useState('');
+  const [testFailed, setTestFailed] = useState(false);
+  const running = useRef(false);
+  const sessionToken = typeof localStorage === 'undefined' ? null : localStorage.getItem('applytrack_token');
   const [notice, setNotice] = useState('');
   const [noticeKind, setNoticeKind] = useState<'success' | 'error'>('success');
   const [usage, setUsage] = useState<AiUsage | null>(null);
@@ -41,10 +47,12 @@ export function AiSettingsPanel({ userId }: { userId: string }) {
   const options = (): AiOptions => mode === 'byok'
     ? { mode, provider, model: model.trim(), apiKey: apiKey.trim(), ...(provider === 'compatible' && { baseUrl: baseUrl.trim() }) } : { mode };
   const run = async (action: () => Promise<string>) => {
+    if (running.current) return;
+    running.current = true;
     setBusy(true); setNotice('');
-    try { setNotice(await action()); setNoticeKind('success'); }
-    catch (error) { setNotice(error instanceof Error ? error.message : 'Unable to update AI settings.'); setNoticeKind('error'); }
-    finally { setBusy(false); }
+    try { const message = await action(); if (sessionToken === localStorage.getItem('applytrack_token')) { setNotice(message); setNoticeKind('success'); } }
+    catch (error) { if (sessionToken === localStorage.getItem('applytrack_token')) { setNotice(error instanceof Error ? error.message : 'Unable to update AI settings.'); setNoticeKind('error'); } }
+    finally { running.current = false; setBusy(false); }
   };
   const active = aiSettings.get();
   return <section className="ai-settings" aria-labelledby="ai-settings-title" aria-busy={busy}>
@@ -58,21 +66,30 @@ export function AiSettingsPanel({ userId }: { userId: string }) {
       <button type="button" className="ai-mode-option" aria-pressed={mode === 'template'} disabled={busy} onClick={() => setMode('template')}><FileText size={17} /><strong>Templates</strong><span>No AI requests</span></button>
     </div>
     {mode === 'byok' && <>
-      <label>Provider<select value={provider} onChange={event => { setProvider(event.target.value as AiProvider); setApiKey(''); setModel(''); setBaseUrl(''); }}>
+      <label>Provider<select value={provider} disabled={busy} onChange={event => { setProvider(event.target.value as AiProvider); setApiKey(''); setModel(''); setBaseUrl(''); setTestNotice(''); }}>
         <option value="groq">Groq</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="compatible">OpenAI-compatible API</option>
       </select></label>
-      <label>Model ID<input value={model} maxLength={150} onChange={event => setModel(event.target.value)} placeholder="Exact model ID from your provider" /></label>
-      {provider === 'compatible' && <label>HTTPS API base URL<input type="url" value={baseUrl} onChange={event => setBaseUrl(event.target.value)} placeholder="https://provider.example/v1" /></label>}
-      <label>API key<input type="password" autoComplete="off" spellCheck={false} value={apiKey} maxLength={2048} onChange={event => setApiKey(event.target.value)} /></label>
+      <label>Model ID<input value={model} disabled={busy} maxLength={150} onChange={event => { setModel(event.target.value); setTestNotice(''); }} placeholder={provider === 'groq' ? 'openai/gpt-oss-120b' : 'Exact model ID from your provider'} /></label>
+      {provider === 'groq' && model.trim() === 'llama-3.3-70b-versatile' && <p className="ai-model-warning">This model was retired for Groq free and developer accounts. Use openai/gpt-oss-120b, or a model available in your Groq account.</p>}
+      {provider === 'compatible' && <label>HTTPS API base URL<input type="url" value={baseUrl} disabled={busy} onChange={event => { setBaseUrl(event.target.value); setTestNotice(''); }} placeholder="https://provider.example/v1" /></label>}
+      <label>API key<input type="password" autoComplete="off" spellCheck={false} value={apiKey} disabled={busy} maxLength={2048} onChange={event => { setApiKey(event.target.value); setTestNotice(''); }} /></label>
       <p>Your key passes through ApplyTrack’s backend to your selected provider for each request and is not saved on the server. Provider charges may apply.</p>
-      <button type="button" disabled={busy || !apiKey || !model} onClick={() => { void run(async () => {
-        const response = await fetch(`${API_BASE_URL}/ai/test`, { method: 'POST', headers: {
+      <button type="button" disabled={busy || !apiKey.trim() || !model.trim() || provider === 'compatible' && !baseUrl.trim()} onClick={() => {
+        if (running.current) return;
+        void run(async () => {
+        setTesting(true); setTestFailed(false); setTestNotice('Testing your provider connection…');
+        try { const result = await requestAiJson(`${API_BASE_URL}/ai/test`, { method: 'POST', headers: {
           'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('applytrack_token') || ''}`
-        }, body: JSON.stringify(options()) });
-        const result = await response.json() as { error?: string; message?: string };
-        if (!response.ok) throw new Error(result.message || result.error || 'Connection test failed.');
-        return 'Provider connection verified.';
-      }); }}>Test connection (uses your provider)</button>
+        }, body: JSON.stringify(options()) }) as { data?: { connected?: unknown } };
+        if (result.data?.connected !== true) throw new Error('The backend did not confirm the provider connection. Check that the latest backend is deployed.');
+        if (sessionToken === localStorage.getItem('applytrack_token')) setTestNotice('Connection verified. Click Apply for this tab to use this key.');
+        return '';
+        } catch (error) {
+          if (sessionToken === localStorage.getItem('applytrack_token')) { setTestFailed(true); setTestNotice(error instanceof Error ? error.message : 'Connection test failed.'); }
+          return '';
+        } finally { setTesting(false); }
+      }); }}>{testing ? 'Testing connection…' : 'Test connection (uses your provider)'}</button>
+      {testNotice && <p className="ai-settings-notice" data-kind={testFailed ? 'error' : 'success'} role={testFailed ? 'alert' : 'status'}>{testNotice}</p>}
     </>}
     <button type="button" className="ai-apply-button" disabled={busy} onClick={() => { void run(async () => {
       aiSettings.set(options()); return 'Generation settings applied for this tab.';

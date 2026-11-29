@@ -5,10 +5,14 @@ import * as provider from './ai-provider.service.js';
 
 test('generation reserves shared budgets before calls and BYOK never uses the shared key or falls back', async t => {
   const originalKey = process.env.GROQ_API_KEY;
+  const originalModel = process.env.GROQ_MODEL;
   process.env.GROQ_API_KEY = 'shared-fixture';
+  process.env.GROQ_MODEL = '';
   t.after(() => {
     if (originalKey === undefined) Reflect.deleteProperty(process.env, 'GROQ_API_KEY');
     else process.env.GROQ_API_KEY = originalKey;
+    if (originalModel === undefined) Reflect.deleteProperty(process.env, 'GROQ_MODEL');
+    else process.env.GROQ_MODEL = originalModel;
   });
   const events: string[] = [];
   let denied = false;
@@ -19,6 +23,7 @@ test('generation reserves shared budgets before calls and BYOK never uses the sh
       if (denied) throw new provider.AiError('Allowance exhausted', 429);
     } }],
     ['./ai-provider.service.js', { ...provider, requestProvider: async (options: provider.ByokOptions) => {
+      if (options.apiKey === 'shared-fixture') assert.equal(options.model, 'openai/gpt-oss-120b');
       events.push(options.apiKey);
       if (providerFails) throw new provider.AiError('Provider failed', 502);
       return { choices: [{ message: { content: '{"ok":true}' } }] };

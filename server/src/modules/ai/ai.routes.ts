@@ -19,7 +19,7 @@ export async function aiRoutes(app: FastifyInstance) {
       return reply.status(400).send(errorResponse('Enter valid BYOK provider settings.'));
     }
     try {
-      await generateAiJson(request.user.userId, parsed.data, 'Return only JSON.', 'Return {"ok":true}.', 128);
+      await generateAiJson(request.user.userId, parsed.data, 'Return only JSON.', 'Return {"ok":true}.', 512);
       return successResponse({ connected: true });
     } catch (error) {
       return reply.status(error instanceof AiError ? error.statusCode : 502).send(errorResponse(

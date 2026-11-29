@@ -36,6 +36,7 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
   const [usageLoading, setUsageLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [feedbackAction, setFeedbackAction] = useState<'ai' | 'copy' | 'sent' | null>(null);
   const [sent, setSent] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [replace, setReplace] = useState<{ kind: 'ai' } | { kind: 'tone'; tone: DraftTone } | { kind: 'new' } | null>(null);
@@ -67,7 +68,10 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
   }, [session]);
 
   const generate = async () => {
-    if (busyRef.current || sent || !isCurrent() || aiSettings.get().mode === 'template') return;
+    if (busyRef.current || sent) return;
+    setFeedbackAction('ai');
+    if (!isCurrent()) { setError('Your session changed or expired. Close this draft and sign in again.'); return; }
+    if (aiSettings.get().mode === 'template') { setError('Apply an AI provider in Profile → AI settings before generating.'); return; }
     busyRef.current = true; setBusy('ai'); setError(''); setNotice(''); setReplace(null);
     try {
       const generated = await followupsApi.generateDraft(props.applicationId, snapshot.tone);
@@ -80,10 +84,12 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
     } finally { busyRef.current = false; if (isCurrent()) setBusy(null); }
   };
   const selectTone = (tone: DraftTone) => {
+    setFeedbackAction(null);
     persist({ ...snapshot, tone, edited: false, draft: templateDraft(props.companyName, props.roleTitle, tone, draft.threadId || props.threadId) });
     setReplace(null); setNotice('Basic template selected. No AI request was used.'); setError('');
   };
   const copy = async (full: boolean) => {
+    setFeedbackAction('copy');
     setError(''); setNotice('');
     const copied = await copyDraftText(full ? `Subject: ${draft.subject}\n\n${draft.body}` : draft.body);
     if (!isCurrent()) return;
@@ -91,6 +97,7 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
     else setError('Could not copy. Select the text and copy it manually.');
   };
   const markSent = async () => {
+    setFeedbackAction('sent');
     if (busyRef.current || sent || !confirmed || !draft.body.trim() || !isCurrent()) return;
     busyRef.current = true; setBusy('sent'); setError(''); setNotice('');
     try {
@@ -103,6 +110,11 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
     finally { busyRef.current = false; if (isCurrent()) setBusy(null); }
   };
   const disabled = Boolean(busy || sent);
+  const replacementPrompt = replace && <div className="draft-replace" role="group" aria-label="Confirm draft replacement"><p>This will replace your current text{replace.kind === 'ai' ? ' and request a new AI draft' : replace.kind === 'new' ? ' and start a separate follow-up confirmation' : ' with a basic template'}. Continue?</p><div><button type="button" className="draft-button" autoFocus onClick={() => {
+    if (replace.kind === 'ai') void generate();
+    else if (replace.kind === 'tone') selectTone(replace.tone);
+    else { persist({ ...snapshot, draft: templateDraft(props.companyName, props.roleTitle, snapshot.tone, draft.threadId || props.threadId), edited: false, requestId: crypto.randomUUID(), expectedFollowUpCount: props.followUpCount }); setReplace(null); setError(''); setNotice('A new follow-up template is ready.'); }
+  }}>Replace draft</button><button type="button" className="draft-button" onClick={() => setReplace(null)}>Keep my draft</button></div></div>;
   return <div className="modal-overlay draft-overlay">
     <div ref={dialog} className="draft-dialog" role="dialog" aria-modal="true" aria-labelledby="draft-heading" aria-describedby="draft-instructions" tabIndex={-1} aria-busy={Boolean(busy)}>
       <header className="draft-header"><div><span className="pipeline-eyebrow">FOLLOW-UP WORKSPACE</span><h2 id="draft-heading">Prepare your follow-up</h2><p>{props.companyName} · {props.roleTitle}</p></div><button type="button" className="draft-icon-button" aria-label="Close draft" disabled={Boolean(busy)} onClick={props.onClose}><X size={19} /></button></header>
@@ -116,6 +128,10 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
           <button type="button" className="draft-button" disabled={disabled || mode.mode === 'template' || mode.mode === 'free' && (usageLoading || remaining === 0)} onClick={() => {
             if (snapshot.edited || draft.isAiGenerated) setReplace({ kind: 'ai' }); else void generate();
           }}><Sparkles size={15} />{busy === 'ai' ? 'Generating…' : 'Generate with AI'}</button>
+          {replace?.kind === 'ai' && replacementPrompt}
+          {busy === 'ai' && <p role="status">Generating your draft. This can take up to 45 seconds.</p>}
+          {feedbackAction === 'ai' && error && <p className="draft-error" role="alert">{error}</p>}
+          {feedbackAction === 'ai' && notice && <p className="draft-notice" role="status">{notice}</p>}
           <p className="draft-help">Opening this editor or choosing a template uses no AI allowance. Shared provider attempts can use a request even if they fail.</p>
         </section>
         <div className="draft-tones" role="group" aria-label="Template tone">{([
@@ -124,11 +140,7 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
           if (snapshot.edited || draft.isAiGenerated) setReplace({ kind: 'tone', tone: item.id }); else selectTone(item.id);
         }}>{item.label}</button>)}</div>
         {snapshot.expectedFollowUpCount !== props.followUpCount && !sent && <div className="draft-replace"><p>The follow-up count has changed since this draft was opened. Retrying Mark as sent will verify the original confirmation. Start a new follow-up only if you are preparing a different email.</p><button type="button" className="draft-button" disabled={disabled} onClick={() => setReplace({ kind: 'new' })}>Start a new follow-up</button></div>}
-        {replace && <div className="draft-replace" role="group" aria-label="Confirm draft replacement"><p>This will replace your current text{replace.kind === 'ai' ? ' and request a new AI draft' : replace.kind === 'new' ? ' and start a separate follow-up confirmation' : ' with a basic template'}. Continue?</p><div><button type="button" className="draft-button" onClick={() => {
-          if (replace.kind === 'ai') void generate();
-          else if (replace.kind === 'tone') selectTone(replace.tone);
-          else { persist({ ...snapshot, draft: templateDraft(props.companyName, props.roleTitle, snapshot.tone, draft.threadId || props.threadId), edited: false, requestId: crypto.randomUUID(), expectedFollowUpCount: props.followUpCount }); setReplace(null); setError(''); setNotice('A new follow-up template is ready.'); }
-        }}>Replace draft</button><button type="button" className="draft-button" onClick={() => setReplace(null)}>Keep my draft</button></div></div>}
+        {replace?.kind !== 'ai' && replacementPrompt}
         <label className="draft-field">Subject<input value={draft.subject} maxLength={300} disabled={disabled} onChange={event => persist({ ...snapshot, edited: true, draft: { ...draft, subject: event.target.value } })} /></label>
         <label className="draft-field">Message<textarea value={draft.body} maxLength={6000} disabled={disabled} onChange={event => persist({ ...snapshot, edited: true, draft: { ...draft, body: event.target.value } })} /></label>
         <p className="draft-help">Unsaved text is kept for up to 20 applications in this tab’s memory. Closing the tab or switching accounts clears it.</p>
@@ -137,8 +149,8 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
         <p className="draft-help">The Gmail link opens your thread or search. Paste the copied text there and check the account and recipient before sending.</p>
         {!sent && <label className="draft-sent-confirm"><input type="checkbox" checked={confirmed} disabled={Boolean(busy)} onChange={event => setConfirmed(event.target.checked)} /><span>I sent this email myself. Record it in my timeline.</span></label>}
         {snapshot.expectedFollowUpCount >= 2 && !sent && <p className="draft-help">After this follow-up, automatic reminders stop. Your application stage stays unchanged.</p>}
-        {error && <p className="draft-error" role="alert">{error}</p>}
-        {notice && <p className="draft-notice" role="status"><Check size={16} />{notice}</p>}
+        {feedbackAction !== 'ai' && error && <p className="draft-error" role="alert">{error}</p>}
+        {feedbackAction !== 'ai' && notice && <p className="draft-notice" role="status"><Check size={16} />{notice}</p>}
       </div>
       <footer className="draft-footer"><button type="button" className="draft-button" disabled={Boolean(busy)} onClick={props.onClose}>{sent ? 'Done' : 'Close and keep draft'}</button>{!sent && <button type="button" className="draft-button draft-button--primary" disabled={Boolean(busy) || !confirmed || !draft.body.trim()} onClick={() => { void markSent(); }}>{busy === 'sent' ? <RefreshCw size={15} /> : <Send size={15} />}{busy === 'sent' ? 'Saving…' : 'Mark as sent'}</button>}</footer>
     </div>

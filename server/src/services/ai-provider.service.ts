@@ -66,7 +66,8 @@ export function providerRequest(options: ByokOptions, system: string, prompt: st
     body = {
       model: options.model, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
       ...(options.provider === 'compatible' ? { max_tokens: maxTokens } : { max_completion_tokens: maxTokens }),
-      response_format: { type: 'json_object' }
+      response_format: { type: 'json_object' },
+      ...(options.provider === 'groq' && /^openai\/gpt-oss-(20b|120b)$/.test(options.model) ? { reasoning_effort: 'low', include_reasoning: false } : {})
     };
   }
   return { endpoint: new URL(endpoint), headers, body };
@@ -109,6 +110,7 @@ export async function requestProvider(options: ByokOptions, system: string, prom
         const status = response.statusCode;
         response.destroy();
         reject(new AiError(status === 401 || status === 403 ? 'Provider rejected the API key or model access.'
+          : (status === 400 || status === 404) && options.provider === 'groq' && options.model === 'llama-3.3-70b-versatile' ? 'Groq retired llama-3.3-70b-versatile for free and developer accounts. Select openai/gpt-oss-120b or a model available in your Groq account.'
           : status === 429 ? 'Provider rate limit or credit limit reached.' : 'Provider rejected the request. Check the model and API settings.', 502));
         return;
       }

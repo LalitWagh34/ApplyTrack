@@ -13,7 +13,9 @@ const { applicationsCache } = await import(cacheUrl);
 const { draftWorkspace, templateDraft, copyDraftText } = await import(moduleUrl('../src/features/followups/draftWorkspace.ts', [["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`]]));
 const config = 'data:text/javascript,export const API_BASE_URL = "/api"; export const API_ENDPOINTS = { FOLLOWUPS: "/followups" };';
 const settings = 'data:text/javascript,export const aiSettings = { get: () => ({mode: "free"}), notifyUsageUpdated: () => {} };';
-const { followupsApi } = await import(moduleUrl('../src/features/followups/api/followupsApi.ts', [["from '../../../config/api.config.js'", `from '${config}'`], ["from '../../ai/aiSettings.js'", `from '${settings}'`]]));
+const aiRequest = moduleUrl('../src/features/ai/aiRequest.ts');
+const { requestAiJson } = await import(aiRequest);
+const { followupsApi } = await import(moduleUrl('../src/features/followups/api/followupsApi.ts', [["from '../../ai/aiRequest.js'", `from '${aiRequest}'`], ["from '../../../config/api.config.js'", `from '${config}'`], ["from '../../ai/aiSettings.js'", `from '${settings}'`]]));
 function globalValue(t, name, value) {
   const old = Object.getOwnPropertyDescriptor(globalThis, name);
   Object.defineProperty(globalThis, name, { configurable: true, value });
@@ -66,4 +68,23 @@ test('allowance and AI errors preserve the server limit; sent retries carry the 
   const payloads = fetch.mock.calls.slice(-2).map(call => JSON.parse(call.arguments[1].body));
   assert.deepEqual(payloads[0], payloads[1]);
   assert.deepEqual(payloads[0], { draftBody: 'Edited body', requestId: 'request-a', expectedFollowUpCount: 2 });
+});
+
+test('AI requests time out visibly without retrying and release their timer after success', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', (_url, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+  }));
+  await assert.rejects(requestAiJson('/fixture', { method: 'POST' }, 10), /timed out/);
+  assert.equal(fetch.mock.calls.length, 1);
+  fetch.mock.mockImplementation(async () => new Response('{"data":{"connected":true}}'));
+  assert.deepEqual(await requestAiJson('/fixture', {}, 100), { data: { connected: true } });
+});
+
+test('AI errors preserve model-access feedback and handle non-JSON gateway failures', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('{"error":"Model retired. Select another model."}', { status: 502 }));
+  await assert.rejects(requestAiJson('/fixture', {}), /Model retired/);
+  fetch.mock.mockImplementation(async () => new Response('<html>Gateway unavailable</html>', { status: 502 }));
+  await assert.rejects(requestAiJson('/fixture', {}), /backend could not complete/);
+  fetch.mock.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
+  await assert.rejects(requestAiJson('/fixture', {}), /Could not reach the backend/);
 });

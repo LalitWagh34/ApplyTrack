@@ -17,7 +17,7 @@ export async function generateAiJson(userId: string, input: AiOptions | undefine
       if (error instanceof AiError) throw error;
       throw new AiError('Shared AI budget checks are unavailable. Use your own key or a template.', 503);
     }
-    provider = { mode: 'byok' as const, provider: 'groq' as const, apiKey, model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile' };
+    provider = { mode: 'byok' as const, provider: 'groq' as const, apiKey, model: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b' };
   }
   return parseProviderJson(await requestProvider(provider, system, prompt, maxTokens));
 }

@@ -110,7 +110,7 @@ flowchart TB
 | **Backend API** | Fastify 4, Node.js 24 | High throughput, modular plugins, strict Zod schema validation, Helmet security |
 | **Database** | PostgreSQL (Neon Serverless) | Prisma 5 ORM, soft-delete pattern (`isArchived`), foreign key cascade protection |
 | **Queue & Coordination** | BullMQ 5 + Upstash Redis | Message deduplication (SETNX), 60s mutex locks, cron jobs, async mailbox delta ingest |
-| **AI Ghostwriter** | Groq SDK (`llama-3.3-70b-versatile`) | Ultra-fast inference (<500ms) for resume parsing & follow-up draft generation |
+| **AI Ghostwriter** | Groq API (`openai/gpt-oss-120b` by default) | Resume parsing and follow-up draft generation with shared allowance or BYOK |
 | **Security** | Node Crypto (AES-256-GCM) | User OAuth refresh tokens and applicant company notes encrypted at rest |
 | **Notifications** | Web Push (VAPID) | Cross-platform actionable browser push notifications without proprietary SDKs |
 
@@ -264,11 +264,13 @@ Create `.env` in `server/` by copying `server/.env.example`:
 | `GITHUB_CLIENT_ID` | Optional | GitHub OAuth App Client ID | `Iv1.xxxxxxxxxxxx` |
 | `GITHUB_CLIENT_SECRET`| Optional | GitHub OAuth App Client Secret | `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` |
 | `GITHUB_REDIRECT_URI` | Optional | GitHub OAuth callback endpoint | `https://applytrack-580j.onrender.com/api/v1/auth/github/callback` |
-| `GROQ_API_KEY` | Yes | Groq Cloud API key for Llama 3.3 70B inference | `gsk_xxxxxxxxxxxxxxxxxxxxxxxx` |
-| `GROQ_MODEL` | Optional | Groq model tag (defaults to `llama-3.3-70b-versatile`) | `llama-3.3-70b-versatile` |
+| `GROQ_API_KEY` | Optional | Groq Cloud API key for shared AI; templates and BYOK work without it | `gsk_xxxxxxxxxxxxxxxxxxxxxxxx` |
+| `GROQ_MODEL` | Optional | Groq model tag (defaults to `openai/gpt-oss-120b`) | `openai/gpt-oss-120b` |
 | `VAPID_PUBLIC_KEY` | Optional | Public VAPID key for Web Push notifications | Base64 URL-encoded key |
 | `VAPID_PRIVATE_KEY`| Optional | Private VAPID key for Web Push signing | Base64 URL-encoded key |
 | `VAPID_SUBJECT` | Optional | Mailto link identifying sender in Web Push headers | `mailto:support@applytrack.dev` |
+
+Groq retired `llama-3.3-70b-versatile` for free and developer accounts on August 16, 2026; enterprise access differs. Existing Render environment overrides and saved BYOK settings must be updated explicitly to an accessible model, such as `openai/gpt-oss-120b`. Changing the code default does not replace an existing environment value. Connection-test feedback appears beside its button; testing a key does not apply it until Apply for this tab is selected. AI generation and connection tests have a 45-second browser timeout and never retry automatically. Generation progress, errors and replacement confirmation appear beside Generate with AI. See [Groq's deprecation notice](https://console.groq.com/docs/deprecations).
 
 In `client/.env`:
 ```env
