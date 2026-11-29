@@ -2,11 +2,12 @@
  * Follow-Ups API Client
  */
 import { PendingFollowUp, FollowUpDraft } from '../types/followup.types.js';
-import { API_ENDPOINTS } from '../../../config/api.config.js';
+import { API_BASE_URL, API_ENDPOINTS } from '../../../config/api.config.js';
 import { aiSettings } from '../../ai/aiSettings.js';
 
 const API_BASE = API_ENDPOINTS.FOLLOWUPS;
 const pendingDrafts = new Map<string, Promise<FollowUpDraft>>();
+export interface DraftAiUsage { used: number; limit: number }
 
 function isPendingFollowUp(value: unknown): value is PendingFollowUp {
   if (!value || typeof value !== 'object') return false;
@@ -27,6 +28,14 @@ function getAuthHeaders(): HeadersInit {
 }
 
 export const followupsApi = {
+  async getAiUsage(): Promise<DraftAiUsage> {
+    const res = await fetch(`${API_BASE_URL}/ai/usage`, { headers: getAuthHeaders(), cache: 'no-store' });
+    if (!res.ok) throw new Error('Allowance unavailable. The server will check it when you generate.');
+    const json = await res.json() as { data?: { used?: unknown; limit?: unknown } };
+    const used = json.data?.used, limit = json.data?.limit;
+    if (typeof used !== 'number' || !Number.isSafeInteger(used) || used < 0 || typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 0) throw new Error('Allowance unavailable.');
+    return { used, limit };
+  },
   async getPending(): Promise<PendingFollowUp[]> {
     const res = await fetch(`${API_BASE}/pending`, {
       headers: getAuthHeaders()
@@ -55,9 +64,9 @@ export const followupsApi = {
       const error = await res.json() as { message?: string; error?: string };
       throw new Error(error.message || error.error || 'Unable to generate a draft with the selected provider.');
     }
-    const json = await res.json();
-    if (!json?.data) {
-      throw new Error('No draft data returned');
+    const json = await res.json() as { data?: FollowUpDraft };
+    if (!json?.data || typeof json.data.subject !== 'string' || typeof json.data.body !== 'string' || !json.data.subject.trim() || !json.data.body.trim() || typeof json.data.threadId !== 'string' || typeof json.data.isAiGenerated !== 'boolean') {
+      throw new Error('The provider returned an invalid draft. Your current text has been kept.');
     }
     return json.data as FollowUpDraft;
     })().finally(() => { pendingDrafts.delete(key); });
@@ -78,13 +87,16 @@ export const followupsApi = {
     return date;
   },
 
-  async markSent(id: string, draftBody?: string): Promise<void> {
+  async markSent(id: string, draftBody: string, requestId: string, expectedFollowUpCount: number): Promise<void> {
     const res = await fetch(`${API_BASE}/${id}/sent`, {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ draftBody })
+      body: JSON.stringify({ draftBody, requestId, expectedFollowUpCount })
     });
-    if (!res.ok) throw new Error('Unable to log this follow-up. Please try again.');
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({})) as { error?: string; message?: string };
+      throw new Error(json.message || json.error || 'Unable to log this follow-up. Please try again.');
+    }
   }
 };
 

@@ -20,7 +20,7 @@ const { FollowUpRadarView } = await import(moduleUrl('../src/features/followups/
   ["from '../followupsPresentation.js'", `from '${presentation}'`],
   ["from '../../../components/ui/WorkspaceLoading.js'", `from '${loading}'`],
   ["from '../../../components/ui/CompanyLogo.js'", "from 'data:text/javascript,export const CompanyLogo = () => null;'" ]]));
-const config = 'data:text/javascript,export const API_ENDPOINTS = { FOLLOWUPS: "/followups" };';
+const config = 'data:text/javascript,export const API_BASE_URL = "/api"; export const API_ENDPOINTS = { FOLLOWUPS: "/followups" };';
 const settings = 'data:text/javascript,export const aiSettings = { get: () => ({mode: "template"}), notifyUsageUpdated: () => {} };';
 const { followupsApi } = await import(moduleUrl('../src/features/followups/api/followupsApi.ts', [
   ["from '../../../config/api.config.js'", `from '${config}'`], ["from '../../ai/aiSettings.js'", `from '${settings}'`]
@@ -78,7 +78,7 @@ test('pending API rejects failures and malformed payloads instead of returning a
 test('snooze and mark-sent reject HTTP failures; snooze requires a confirmed date', async t => {
   const fetch = setup(t, async () => new Response('{}', { status: 500 }));
   await assert.rejects(followupsApi.dismiss('a'), /Unable to snooze/);
-  await assert.rejects(followupsApi.markSent('a'), /Unable to log/);
+  await assert.rejects(followupsApi.markSent('a', 'Fixture message', 'fixture-request', 0), /Unable to log/);
   fetch.mock.mockImplementation(async () => new Response('{"data":{}}'));
   await assert.rejects(followupsApi.dismiss('a'), /Could not confirm/);
   const nextFollowUpDate = new Date(now + 7 * 86400000).toISOString();

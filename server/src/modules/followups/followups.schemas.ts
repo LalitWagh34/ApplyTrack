@@ -49,8 +49,11 @@ export const logSentSchema = {
   },
   body: {
     type: 'object',
+    required: ['requestId', 'expectedFollowUpCount'],
     properties: {
-      draftBody: { type: 'string' }
+      draftBody: { type: 'string', maxLength: 6000 },
+      requestId: { type: 'string', format: 'uuid' },
+      expectedFollowUpCount: { type: 'integer', minimum: 0 }
     }
   }
 };

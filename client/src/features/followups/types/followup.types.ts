@@ -10,6 +10,7 @@ export interface PendingFollowUp {
   appliedDate: string;
   nextFollowUpDate?: string | null;
   followUpCount: number;
+  gmailThreadId?: string | null;
 }
 
 export interface FollowUpDraft {

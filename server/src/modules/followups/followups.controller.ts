@@ -68,11 +68,17 @@ export class FollowUpsController {
    * Log that user has sent a follow-up email
    */
   public async markSent(
-    request: FastifyRequest<{ Params: { id: string }; Body: { draftBody?: string } }>,
+    request: FastifyRequest<{ Params: { id: string }; Body: { draftBody?: string; requestId: string; expectedFollowUpCount: number } }>,
     reply: FastifyReply
   ) {
     const userId = request.user.userId;
-    const result = await followUpsService.logFollowUpSent(userId, request.params.id, request.body?.draftBody);
+    let result: Awaited<ReturnType<typeof followUpsService.logFollowUpSent>>;
+    try {
+      result = await followUpsService.logFollowUpSent(userId, request.params.id, request.body.requestId, request.body.expectedFollowUpCount, request.body.draftBody);
+    } catch (error) {
+      if (error instanceof AiError) return reply.status(error.statusCode).send(errorResponse(error.message));
+      throw error;
+    }
 
     if (!result) {
       return reply.status(404).send(errorResponse('Application not found'));

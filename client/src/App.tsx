@@ -149,11 +149,15 @@ export function AppContent() {
     appId: string;
     company: string;
     role: string;
+    followUpCount: number;
+    threadId: string;
   }>({
     isOpen: false,
     appId: '',
     company: '',
-    role: ''
+    role: '',
+    followUpCount: 0,
+    threadId: ''
   });
 
   useEffect(() => {
@@ -437,11 +441,14 @@ export function AppContent() {
   };
 
   const handleOpenDraft = (appId: string, company: string, role: string) => {
+    const reminder = pendingFollowUps.find(item => item.applicationId === appId);
     setDraftModalData({
       isOpen: true,
       appId,
       company,
-      role
+      role,
+      followUpCount: reminder?.followUpCount ?? applications.find(item => item.id === appId)?.followUpCount ?? 0,
+      threadId: reminder?.gmailThreadId || ''
     });
   };
 
@@ -725,6 +732,8 @@ export function AppContent() {
         applicationId={draftModalData.appId}
         companyName={draftModalData.company}
         roleTitle={draftModalData.role}
+        followUpCount={draftModalData.followUpCount}
+        threadId={draftModalData.threadId}
         onClose={() => setDraftModalData((prev) => ({ ...prev, isOpen: false }))}
         onMarkSentSuccess={() => {
           void fetchData();

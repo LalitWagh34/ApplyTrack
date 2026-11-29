@@ -129,10 +129,7 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
     let subject = `Following up: Application for ${roleTitle} at ${companyName}`;
     let body = '';
     let isAiGenerated = false;
-    let aiNotice: string | undefined;
-
-    let aiResult: { subject: string; body: string } | null = null;
-    try { aiResult = await this.generateWithAi({
+    const aiResult = await this.generateWithAi({
       userId,
       ai,
       companyName,
@@ -142,10 +139,7 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
       tone,
       followUpCount,
       userContext
-    }); } catch (error) {
-      if (ai?.mode === 'byok') throw error;
-      aiNotice = error instanceof AiError ? error.message : 'AI could not generate a valid draft. A template is shown.';
-    }
+    });
 
     if (aiResult) {
       subject = aiResult.subject;
@@ -155,7 +149,7 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
       // 2. Deterministic High-Quality Fallback Template
       switch (tone) {
         case 'value_add':
-          body = `Hi Team,\n\nI wanted to quickly follow up on my recent application for the ${roleTitle} position at ${companyName}.\n\nSince applying, I’ve recently shipped a new feature/project that aligns closely with what you are building, and I’d love the opportunity to share how my experience can contribute to the team.\n\nPlease let me know if you need any additional information from my side.\n\nBest regards,\n${senderName}`;
+          body = `Hi team,\n\nI’m following up on my application for the ${roleTitle} role at ${companyName}. I’d welcome the opportunity to discuss how my experience could contribute to your team. Please let me know if any additional information would help your review.\n\nBest regards,\n${senderName}`;
           break;
 
         case 'polite_breakup':
@@ -179,8 +173,7 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
       tone,
       subject,
       body,
-      isAiGenerated,
-      aiNotice
+      isAiGenerated
     };
   }
 
@@ -217,47 +210,43 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
   /**
    * Logs a follow-up sent by user and schedules the next cycle (Day + 7)
    */
-  public async logFollowUpSent(userId: string, applicationId: string, draftBody?: string) {
-    const application = await prisma.application.findFirst({
-      where: { id: applicationId, userId, isArchived: false }
+  public async logFollowUpSent(userId: string, applicationId: string, requestId: string, expectedFollowUpCount: number, draftBody?: string) {
+    return prisma.$transaction(async transaction => {
+      const application = await transaction.application.findFirst({
+        where: { id: applicationId, userId, isArchived: false }
+      });
+      if (!application) return null;
+      const previous = await transaction.followUpLog.findUnique({ where: { id: requestId } });
+      if (previous) {
+        if (previous.applicationId !== applicationId) throw new AiError('This confirmation belongs to another follow-up. Reopen the draft.', 409);
+        return application;
+      }
+      if (application.hasReply || application.status === ApplicationStatus.OFFER || application.status === ApplicationStatus.REJECTED) {
+        throw new AiError('This application no longer needs a follow-up. Refresh your applications.', 409);
+      }
+      const newCount = expectedFollowUpCount + 1;
+      const sentDate = new Date();
+      const nextFollowUpDate = newCount < 3 ? new Date(sentDate.getTime() + 7 * 86_400_000) : null;
+      // Compare-and-set serializes concurrent confirmations without a new table or Redis lock.
+      const changed = await transaction.application.updateMany({
+        where: { id: applicationId, userId, isArchived: false, followUpCount: expectedFollowUpCount,
+          hasReply: false, status: { notIn: [ApplicationStatus.OFFER, ApplicationStatus.REJECTED] } },
+        data: { followUpCount: newCount, lastOutboundDate: sentDate, nextFollowUpDate }
+      });
+      if (changed.count !== 1) {
+        const concurrent = await transaction.followUpLog.findUnique({ where: { id: requestId } });
+        if (concurrent?.applicationId === applicationId) return transaction.application.findFirst({ where: { id: applicationId, userId, isArchived: false } });
+        throw new AiError('The follow-up count changed. Refresh and reopen the draft before logging another email.', 409);
+      }
+      await transaction.followUpLog.create({
+        data: { id: requestId, applicationId, attemptNumber: newCount, sentDate, status: 'SENT',
+          draftBody: draftBody ? cryptoService.encrypt(draftBody) : null }
+      });
+      await transaction.timelineEvent.create({
+        data: { applicationId, eventType: 'EMAIL_SENT', description: `Follow-up #${newCount} marked as sent by user` }
+      });
+      return transaction.application.findFirst({ where: { id: applicationId, userId, isArchived: false } });
     });
-
-    if (!application) {
-      return null;
-    }
-
-    const newCount = application.followUpCount + 1;
-    // Max 3 follow-ups before giving up / moving to ghosted
-    const nextDate = newCount < 3 ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) : null;
-
-    const [updated] = await prisma.$transaction([
-      prisma.application.update({
-        where: { id: applicationId },
-        data: {
-          followUpCount: newCount,
-          lastOutboundDate: new Date(),
-          nextFollowUpDate: nextDate,
-          ...(newCount >= 3 && { status: ApplicationStatus.GHOSTED }),
-          timeline: {
-            create: {
-              eventType: 'EMAIL_SENT',
-              description: `Follow-up #${newCount} sent to ${application.companyName}`
-            }
-          }
-        }
-      }),
-      prisma.followUpLog.create({
-        data: {
-          applicationId,
-          attemptNumber: newCount,
-          sentDate: new Date(),
-          status: 'SENT',
-          draftBody: draftBody || null
-        }
-      })
-    ]);
-
-    return updated;
   }
 }
 
