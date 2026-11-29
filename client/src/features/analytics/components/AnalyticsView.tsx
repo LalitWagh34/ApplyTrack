@@ -2,7 +2,6 @@ import React from 'react';
 import { ArrowUpRight, Award, Briefcase, Calendar, MessageSquare, RefreshCw } from 'lucide-react';
 import type { Application } from '../../applications/types/application.types.js';
 import type { ApplicationListReadState } from '../../applications/api/applicationsApi.js';
-import { ActionFirstDashboard } from '../../applications/components/ActionFirstDashboard.js';
 import { WorkspaceLoading, WorkspaceLoadError } from '../../../components/ui/WorkspaceLoading.js';
 import { getInsights, InsightsRange, InsightsMetric, InsightsCohort } from '../insightsPresentation.js';
 import { InsightsCharts } from './InsightsCharts.js';
@@ -18,7 +17,6 @@ interface AnalyticsViewProps {
   gmailLastSyncedAt?: string | null;
   onRefresh: () => void;
   onOpenList: (metric: InsightsMetric, cohort: InsightsCohort) => void;
-  onOpenApplication: (application: Application) => void;
   onNavigateToBoard: () => void;
   onAddApplication: () => void;
 }
@@ -38,7 +36,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = props => {
     { label: 'Offers', value: String(data.offers), detail: 'Currently in the offer stage', icon: Award, target: 'OFFER' as const }
   ];
   return <div className="insights-page">
-    <header className="insights-header"><div><span className="pipeline-eyebrow">YOUR JOB SEARCH AT A GLANCE</span><h1>Insights</h1><p>Progress and next steps from your latest available application data.</p></div>
+    <header className="insights-header"><div><span className="pipeline-eyebrow">YOUR JOB SEARCH AT A GLANCE</span><h1>Insights</h1><p>Progress and trends from your latest available application data.</p></div>
       <div className="insights-header-controls"><label><span className="pipeline-sr-only">Application date range</span><select value={props.range} onChange={event => { const value = event.target.value; if (value === '7' || value === '30' || value === 'all') props.onRangeChange(value); }}><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="all">All time</option></select></label>
         <button type="button" className="insights-secondary-button" disabled={props.loading} onClick={props.onRefresh} aria-label="Refresh Insights data" title="Refresh application data. Use Sync Gmail to check for new emails."><RefreshCw size={15} />{props.loading ? 'Refreshing…' : 'Refresh data'}</button>
       </div>
@@ -58,7 +56,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = props => {
                 <span><metric.icon size={16} /><span>{metric.label}</span><ArrowUpRight size={13} /></span><strong>{metric.value}</strong><small>{metric.detail}</small>
               </button>)}</div>}
             {data.excludedDates > 0 && <p className="insights-data-note">{data.excludedDates} application{data.excludedDates === 1 ? ' has' : 's have'} a future or invalid application date and {data.excludedDates === 1 ? 'is' : 'are'} excluded from these statistics.</p>}
-            <ActionFirstDashboard applications={props.applications} now={now} onOpenPipeline={props.onNavigateToBoard} onOpenApplication={props.onOpenApplication} />
             {data.total > 0 && <InsightsCharts data={data} onOpenList={props.onOpenList} />}
             <p className="insights-chart-caption">Statistics show current stages, not historical stage changes. Archived applications and Saved Jobs are not included.</p>
           </>}

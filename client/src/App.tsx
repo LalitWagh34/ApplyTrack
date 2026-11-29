@@ -669,7 +669,6 @@ export function AppContent() {
               loading={authExchanging || workspaceLoading || insightsRefreshing} error={workspaceError} readState={insightsRead}
               gmailConnected={user?.hasGoogleLinked} gmailLastSyncedAt={user?.gmailLastSyncAt}
               onRefresh={() => { void fetchData(); }} onOpenList={openInsightsList}
-              onOpenApplication={application => setSelectedApp(application)}
               onNavigateToBoard={openInsightsBoard}
               onAddApplication={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)}
             />

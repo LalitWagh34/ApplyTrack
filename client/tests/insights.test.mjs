@@ -87,7 +87,7 @@ test('next actions include older applications, use actual deadlines, deduplicate
   assert.equal(getInsightsActions([rows[0]], now).actions[0].application.id, 'old-interview');
 });
 test('Insights loading, failure, cached and true-empty states never claim the pipeline is on schedule', () => {
-  const base = { applications: [], range: 'all', onRangeChange() {}, onRefresh() {}, onOpenList() {}, onOpenApplication() {}, onNavigateToBoard() {}, onAddApplication() {} };
+  const base = { applications: [], range: 'all', onRangeChange() {}, onRefresh() {}, onOpenList() {}, onNavigateToBoard() {}, onAddApplication() {} };
   const render = props => renderToStaticMarkup(createElement(AnalyticsView, { ...base, ...props }));
   const pending = render({ loading: true }); assert.match(pending, /Loading your insights/); assert.doesNotMatch(pending, /Your insights start|Reply rate|on schedule/);
   const failed = render({ error: true }); assert.match(failed, /Unable to load your workspace/); assert.doesNotMatch(failed, /Your insights start|Reply rate|on schedule/);
