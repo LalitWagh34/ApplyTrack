@@ -1,18 +1,21 @@
 /**
  * Applications List View Component
  * Linear-style clean tabular list view of all tracked applications
- * Includes Multi-select checkboxes and 1-Click Batch/Bulk Deletion
+ * Includes responsive cards, accessible selection, and confirmed bulk archiving.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Application } from '../types/application.types.js';
 import { Clock, CheckCircle2, ChevronRight, AlertCircle, Building2, Trash2, CheckSquare } from 'lucide-react';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
+import { applicationAge, formatApplicationDate, nextApplicationAction } from '../listPresentation.js';
 
 interface ApplicationsListViewProps {
   applications: Application[];
   onSelectApplication: (app: Application) => void;
-  onArchive?: (id: string) => void;
-  onBatchArchive?: (ids: string[]) => void;
+  onArchive?: (id: string) => void | Promise<void>;
+  onBatchArchive?: (ids: string[]) => void | Promise<void>;
+  selectionScope?: string;
+  archiving?: boolean;
   hasFilters?: boolean;
   onClearFilters?: () => void;
   onAddApplication?: () => void;
@@ -25,9 +28,17 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
   onBatchArchive,
   hasFilters = false,
   onClearFilters,
-  onAddApplication
+  onAddApplication,
+  selectionScope = '',
+  archiving = false
 }) => {
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selection, setSelectedIds] = useState<Set<string>>(new Set());
+  const selectedIds = new Set(applications.filter(application => selection.has(application.id)).map(application => application.id));
+  const [archivePending, setIsArchiving] = useState(false);
+  const isArchiving = archivePending || archiving;
+  const [archiveError, setArchiveError] = useState('');
+  useEffect(() => { setSelectedIds(new Set()); setArchiveError(''); }, [selectionScope]);
+  useEffect(() => { setSelectedIds(previous => new Set(applications.filter(application => previous.has(application.id)).map(application => application.id))); }, [applications]);
 
   if (applications.length === 0) {
     return (
@@ -73,20 +84,19 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
     });
   };
 
-  const handleBatchDelete = () => {
-    if (selectedIds.size === 0) return;
-    const count = selectedIds.size;
-    if (!window.confirm(`Are you sure you want to delete/archive ${count} selected application${count !== 1 ? 's' : ''}?`)) {
-      return;
-    }
-
-    const ids = Array.from(selectedIds);
-    if (onBatchArchive) {
-      onBatchArchive(ids);
-    } else if (onArchive) {
-      ids.forEach((id) => onArchive(id));
-    }
-    setSelectedIds(new Set());
+  const archiveApplications = async (ids: string[]) => {
+    if (isArchiving || ids.length === 0 || (!onArchive && !onBatchArchive)) return;
+    const visibleIds = ids.filter(id => applications.some(application => application.id === id));
+    if (visibleIds.length !== ids.length) return;
+    const company = applications.find(application => application.id === ids[0])?.companyName || 'this application';
+    if (!window.confirm(ids.length === 1 ? `Archive "${company}"?` : `Archive ${ids.length} selected applications?`)) return;
+    setIsArchiving(true); setArchiveError('');
+    try {
+      if (onBatchArchive && (ids.length > 1 || !onArchive)) await onBatchArchive(ids);
+      else if (onArchive) for (const id of ids) await onArchive(id);
+      setSelectedIds(previous => new Set([...previous].filter(id => !ids.includes(id))));
+    } catch { setArchiveError('Could not archive the applications. Your selection is kept. Please try again.'); }
+    finally { setIsArchiving(false); }
   };
 
   const getPriorityBadge = (priority: string) => {
@@ -95,21 +105,21 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
         return (
           <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--stage-rejected)', display: 'flex', alignItems: 'center', gap: '4px' }}>
             <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'var(--stage-rejected)' }} />
-            P1 • High
+            High
           </span>
         );
       case 'MEDIUM':
         return (
           <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--stage-oa)', display: 'flex', alignItems: 'center', gap: '4px' }}>
             <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'var(--stage-oa)' }} />
-            P2 • Medium
+            Medium
           </span>
         );
       default:
         return (
           <span style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '4px' }}>
             <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'var(--text-muted)' }} />
-            P3 • Low
+            Low
           </span>
         );
     }
@@ -124,7 +134,7 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
       case 'INTERVIEW':
         return <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '0.74rem', fontWeight: 600, color: 'var(--stage-interview)', backgroundColor: 'rgba(6, 182, 212, 0.12)' }}>Interview</span>;
       case 'OA_TEST':
-        return <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '0.74rem', fontWeight: 600, color: 'var(--stage-oa)', backgroundColor: 'rgba(245, 158, 11, 0.12)' }}>OA / Test</span>;
+        return <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '0.74rem', fontWeight: 600, color: 'var(--stage-oa)', backgroundColor: 'rgba(245, 158, 11, 0.12)' }}>Assessment</span>;
       case 'REJECTED':
         return <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '0.74rem', fontWeight: 600, color: 'var(--stage-rejected)', backgroundColor: 'rgba(244, 63, 94, 0.12)' }}>Rejected</span>;
       default:
@@ -132,11 +142,22 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
     }
   };
 
+  const renderNextAction = (application: Application) => {
+    const next = nextApplicationAction(application);
+    if (next) return <span className="applications-next-action" data-overdue={next.overdue}>{next.overdue ? <AlertCircle size={13} /> : <Clock size={13} />}<span>{next.label}{next.overdue ? ' due' : ''} · {formatApplicationDate(next.date)}</span></span>;
+    if (application.hasReply) return <span className="applications-next-action applications-replied"><CheckCircle2 size={13} />Replied</span>;
+    return <span className="applications-secondary">{application.status === 'OFFER' || application.status === 'REJECTED' ? 'No follow-up needed' : 'Awaiting reply'}</span>;
+  };
+
   return (
-    <div style={{ padding: '16px', overflowX: 'hidden' }}>
+    <div className="applications-list" aria-busy={isArchiving} style={{ padding: '16px', overflowX: 'hidden' }}>
+      {archiveError && <div className="pipeline-feedback" role="alert"><span>{archiveError}</span><button type="button" onClick={() => setArchiveError('')}>Dismiss</button></div>}
       {/* Floating Bulk Action Bar when 1+ applications selected */}
       {selectedIds.size > 0 && (
         <div
+          className="applications-selection-bar"
+          role="region"
+          aria-label="Selected applications"
           style={{
             marginBottom: '14px',
             padding: '10px 18px',
@@ -163,11 +184,12 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
               }}
             >
               <CheckSquare size={16} style={{ color: 'var(--accent)' }} />
-              <span>{selectedIds.size} of {applications.length} selected</span>
+              <span role="status" aria-live="polite">{selectedIds.size} of {applications.length} selected</span>
             </div>
 
             {!allSelected && (
               <button
+                disabled={isArchiving}
                 onClick={toggleSelectAll}
                 style={{
                   background: 'none',
@@ -180,13 +202,14 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
                   textDecoration: 'underline'
                 }}
               >
-                Select all {applications.length}
+                Select all {applications.length} shown
               </button>
             )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <button
+              disabled={isArchiving}
               onClick={() => setSelectedIds(new Set())}
               style={{
                 padding: '6px 12px',
@@ -202,24 +225,25 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
             </button>
 
             <button
-              onClick={handleBatchDelete}
+              disabled={isArchiving}
+              onClick={() => { void archiveApplications([...selectedIds]); }}
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
                 padding: '6px 14px',
                 borderRadius: '6px',
-                border: 'none',
-                backgroundColor: 'var(--stage-rejected)',
-                color: '#ffffff',
+                border: '1px solid var(--border-color)',
+                backgroundColor: 'var(--bg-subtle)',
+                color: 'var(--stage-rejected)',
                 fontSize: '0.8rem',
                 fontWeight: 600,
                 cursor: 'pointer',
-                boxShadow: '0 2px 8px rgba(244, 63, 94, 0.25)'
+                minHeight: '40px'
               }}
             >
               <Trash2 size={14} />
-              <span>Delete Selected ({selectedIds.size})</span>
+              <span>{isArchiving ? 'Archiving…' : `Archive selected (${selectedIds.size})`}</span>
             </button>
           </div>
         </div>
@@ -227,6 +251,7 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
 
       {/* Main Table */}
       <div
+        className="applications-desktop-table"
         style={{
           backgroundColor: 'var(--bg-surface)',
           border: '1px solid var(--border-color)',
@@ -236,7 +261,8 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
           boxShadow: 'var(--shadow-sm)'
         }}
       >
-        <table style={{ width: '100%', minWidth: '640px', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.82rem' }}>
+        <table style={{ width: '100%', minWidth: '860px', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.82rem' }}>
+          <caption className="pipeline-sr-only">Applications matching your current filters</caption>
           <thead>
             <tr
               style={{
@@ -250,8 +276,11 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
             >
               {/* Select All Checkbox */}
               <th style={{ padding: '12px 14px', width: '40px', textAlign: 'center' }}>
+                <label className="applications-select-target">
                 <input
                   type="checkbox"
+                  disabled={isArchiving}
+                  aria-label="Select all shown applications"
                   checked={allSelected}
                   ref={(el) => {
                     if (el) el.indeterminate = someSelected;
@@ -264,28 +293,25 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
                     height: '15px'
                   }}
                   title={allSelected ? 'Deselect all' : 'Select all'}
-                />
+                /></label>
               </th>
               <th style={{ padding: '12px 16px', fontWeight: 600 }}>Company & Role</th>
               <th style={{ padding: '12px 16px', fontWeight: 600 }}>Status</th>
               <th style={{ padding: '12px 16px', fontWeight: 600 }}>Priority</th>
-              <th style={{ padding: '12px 16px', fontWeight: 600 }}>Location & Comp</th>
+              <th style={{ padding: '12px 16px', fontWeight: 600 }}>Location / Salary</th>
               <th style={{ padding: '12px 16px', fontWeight: 600 }}>Applied Date</th>
-              <th style={{ padding: '12px 16px', fontWeight: 600 }}>Recruiter Activity</th>
+              <th style={{ padding: '12px 16px', fontWeight: 600 }}>Next action</th>
               <th style={{ padding: '12px 16px', textAlign: 'right' }}></th>
             </tr>
           </thead>
           <tbody>
             {applications.map((app) => {
-              const appliedDate = new Date(app.appliedDate);
-              const daysAgo = Math.floor((Date.now() - appliedDate.getTime()) / (1000 * 60 * 60 * 24));
-              const isOverdue = !app.hasReply && daysAgo >= 7 && app.status === 'APPLIED';
               const isSelected = selectedIds.has(app.id);
 
               return (
                 <tr
                   key={app.id}
-                  onClick={() => onSelectApplication(app)}
+                  onClick={() => { if (!isArchiving) onSelectApplication(app); }}
                   style={{
                     borderBottom: '1px solid var(--border-color)',
                     cursor: 'pointer',
@@ -303,24 +329,23 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
                   <td
                     onClick={(e) => {
                       e.stopPropagation();
-                      toggleSelectOne(app.id);
                     }}
                     style={{ padding: '12px 14px', textAlign: 'center', width: '40px', cursor: 'pointer' }}
                   >
+                    <label className="applications-select-target">
                     <input
                       type="checkbox"
+                      disabled={isArchiving}
+                      aria-label={`Select ${app.companyName}`}
                       checked={isSelected}
-                      onChange={() => {
-                        // handled by td onClick to avoid double triggers
-                      }}
+                      onChange={() => toggleSelectOne(app.id)}
                       style={{
                         cursor: 'pointer',
                         accentColor: 'var(--accent)',
                         width: '16px',
-                        height: '16px',
-                        pointerEvents: 'none'
+                        height: '16px'
                       }}
-                    />
+                    /></label>
                   </td>
 
                   {/* Company & Role */}
@@ -333,9 +358,9 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
                       />
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.86rem' }}>
+                          <button type="button" disabled={isArchiving} className="applications-open" aria-label={`Open ${app.companyName}, ${app.roleTitle}`} onClick={event => { event.stopPropagation(); onSelectApplication(app); }}>
                             {app.companyName}
-                          </span>
+                          </button>
                           {app.companyDomain && (
                             <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
                               @{app.companyDomain}
@@ -367,7 +392,7 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
                   <td style={{ padding: '12px 16px' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
                       {getStatusPill(app.status)}
-                      {app.stageDueDate && (
+                      {app.stageDueDate && ['OA_TEST', 'INTERVIEW'].includes(app.status) && Number.isFinite(Date.parse(app.stageDueDate)) && (
                         <span
                           style={{
                             display: 'inline-flex',
@@ -383,7 +408,7 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
                           }}
                         >
                           <Clock size={10} style={{ opacity: 0.7 }} />
-                          Due {new Date(app.stageDueDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                          {app.status === 'INTERVIEW' ? 'Interview' : 'Assessment'} {formatApplicationDate(app.stageDueDate)}
                         </span>
                       )}
                     </div>
@@ -396,7 +421,7 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
 
                   {/* Location & Salary */}
                   <td style={{ padding: '12px 16px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
-                    <div>{app.location || 'Remote'}</div>
+                    <div>{app.location || 'Not specified'}</div>
                     {app.salaryRange && (
                       <div style={{ color: 'var(--text-muted)', fontSize: '0.72rem', marginTop: '2px' }}>
                         {app.salaryRange}
@@ -406,54 +431,13 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
 
                   {/* Applied Date */}
                   <td style={{ padding: '12px 16px', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
-                    {appliedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{daysAgo}d ago</div>
+                    {formatApplicationDate(app.appliedDate)}
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{applicationAge(app.appliedDate)}</div>
                   </td>
 
                   {/* Recruiter Activity */}
                   <td style={{ padding: '12px 16px' }}>
-                    {app.hasReply ? (
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                          color: 'var(--stage-offer)',
-                          fontSize: '0.74rem',
-                          fontWeight: 600
-                        }}
-                      >
-                        <CheckCircle2 size={13} />
-                        Replied
-                      </span>
-                    ) : isOverdue ? (
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                          color: 'var(--stage-rejected)',
-                          fontSize: '0.74rem',
-                          fontWeight: 600
-                        }}
-                      >
-                        <AlertCircle size={13} />
-                        Overdue ({daysAgo}d)
-                      </span>
-                    ) : (
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                          color: 'var(--text-muted)',
-                          fontSize: '0.74rem'
-                        }}
-                      >
-                        <Clock size={13} />
-                        Awaiting reply
-                      </span>
-                    )}
+                    {renderNextAction(app)}
                   </td>
 
                   {/* Actions (Delete/Archive & Chevron Right) */}
@@ -461,11 +445,14 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                       {onArchive && (
                         <button
+                          type="button"
+                          disabled={isArchiving}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onArchive(app.id);
+                            void archiveApplications([app.id]);
                           }}
-                          title="Delete / Archive application"
+                          title="Archive application"
+                          aria-label={`Archive ${app.companyName}`}
                           style={{
                             background: 'none',
                             border: 'none',
@@ -484,7 +471,7 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
                           <Trash2 size={15} />
                         </button>
                       )}
-                      <ChevronRight size={16} style={{ color: 'var(--text-muted)' }} />
+                      <ChevronRight size={16} aria-hidden="true" style={{ color: 'var(--text-muted)' }} />
                     </div>
                   </td>
                 </tr>
@@ -497,17 +484,12 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
       <div className="applications-mobile-cards">
         {applications.map((app) => {
           const isSelected = selectedIds.has(app.id);
-          const importantDate = app.stageDueDate || app.nextFollowUpDate || app.appliedDate;
-          const importantLabel = app.stageDueDate
-            ? 'Stage due'
-            : app.nextFollowUpDate
-              ? 'Follow-up'
-              : 'Applied';
 
           return (
             <article
+              className="applications-mobile-card"
               key={app.id}
-              onClick={() => onSelectApplication(app)}
+              onClick={() => { if (!isArchiving) onSelectApplication(app); }}
               style={{
                 padding: '13px',
                 border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--border-color)'}`,
@@ -519,30 +501,33 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
             >
               <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
-                  <input
+                  <label className="applications-select-target" onClick={event => event.stopPropagation()}><input
                     type="checkbox"
+                    disabled={isArchiving}
                     checked={isSelected}
                     aria-label={`Select ${app.companyName}`}
                     onClick={(event) => event.stopPropagation()}
                     onChange={() => toggleSelectOne(app.id)}
                     style={{ width: '16px', height: '16px', accentColor: 'var(--accent)', flexShrink: 0 }}
-                  />
+                  /></label>
                   <CompanyLogo companyName={app.companyName} domain={app.companyDomain} size={30} />
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ color: 'var(--text-primary)', fontSize: '0.9rem', fontWeight: 750, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{app.companyName}</div>
-                    <div style={{ marginTop: '2px', color: 'var(--text-secondary)', fontSize: '0.76rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{app.roleTitle}</div>
+                    <button type="button" disabled={isArchiving} className="applications-open" aria-label={`Open ${app.companyName}, ${app.roleTitle}`} onClick={event => { event.stopPropagation(); onSelectApplication(app); }}>{app.companyName}</button>
+                    <div className="applications-card-role">{app.roleTitle}</div>
                   </div>
                 </div>
-                {getStatusPill(app.status)}
               </div>
+              <div className="applications-card-meta">{getStatusPill(app.status)}{getPriorityBadge(app.priority)}<span>{app.location || 'Not specified'}</span>{app.salaryRange && <span>{app.salaryRange}</span>}</div>
+              <div className="applications-card-next">{renderNextAction(app)}</div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '12px', color: 'var(--text-secondary)', fontSize: '0.74rem' }}>
-                <span>{importantLabel}: {new Date(importantDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                <span>Applied {formatApplicationDate(app.appliedDate)} <span className="applications-secondary">· {applicationAge(app.appliedDate)}</span></span>
                 {onArchive && (
                   <button
                     type="button"
+                    disabled={isArchiving}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onArchive(app.id);
+                      void archiveApplications([app.id]);
                     }}
                     aria-label={`Archive ${app.companyName}`}
                     style={{ border: 'none', background: 'none', color: 'var(--text-muted)', padding: '4px', cursor: 'pointer', display: 'flex' }}

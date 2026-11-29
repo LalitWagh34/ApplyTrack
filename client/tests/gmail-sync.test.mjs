@@ -60,7 +60,7 @@ test('navbar Sync uses manual sync for linked Gmail regardless of watch status',
 });
 
 test('primary action restores its readable filled-button colour after hovering', () => {
-  const tree = Navbar({ activeView: 'list', setActiveView() {}, pendingFollowUpsCount: 0, totalApplicationsCount: 0,
+  const tree = Navbar({ activeView: 'analytics', setActiveView() {}, pendingFollowUpsCount: 0, totalApplicationsCount: 0,
     searchQuery: '', setSearchQuery() {}, onOpenNewModal() {}, user: null, onOpenLogin() {}, onLogout() {} });
   const action = elements(tree).find(element => element.type === 'button' && text(element) === 'New');
   assert.ok(action);

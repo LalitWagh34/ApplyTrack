@@ -15,8 +15,10 @@ function moduleUrl(path, replacements = []) {
 }
 const imports = [["from 'react'", `from '${import.meta.resolve('react')}'`], ["from 'lucide-react'", `from '${import.meta.resolve('lucide-react')}'`]];
 const scrollLockUrl = moduleUrl('../src/hooks/documentScrollLock.ts');
+const listPresentationUrl = moduleUrl('../src/features/applications/listPresentation.ts', [["from '../kanban/pipelinePresentation.js'", `from '${moduleUrl('../src/features/kanban/pipelinePresentation.ts')}'`]]);
 const { WorkspaceLoading, WorkspaceLoadError } = await import(moduleUrl('../src/components/ui/WorkspaceLoading.tsx', imports));
 const { ApplicationsListView } = await import(moduleUrl('../src/features/applications/components/ApplicationsListView.tsx', [
+  ["from '../listPresentation.js'", `from '${listPresentationUrl}'`],
   ...imports, ["from '../../../components/ui/CompanyLogo.js'", `from '${dataModule('export const CompanyLogo = () => null;')}'`]
 ]));
 

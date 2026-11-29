@@ -30,8 +30,6 @@ interface SidebarProps {
   user: User | null;
   onOpenLogin: () => void;
   onLogout: () => void;
-  selectedPriority: string | null;
-  setSelectedPriority: (priority: string | null) => void;
   onOpenProfile?: () => void;
 }
 
@@ -43,8 +41,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   user,
   onOpenLogin,
   onLogout,
-  selectedPriority,
-  setSelectedPriority,
   onOpenProfile
 }) => {
   const { theme, toggleTheme } = useTheme();
@@ -74,13 +70,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: pendingFollowUpsCount > 0 ? String(pendingFollowUpsCount) : undefined,
       badgeColor: 'var(--stage-oa)'
     }
-  ];
-
-  const priorityFilters = [
-    { id: null, label: 'All Applications', color: '#94a3b8' },
-    { id: 'HIGH', label: 'P1 • High Priority', color: 'var(--stage-rejected)' },
-    { id: 'MEDIUM', label: 'P2 • Medium', color: 'var(--stage-oa)' },
-    { id: 'LOW', label: 'P3 • Low', color: 'var(--stage-applied)' }
   ];
 
   return (
@@ -209,58 +198,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </nav>
         </div>
 
-        {/* Pipeline filters live in its toolbar; the list retains these controls. */}
-        {activeView === 'list' && <div style={{ padding: '14px 12px 8px' }}>
-          <div
-            style={{
-              fontSize: '0.68rem',
-              fontWeight: 700,
-              textTransform: 'uppercase',
-              letterSpacing: '0.08em',
-              color: 'var(--text-muted)',
-              padding: '0 8px 8px'
-            }}
-          >
-            Priority Filter
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-            {priorityFilters.map((p) => {
-              const isSelected = selectedPriority === p.id;
-              return (
-                <button
-                  key={String(p.id)}
-                  onClick={() => setSelectedPriority(p.id)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    width: '100%',
-                    padding: '6px 10px',
-                    borderRadius: '5px',
-                    border: 'none',
-                    backgroundColor: isSelected ? 'var(--bg-subtle)' : 'transparent',
-                    color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
-                    fontSize: '0.78rem',
-                    fontWeight: isSelected ? 600 : 400,
-                    cursor: 'pointer',
-                    transition: 'background-color 0.12s ease'
-                  }}
-                >
-                  <span
-                    style={{
-                      width: '7px',
-                      height: '7px',
-                      borderRadius: '50%',
-                      backgroundColor: p.color
-                    }}
-                  />
-                  <span>{p.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>}
+        {/* Each workspace view owns its search and filter controls. */}
       </div>
 
       {/* Bottom Footer Section */}

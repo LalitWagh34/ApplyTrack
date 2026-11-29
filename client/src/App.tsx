@@ -20,6 +20,8 @@ import { KanbanBoard } from './features/kanban/components/KanbanBoard.js';
 import { PipelineToolbar } from './features/kanban/components/PipelineToolbar.js';
 import type { PipelineSort } from './features/kanban/pipelinePresentation.js';
 import { ApplicationsListView } from './features/applications/components/ApplicationsListView.js';
+import { ApplicationsListToolbar } from './features/applications/components/ApplicationsListToolbar.js';
+import { filterApplicationList } from './features/applications/listPresentation.js';
 import { ActionFirstDashboard } from './features/applications/components/ActionFirstDashboard.js';
 import { AnalyticsView } from './features/analytics/components/AnalyticsView.js';
 import { FollowUpRadarView } from './features/followups/components/FollowUpRadarView.js';
@@ -55,6 +57,9 @@ export function AppContent() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPriority, setSelectedPriority] = useState<string | null>(null);
   const [pipelineSort, setPipelineSort] = useState<PipelineSort>('newest');
+  const [listStatus, setListStatus] = useState<ApplicationStatus | 'ALL'>('ALL');
+  const [listSort, setListSort] = useState<PipelineSort>('newest');
+  const [isListArchiving, setIsListArchiving] = useState(false);
   const [mobileBoardStage, setMobileBoardStage] = useState<ApplicationStatus | 'ALL'>('ALL');
   const [boardError, setBoardError] = useState<string | null>(null);
   const pendingStageChanges = useRef(new Set<string>());
@@ -70,7 +75,7 @@ export function AppContent() {
   const [isShareChoiceOpen, setIsShareChoiceOpen] = useState(false);
   const [sharedSavedJob, setSharedSavedJob] = useState<SavedJobInput | null>(null);
   const [user, setUser] = useState<User | null>(() => returningFromLogin ? null : getCachedSessionUser());
-  useEffect(() => { setMobileBoardStage('ALL'); setBoardError(null); }, [user?.id]);
+  useEffect(() => { setMobileBoardStage('ALL'); setBoardError(null); setListStatus('ALL'); setListSort('newest'); setIsListArchiving(false); }, [user?.id]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastManualSyncAt, setLastManualSyncAt] = useState<string | null>(null);
   const [gmailSyncError, setGmailSyncError] = useState<string | null>(null);
@@ -436,16 +441,17 @@ export function AppContent() {
 
   const handleBatchArchive = async (ids: string[]) => {
     if (!ids || ids.length === 0) return;
-
-    // Optimistic UI removal
-    setApplications((prev) => prev.filter((a) => !ids.includes(a.id)));
-    setPendingFollowUps((prev) => prev.filter((p) => !ids.includes(p.applicationId)));
-
+    if (isListArchiving) throw new Error('An archive is already in progress.');
+    const session = applicationsCache.getSession();
+    if (!session || session.userId !== user?.id || !ids.every(id => applications.some(application => application.id === id))) throw new Error('These applications are unavailable. Refresh and try again.');
+    setIsListArchiving(true);
     try {
-      await applicationsApi.batchArchive(ids);
-    } catch {
-      void fetchData();
-    }
+      if (ids.length === 1) await applicationsApi.archive(ids[0]);
+      else await applicationsApi.batchArchive(ids);
+      if (!applicationsCache.isSameSession(session)) return;
+      setApplications(previous => previous.filter(application => !ids.includes(application.id)));
+      setPendingFollowUps(previous => previous.filter(followUp => !ids.includes(followUp.applicationId)));
+    } finally { if (applicationsCache.isSameSession(session)) setIsListArchiving(false); }
   };
 
   const handleDismissFollowUp = async (appId: string) => {
@@ -472,6 +478,8 @@ export function AppContent() {
       );
     });
   }, [applications, searchQuery, selectedPriority]);
+  const listApplications = useMemo(() => filterApplicationList(applications, { search: searchQuery, priority: selectedPriority, status: listStatus, sort: listSort }), [applications, searchQuery, selectedPriority, listStatus, listSort]);
+  const clearListFilters = () => { setSearchQuery(''); setSelectedPriority(null); setListStatus('ALL'); };
 
   const profileSettings = (
     <ProfilePopover
@@ -547,8 +555,6 @@ export function AppContent() {
           setApplications([]);
           setPendingFollowUps([]);
         }}
-        selectedPriority={selectedPriority}
-        setSelectedPriority={setSelectedPriority}
         onOpenProfile={openProfile}
       />
 
@@ -619,22 +625,21 @@ export function AppContent() {
           {/* VIEW 2: APPLICATIONS LIST VIEW */}
           {activeView === 'list' && (
             <div>
-              <div style={{ padding: '16px 20px 0' }}>
-                <h1 style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-                  Applications Directory
-                </h1>
-                <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                  Overview of all submissions and engagements • {filteredApplications.length} records
-                </p>
-              </div>
+              <ApplicationsListToolbar count={listApplications.length} total={applications.length} loading={showWorkspaceLoading && applications.length === 0} busy={isListArchiving}
+                search={searchQuery} onSearch={setSearchQuery} priority={selectedPriority} onPriority={setSelectedPriority}
+                status={listStatus} onStatus={setListStatus} sort={listSort} onSort={setListSort} onClear={clearListFilters}
+                onAdd={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)} />
 
               {showWorkspaceLoading && applications.length === 0 ? <WorkspaceLoading view="list" /> : workspaceError && applications.length === 0 ? <WorkspaceLoadError onRetry={() => { void fetchData(); }} /> : <ApplicationsListView
-                applications={filteredApplications}
+                key={user?.id || 'signed-out'}
+                applications={listApplications}
+                archiving={isListArchiving}
+                selectionScope={JSON.stringify([searchQuery, selectedPriority, listStatus])}
                 onSelectApplication={(app) => setSelectedApp(app)}
-                onArchive={handleArchiveApplication}
+                onArchive={id => handleBatchArchive([id])}
                 onBatchArchive={handleBatchArchive}
-                hasFilters={Boolean(searchQuery.trim() || selectedPriority)}
-                onClearFilters={() => { setSearchQuery(''); setSelectedPriority(null); }}
+                hasFilters={Boolean(searchQuery.trim() || selectedPriority || listStatus !== 'ALL')}
+                onClearFilters={clearListFilters}
                 onAddApplication={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)}
               />}
             </div>

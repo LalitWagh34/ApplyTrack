@@ -395,6 +395,8 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1
 .saved-job-share-body strong, .saved-job-share-body small { display: block; }
 .saved-job-share-body small { margin-top: 5px; color: var(--text-secondary); font-size: .74rem; line-height: 1.5; }
 @media (max-width: 768px) {
+  .applications-list-toolbar .pipeline-heading-row { flex-wrap: wrap; gap: 12px; }
+  .applications-list-toolbar input, .applications-list-toolbar select { font-size: 16px; }
   .saved-jobs-page { padding: 16px; }
   .saved-jobs-heading { gap: 9px; }
   .saved-jobs-heading h1 { font-size: 1.4rem; }
@@ -606,6 +608,33 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1
 
 .applications-mobile-cards {
   display: none;
+}
+.applications-list button:disabled { opacity: .55; cursor: default; }
+.applications-list-toolbar fieldset { border: 0; border-bottom: 1px solid var(--border-color); min-width: 0; }
+.applications-list-toolbar :disabled { opacity: .6; cursor: default; }
+.applications-desktop-table { max-height: 68dvh; }
+.applications-desktop-table thead { position: sticky; top: 0; z-index: 1; }
+.applications-list .pipeline-feedback span { min-width: 0; overflow-wrap: anywhere; }
+.applications-list .applications-open { border: 0; padding: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: .86rem; font-weight: 650; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.applications-open:hover { text-decoration: underline; text-underline-offset: 3px; }
+.applications-select-target { display: inline-grid; place-items: center; width: 40px; min-width: 40px; height: 44px; cursor: pointer; }
+.applications-next-action { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: .74rem; line-height: 1.5; }
+.applications-next-action svg { flex-shrink: 0; }
+.applications-next-action[data-overdue="true"] { color: var(--stage-oa); }
+.applications-replied { color: var(--stage-offer); }
+.applications-secondary { color: var(--text-muted); font-size: .72rem; }
+.applications-card-role { margin-top: 3px; color: var(--text-secondary); font-size: .78rem; line-height: 1.5; overflow-wrap: anywhere; }
+.applications-card-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; color: var(--text-secondary); font-size: .75rem; }
+.applications-card-meta > span { overflow-wrap: anywhere; }
+.applications-card-next { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-color); }
+.applications-mobile-card > div:first-child > div:first-child { flex: 1; min-width: 0; }
+.applications-list .applications-select-target { width: 44px; min-width: 44px; }
+.applications-list button[aria-label^="Archive "] { min-width: 44px; min-height: 44px; justify-content: center; }
+@media (max-width: 768px) {
+  .applications-list-toolbar .pipeline-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .applications-list-toolbar .pipeline-search { grid-column: 1 / -1; margin-right: 0; max-width: none; }
+  .applications-list-toolbar .pipeline-select:last-child { grid-column: 1 / -1; }
+  .applications-list-toolbar .pipeline-select select { min-width: 0; width: 100%; }
 }
 .workspace-loading { padding: 18px 20px 30px; }
 .workspace-loading-content { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
