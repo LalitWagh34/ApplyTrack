@@ -29,6 +29,7 @@ export async function deleteConfirmedAccount(userId: string, redis: Redis) {
       // Lock parent rows before child deletes so concurrent requests cannot add
       // new timeline/log records between cleanup and parent removal.
       await transaction.$queryRaw`SELECT "id" FROM "Application" WHERE "userId" = ${userId} FOR UPDATE`;
+      await transaction.savedJob.deleteMany({ where: { userId } });
       await transaction.followUpLog.deleteMany({ where: { application: { userId } } });
       await transaction.timelineEvent.deleteMany({ where: { application: { userId } } });
       await transaction.application.deleteMany({ where: { userId } });

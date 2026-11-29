@@ -1,0 +1,107 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Bookmark, Link2, Loader2, X } from 'lucide-react';
+import { useDialogFocus } from '../../hooks/useDialogFocus.js';
+import { savedJobsApi, SavedJobsApiError } from './savedJobsApi.js';
+import { savedJobsCache } from './savedJobsCache.js';
+import type { SavedJob, SavedJobInput, SavedJobMatch } from './savedJobs.types.js';
+import { clearImportedJobFields, JobFormFields, mergeJobPreview } from './jobCapture.js';
+import { safeSavedJobUrl } from './savedJobs.types.js';
+
+type Fields = JobFormFields;
+export function SavedJobMatches({ matches, onOpen, disabled = false }: { matches: SavedJobMatch[]; onOpen: (match: SavedJobMatch) => void; disabled?: boolean }) {
+  return <div className="saved-job-matches"><strong>Review existing records</strong>{matches.map(match => <button type="button" disabled={disabled} key={`${match.kind}:${match.id}`} onClick={() => onOpen(match)}><span>{match.companyName} · {match.roleTitle}</span><small>Open {match.kind === 'saved' ? 'saved job' : 'application'}</small></button>)}</div>;
+}
+
+export function SavedJobEditor({ job, initial, onClose, onSaved, onOpenMatch }: {
+  job: SavedJob | null; initial?: SavedJobInput; onClose: () => void; onSaved: () => void; onOpenMatch: (match: SavedJobMatch) => void;
+}) {
+  const [fields, setFields] = useState<Fields>(() => ({ companyName: job?.companyName || initial?.companyName || '', roleTitle: job?.roleTitle || initial?.roleTitle || '',
+    jobUrl: job?.jobUrl || initial?.jobUrl || '', location: job?.location || initial?.location || '', salaryRange: job?.salaryRange || initial?.salaryRange || '',
+    priority: job?.priority || initial?.priority || 'MEDIUM', deadline: (job?.deadline || initial?.deadline || '').slice(0, 10),
+    jobDescription: job?.jobDescription || initial?.jobDescription || '', notes: job?.notes || initial?.notes || '' }));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [matches, setMatches] = useState<SavedJobMatch[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState('');
+  const dirty = useRef(new Set<keyof Fields>());
+  const importedFields = useRef<Partial<Fields>>(job ? {} : { companyName: fields.companyName, roleTitle: fields.roleTitle, location: fields.location, salaryRange: fields.salaryRange, deadline: fields.deadline, jobDescription: fields.jobDescription });
+  const importSequence = useRef(0);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => { importSequence.current++; controller.current?.abort(); }, []);
+  const request = useRef<{ signature: string; id: string } | null>(null);
+  const dialog = useDialogFocus(true, onClose, !busy);
+  const readonly = Boolean(job?.appliedAt);
+  const change = <Key extends keyof Fields>(key: Key, value: Fields[Key]) => {
+    const previousImport = importedFields.current;
+    dirty.current.add(key); setFields(previous => ({ ...(key === 'jobUrl' ? clearImportedJobFields(previous, previousImport, dirty.current) : previous), [key]: value })); setMatches([]); setError('');
+    if (key === 'jobUrl') { importedFields.current = {}; importSequence.current++; controller.current?.abort(); setImporting(false); setImportNotice(''); }
+  };
+  const importLink = async () => {
+    if (importing || busy || !safeSavedJobUrl(fields.jobUrl)) return;
+    const snapshot = savedJobsCache.capture(); const sequence = ++importSequence.current;
+    controller.current?.abort(); const abort = new AbortController(); controller.current = abort;
+    setImporting(true); setImportNotice('Reading the public job page…');
+    try {
+      const preview = await savedJobsApi.preview(fields.jobUrl.trim(), abort.signal);
+      if (sequence !== importSequence.current || !savedJobsCache.sameSession(snapshot)) return;
+      for (const key of ['companyName', 'roleTitle', 'location', 'salaryRange', 'deadline', 'jobDescription'] as const) {
+        if (!dirty.current.has(key) && preview.fields[key]) importedFields.current[key] = preview.fields[key];
+      }
+      setFields(current => mergeJobPreview(current, preview, dirty.current));
+      setImportNotice(`${preview.message} Your edits are kept.`);
+    } catch (value) {
+      if (sequence !== importSequence.current || !savedJobsCache.sameSession(snapshot) || abort.signal.aborted) return;
+      setImportNotice(value instanceof Error ? value.message : 'Details could not be read. Keep the link and fill in the missing fields.');
+    } finally { if (sequence === importSequence.current && savedJobsCache.sameSession(snapshot)) setImporting(false); }
+  };
+  const save = async (allowDuplicate = false) => {
+    if (busy || readonly || importing) return;
+    const snapshot = savedJobsCache.capture();
+    const input: SavedJobInput = { ...fields, companyName: fields.companyName.trim(), roleTitle: fields.roleTitle.trim(), deadline: fields.deadline || null, allowDuplicate };
+    if (!input.companyName || !input.roleTitle) { setError('Company and role are required.'); return; }
+    setBusy(true); setError('');
+    try {
+      if (job) await savedJobsApi.update(job.id, input);
+      else {
+        const signature = JSON.stringify(fields);
+        const attempt = request.current?.signature === signature ? request.current : { signature, id: crypto.randomUUID() };
+        request.current = attempt;
+        await savedJobsApi.create(input, attempt.id);
+      }
+      if (savedJobsCache.sameSession(snapshot)) onSaved();
+    } catch (value) {
+      if (!savedJobsCache.sameSession(snapshot)) return;
+      setError(value instanceof Error ? value.message : 'Unable to save this job.');
+      if (value instanceof SavedJobsApiError) setMatches(value.matches);
+    } finally { if (savedJobsCache.sameSession(snapshot)) setBusy(false); }
+  };
+  const input = (key: Exclude<keyof Fields, 'priority' | 'jobDescription' | 'notes'>, label: string, maxLength: number, type = 'text', required = false) => <label>{label}<input type={type} required={required} maxLength={maxLength} value={fields[key]} onChange={event => change(key, event.target.value)} /></label>;
+  return <div className="modal-overlay saved-job-overlay"><div ref={dialog} className="saved-job-dialog" role="dialog" aria-modal="true" aria-labelledby="saved-job-editor-title" tabIndex={-1}>
+    <header><div><span className="saved-jobs-eyebrow">YOUR WISHLIST</span><h2 id="saved-job-editor-title">{readonly ? 'Saved job details' : job ? 'Edit saved job' : 'Save an opportunity'}</h2></div><button type="button" className="saved-job-icon-button" aria-label="Close saved job" disabled={busy} onClick={onClose}><X size={19} /></button></header>
+    <form onSubmit={event => { event.preventDefault(); void save(); }} aria-busy={busy}>
+      {!job && <section className="saved-job-link-capture" aria-label="Save from a job link">
+        <label>Paste a job link<input type="url" inputMode="url" autoCapitalize="none" autoComplete="off" maxLength={2048} value={fields.jobUrl} disabled={busy} placeholder="https://company.com/careers/job" onChange={event => change('jobUrl', event.target.value)} /></label>
+        <button type="button" disabled={busy || importing || !safeSavedJobUrl(fields.jobUrl)} onClick={() => { void importLink(); }}>{importing ? <Loader2 size={16} className="job-import-spinner" /> : <Link2 size={16} />}{importing ? 'Getting details…' : 'Get job details'}</button>
+        <p className="saved-job-secondary">Read available details from the public page, then review and save. You can also fill in the fields yourself.</p>
+        {importNotice && <p className="saved-job-notice" role="status" aria-live="polite">{importNotice}</p>}
+      </section>}
+      {readonly && <p className="saved-job-notice">This job is already linked to an application. Its original details are kept here for reference.</p>}
+      <fieldset disabled={busy || readonly}>
+        {input('companyName', 'Company *', 200, 'text', true)}
+        {input('roleTitle', 'Role *', 300, 'text', true)}
+        {job && input('jobUrl', 'Job URL', 2048, 'url')}
+        <div className="saved-job-form-grid">{input('location', 'Location', 300)}{input('salaryRange', 'Salary range', 200)}</div>
+        <div className="saved-job-form-grid">{input('deadline', 'Application deadline', 10, 'date')}<label>Priority<select value={fields.priority} onChange={event => { const value = event.target.value; if (value === 'LOW' || value === 'MEDIUM' || value === 'HIGH') change('priority', value); }}><option value="LOW">Low</option><option value="MEDIUM">Medium</option><option value="HIGH">High</option></select></label></div>
+        <label>Job description<textarea rows={5} maxLength={20000} value={fields.jobDescription} onChange={event => change('jobDescription', event.target.value)} placeholder="Paste the original description so you can refer to it later." /></label>
+        <label>Notes<textarea rows={3} maxLength={5000} value={fields.notes} onChange={event => change('notes', event.target.value)} /></label>
+      </fieldset>
+      {error && <p className="saved-job-error" role="alert">{error}</p>}
+      {matches.length > 0 && <SavedJobMatches matches={matches} onOpen={onOpenMatch} disabled={busy} />}
+      <footer><button type="button" disabled={busy} onClick={onClose}>{readonly ? 'Done' : 'Cancel'}</button>{!readonly && <>
+        {matches.length > 0 && <button type="button" disabled={busy} onClick={() => { void save(true); }}>Save separately</button>}
+        <button type="submit" className="saved-job-primary" disabled={busy || importing}><Bookmark size={15} />{busy ? 'Saving…' : job ? 'Save changes' : 'Save job'}</button>
+      </>}</footer>
+    </form>
+  </div></div>;
+}

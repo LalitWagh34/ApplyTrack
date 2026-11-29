@@ -414,6 +414,18 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ## 🚢 Production Deployment Guide
 
+### Saved Jobs / Wishlist
+
+Saved Jobs keeps opportunities separate from submitted applications. Save company and role, with an optional job link, description, notes, location, salary, priority and application deadline. Search, filter, sort, export CSV, or archive saved jobs. Marking a job as applied creates and links one application transactionally; retries reuse the same result. Existing applications, including Gmail imports, can be linked explicitly when their URL or company and role match. Suggestions never merge records automatically.
+
+Sensitive saved-job fields use the existing AES-256-GCM encryption key. The browser keeps an account-scoped summary snapshot for 30 minutes, excluding descriptions and notes; this is a local convenience cache, not encrypted storage. Sign-out and account deletion clear these snapshots. Archiving only hides the saved job and preserves its linked application. Confirmed account deletion includes all saved jobs.
+
+This feature uses PostgreSQL and browser caching, with no new Redis commands, scheduled jobs, background scraping, AI calls or environment variables. Before deploying this code, apply the additive `20261129010000_saved_jobs` Prisma migration using the migration command below. It creates the new table and indexes without rewriting existing applications. Deploy the backend after migration, then the frontend. Local unit tests use fixtures; they do not apply migrations or delete real accounts.
+
+**Save from a link:** on mobile, share a posting to the installed ApplyTrack app where the browser supports Web Share Target. Choose Save for later, review the captured link and title, then optionally tap Get job details. In any browser, Saved Jobs → Paste job link opens the same form. The public-page preview reads JSON-LD JobPosting metadata, with a page-title fallback. It fills untouched fields only; it never saves automatically or imports notes or priority. Pages requiring sign-in, JavaScript rendering or blocked access may need manual completion. The original link is always retained.
+
+Previews are authenticated, use no AI or Redis, and allow five lookups per user per minute with two concurrent requests per backend process. They send no ApplyTrack credentials or browser cookies. Requests use HTTPS on port 443, public DNS validation pinned to the connection, at most three checked redirects, an eight-second total deadline, and a 1 MB HTML limit. Compressed responses are declined when a server ignores the identity-encoding request. Limits are local to each backend process and reset on restart. No new migration or environment variable is needed for link capture. Browser guidance: [Chrome Web Share Target](https://developer.chrome.com/docs/capabilities/web-apis/web-share-target); metadata reference: [Schema.org JobPosting](https://schema.org/JobPosting).
+
 ### 1. Backend (Render)
 1. In Render, create a **New Web Service** connected to your repository.
 2. Select **Blueprint** to use `render.yaml`, or configure manually:

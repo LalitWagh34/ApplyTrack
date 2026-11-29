@@ -17,7 +17,7 @@ export function AccountDeletionPanel({ user, onDeleted }: { user: User; onDelete
   };
   return <section className="account-deletion" aria-labelledby="account-delete-title">
     <h3 id="account-delete-title">Delete account permanently</h3>
-    <p>Remove your ApplyTrack profile, applications, timelines, follow-up logs, subscriptions, usage records and saved credentials.</p>
+    <p>Remove your ApplyTrack profile, saved jobs, applications, timelines, follow-up logs, subscriptions, usage records and saved credentials.</p>
     {!open ? <button type="button" onClick={() => setOpen(true)}>Delete account permanently</button> : <>
       <p><strong>{user.email}</strong></p>
       {user.accountDeletionPending && <p role="status">Cleanup needs to finish. Verify your linked account again to resume. Other account actions are blocked.</p>}

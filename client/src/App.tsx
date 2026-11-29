@@ -10,6 +10,11 @@ import { Navbar } from './components/Navbar.js';
 import { GmailSyncFeedback, GmailSyncFeedbackState } from './components/GmailSyncFeedback.js';
 import { MobileBottomNav } from './components/MobileBottomNav.js';
 import { WorkspaceLoading, WorkspaceLoadError } from './components/ui/WorkspaceLoading.js';
+import { SavedJobsPage } from './features/saved-jobs/SavedJobsPage.js';
+import { ShareOpportunityChoice } from './features/saved-jobs/ShareOpportunityChoice.js';
+import { shareCapture, SharedOpportunity } from './features/saved-jobs/shareCapture.js';
+import { parseSharedJob } from './features/saved-jobs/jobCapture.js';
+import type { SavedJobInput } from './features/saved-jobs/savedJobs.types.js';
 
 import { KanbanBoard } from './features/kanban/components/KanbanBoard.js';
 import { PipelineToolbar } from './features/kanban/components/PipelineToolbar.js';
@@ -59,6 +64,8 @@ export function AppContent() {
   );
   const profileReturnScroll = useRef(0);
   const [shareInitialData, setShareInitialData] = useState<AddApplicationModalInitialData | null>(null);
+  const [isShareChoiceOpen, setIsShareChoiceOpen] = useState(false);
+  const [sharedSavedJob, setSharedSavedJob] = useState<SavedJobInput | null>(null);
   const [user, setUser] = useState<User | null>(() => returningFromLogin ? null : getCachedSessionUser());
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastManualSyncAt, setLastManualSyncAt] = useState<string | null>(null);
@@ -246,6 +253,7 @@ export function AppContent() {
       }
       if (!result.skipped) {
         await fetchData();
+        if (applicationsCache.isSameSession(session)) window.dispatchEvent(new Event('applytrack-applications-changed'));
         if (applicationsCache.isSameSession(session)) setGmailSyncFeedback({ kind: 'success', message: result.message });
       } else if (trigger === 'manual') {
         setGmailSyncFeedback({ kind: 'success', message: result.message });
@@ -316,31 +324,33 @@ export function AppContent() {
     const rawTitle = params.get('title') || hashParams.get('title') || '';
 
     if (rawUrl || rawText || rawTitle) {
-      let extractedUrl = rawUrl;
-      if (!extractedUrl && rawText) {
-        const urlMatch = rawText.match(/https?:\/\/[^\s]+/i);
-        if (urlMatch) {
-          extractedUrl = urlMatch[0];
-        }
-      }
-
-      let inferredCompany = '';
-      let inferredRole = rawTitle;
-
-      const atMatch = (rawTitle || rawText).match(/(?:at|for|to)\s+([A-Za-z0-9._\s-]+?)(?:\s+on|\s*[-–|]|\s*$)/i);
-      if (atMatch && atMatch[1]) {
-        inferredCompany = atMatch[1].trim();
-      }
-
-      setShareInitialData({
-        jobUrl: extractedUrl,
-        companyName: inferredCompany,
-        roleTitle: inferredRole || 'Software Engineer'
-      });
-      setIsNewModalOpen(true);
+      setShareInitialData(parseSharedJob({ url: rawUrl, text: rawText, title: rawTitle }));
+      setIsShareChoiceOpen(true);
       window.history.replaceState({}, document.title, window.location.pathname);
     }
   }, [fetchData]);
+
+  useEffect(() => {
+    if (!user || authExchanging) return;
+    const pending = shareCapture.read();
+    if (!pending) return;
+    if (pending.kind === 'saved') { setSharedSavedJob(pending.fields); setActiveView('saved'); }
+    else { setShareInitialData(pending.fields); setIsNewModalOpen(true); }
+    shareCapture.clear();
+  }, [user?.id, authExchanging]);
+
+  const openNewOpportunity = () => {
+    if (!user) { setIsLoginModalOpen(true); return; }
+    if (activeView === 'saved') setSharedSavedJob({ companyName: '', roleTitle: '' });
+    else setIsNewModalOpen(true);
+  };
+  const chooseSharedOpportunity = (kind: 'saved' | 'application') => {
+    const fields: SharedOpportunity = { companyName: (shareInitialData?.companyName || '').slice(0, 200), roleTitle: (shareInitialData?.roleTitle || '').slice(0, 300), jobUrl: (shareInitialData?.jobUrl || '').slice(0, 2048), source: shareInitialData?.source, companyDomain: shareInitialData?.companyDomain };
+    setIsShareChoiceOpen(false);
+    if (!user) { shareCapture.keep(kind, fields); setIsLoginModalOpen(true); return; }
+    if (kind === 'saved') { setSharedSavedJob(fields); setActiveView('saved'); }
+    else setIsNewModalOpen(true);
+  };
 
   useEffect(() => {
     void fetchData();
@@ -542,7 +552,7 @@ export function AppContent() {
           totalApplicationsCount={applications.length}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
-          onOpenNewModal={() => setIsNewModalOpen(true)}
+          onOpenNewModal={openNewOpportunity}
           user={user}
           onOpenLogin={() => setIsLoginModalOpen(true)}
           onLogout={() => {
@@ -560,6 +570,16 @@ export function AppContent() {
         <main className="has-mobile-bottom-nav" style={{ flex: 1 }}>
           {accountDeletedMessage && <div role="status" className="workspace-sync-notice">{accountDeletedMessage}</div>}
           {syncFeedback}
+          {activeView === 'saved' && <SavedJobsPage key={user?.id || 'signed-out'} user={user} onSignIn={() => setIsLoginModalOpen(true)}
+            sharedJob={sharedSavedJob} onShareConsumed={() => setSharedSavedJob(null)} onApplied={() => { void fetchData(); }}
+            onOpenApplication={async id => {
+              const session = applicationsCache.getSession();
+              const application = await applicationsApi.getById(id);
+              if (session && applicationsCache.isSameSession(session)) {
+                if (!application) throw new Error('This application is unavailable or archived.');
+                setSelectedApp(application);
+              }
+            }} />}
           {/* VIEW 1: KANBAN BOARD */}
           {activeView === 'board' && (
             <div>
@@ -614,7 +634,7 @@ export function AppContent() {
               applications={applications}
               onReviewFollowUps={() => setActiveView('radar')}
               onOpenPipeline={() => setActiveView('board')}
-              onAddApplication={() => setIsNewModalOpen(true)}
+              onAddApplication={() => user ? setIsNewModalOpen(true) : setIsLoginModalOpen(true)}
             />
             <AnalyticsView
               applications={applications}
@@ -649,7 +669,7 @@ export function AppContent() {
         activeView={activeView}
         setActiveView={setActiveView}
         pendingFollowUpsCount={pendingFollowUps.length}
-        onOpenNewModal={() => setIsNewModalOpen(true)}
+        onOpenNewModal={openNewOpportunity}
       />
 
       {/* Modals & Dialogs */}
@@ -674,7 +694,7 @@ export function AppContent() {
       />
 
       <AddApplicationModal
-        isOpen={isNewModalOpen}
+        isOpen={isNewModalOpen && Boolean(user)}
         initialData={shareInitialData}
         onClose={() => {
           setIsNewModalOpen(false);
@@ -690,6 +710,8 @@ export function AppContent() {
         isOpen={isLoginModalOpen}
         onClose={() => setIsLoginModalOpen(false)}
       />
+
+      {isShareChoiceOpen && <ShareOpportunityChoice title={shareInitialData?.roleTitle} onChoose={chooseSharedOpportunity} onClose={() => setIsShareChoiceOpen(false)} />}
 
       {profileSettings}
     </div>

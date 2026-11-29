@@ -48,6 +48,7 @@ model User {
   applications          Application[]
   followUpSettings      FollowUpSetting[]
   pushSubscriptions     PushSubscription[]
+  savedJobs             SavedJob[]
 
   @@index([email])
   @@index([googleId])
@@ -87,6 +88,7 @@ model Application {
 
   followUps        FollowUpLog[]
   timeline         TimelineEvent[]
+  savedJobs        SavedJob[]
 
   @@index([userId, status])
   @@index([userId, nextFollowUpDate])
@@ -156,4 +158,32 @@ model AiUsageCounter {
   reservedTokens Int @default(0)
 
   @@id([scope, day])
+}
+
+model SavedJob {
+  id                 String        @id @default(uuid())
+  userId             String
+  user               User          @relation(fields: [userId], references: [id])
+  createRequestId    String
+  companyName        String
+  roleTitle          String
+  jobUrl             String?
+  urlFingerprint     String?
+  location           String?
+  salaryRange        String?
+  jobDescription     String?
+  notes              String?
+  priority           PriorityLevel @default(MEDIUM)
+  deadline           DateTime?
+  applicationId      String?
+  application        Application?  @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  appliedAt          DateTime?
+  isArchived         Boolean       @default(false)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  @@unique([userId, createRequestId])
+  @@index([userId, isArchived, appliedAt])
+  @@index([userId, urlFingerprint])
+  @@index([applicationId])
 }

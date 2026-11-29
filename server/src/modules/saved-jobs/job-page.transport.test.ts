@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import dns from 'node:dns/promises';
+import https from 'node:https';
+import { EventEmitter } from 'node:events';
+import type { IncomingMessage } from 'node:http';
+import { fetchJobPage, validateJobPageUrl } from './job-page.transport.js';
+
+test('job links reject private hosts, non-HTTPS schemes, embedded credentials and nonstandard ports before fetching', () => {
+  for (const value of ['http://company.com/job', 'file:///etc/passwd', 'https://127.0.0.1/job', 'https://[::1]/job',
+    'https://2130706433/job', 'https://localhost/job', 'https://company.local/job', 'https://internal./job',
+    'https://user:password@company.com/job', 'https://company.com:8443/job']) assert.throws(() => validateJobPageUrl(value), value);
+  assert.equal(validateJobPageUrl('https://careers.company.com/job?id=123#apply').href, 'https://careers.company.com/job?id=123');
+});
+test('job transport pins public DNS, validates each redirect and bounds response size and time', async t => {
+  let addresses = [{ address: '127.0.0.1', family: 4 }]; let calls = 0; let destroyed = 0; let lookups = 0;
+  let responses: Array<{ status: number; headers: Record<string, string>; body?: string; timeout?: boolean }> = [];
+  t.mock.method(dns, 'lookup', (async () => { lookups++; return addresses; }) as unknown as typeof dns.lookup);
+  t.mock.method(https, 'request', ((url: URL, options: https.RequestOptions, receive: (response: IncomingMessage) => void) => {
+    calls++; assert.equal(options.method, 'GET'); assert.equal(options.agent, false); assert.equal(url.protocol, 'https:');
+    const headers = options.headers as Record<string, string>; assert.equal(headers.Authorization, undefined); assert.equal(headers.Cookie, undefined);
+    assert.ok(options.lookup); options.lookup(url.hostname, { family: 4 }, (error, address) => { assert.equal(error, null); assert.equal(address, '8.8.8.8'); });
+    const outgoing = Object.assign(new EventEmitter(), {
+      destroy: () => { destroyed++; outgoing.emit('close'); },
+      end: () => queueMicrotask(() => {
+        const next = responses.shift(); assert.ok(next);
+        if (next.timeout) { outgoing.emit('timeout'); return; }
+        const response = Object.assign(new EventEmitter(), { statusCode: next.status, headers: next.headers, destroy: () => {} });
+        receive(response as unknown as IncomingMessage);
+        if (next.body) response.emit('data', Buffer.from(next.body));
+        response.emit('end'); outgoing.emit('close');
+      })
+    }); return outgoing;
+  }) as unknown as typeof https.request);
+  await assert.rejects(fetchJobPage('https://company.example/job'), /public website/); assert.equal(calls, 0);
+  addresses = [{ address: '8.8.8.8', family: 4 }, { address: '10.0.0.1', family: 4 }];
+  await assert.rejects(fetchJobPage('https://company.example/job'), /public website/); assert.equal(calls, 0);
+  addresses = [{ address: '8.8.8.8', family: 4 }];
+  responses = [{ status: 302, headers: { location: 'https://127.0.0.1/private' } }];
+  await assert.rejects(fetchJobPage('https://company.example/job'), /public HTTPS/); assert.equal(calls, 1);
+  responses = [{ status: 302, headers: { location: '/real-job' } }, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: '<title>Developer</title>' }];
+  const before = lookups; assert.match(await fetchJobPage('https://company.example/job'), /Developer/); assert.equal(lookups - before, 2);
+  responses = [{ status: 200, headers: { 'content-type': 'text/html' }, body: 'x'.repeat(1_000_001) }];
+  await assert.rejects(fetchJobPage('https://company.example/large'), /too large/);
+  responses = [{ status: 403, headers: { 'content-type': 'text/html' }, body: 'blocked' }];
+  await assert.rejects(fetchJobPage('https://company.example/blocked'), /accessible/);
+  responses = [{ status: 200, headers: { 'content-type': 'application/pdf' } }];
+  await assert.rejects(fetchJobPage('https://company.example/file'), /accessible/);
+  responses = [{ status: 200, headers: {}, timeout: true }];
+  await assert.rejects(fetchJobPage('https://company.example/slow'), /too long/); assert.ok(destroyed >= 2);
+  responses = [{ status: 302, headers: { location: '/loop' } }];
+  await assert.rejects(fetchJobPage('https://company.example/loop'), /repeatedly/);
+});

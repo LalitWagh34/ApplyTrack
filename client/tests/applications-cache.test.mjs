@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 
@@ -18,6 +19,7 @@ const cacheUrl = moduleUrl('../src/features/applications/cache/applicationsCache
 const { createApplicationsCache, applicationsCache, getCacheUserId } = await import(cacheUrl);
 const configUrl = `data:text/javascript;base64,${Buffer.from(`export const API_ENDPOINTS = {
   APPLICATIONS: '/api/v1/applications',
+  SAVED_JOBS: '/api/v1/saved-jobs',
   PROFILE: '/api/v1/profile',
   AUTH: { ME: '/api/v1/auth/me', LOGOUT: '/api/v1/auth/logout', EXCHANGE: '/api/v1/auth/exchange' }
 };`).toString('base64')}`;
@@ -26,13 +28,29 @@ const { applicationsApi } = await import(moduleUrl('../src/features/applications
   ["from '../../../config/api.config.js'", `from '${configUrl}'`]
 ]));
 const aiSettingsUrl = moduleUrl('../src/features/ai/aiSettings.ts', [["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`]]);
+const savedTypesUrl = moduleUrl('../src/features/saved-jobs/savedJobs.types.ts');
+const jobCaptureUrl = moduleUrl('../src/features/saved-jobs/jobCapture.ts', [["from './savedJobs.types.js'", `from '${savedTypesUrl}'`]]);
+const savedCacheUrl = moduleUrl('../src/features/saved-jobs/savedJobsCache.ts', [
+  ["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`],
+  ["from './savedJobs.types.js'", `from '${savedTypesUrl}'`]
+]);
+const { savedJobsCache } = await import(savedCacheUrl);
+const { savedJobsApi } = await import(moduleUrl('../src/features/saved-jobs/savedJobsApi.ts', [
+  ["from './jobCapture.js'", `from '${jobCaptureUrl}'`],
+  ["from '../../config/api.config.js'", `from '${configUrl}'`],
+  ["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`],
+  ["from './savedJobsCache.js'", `from '${savedCacheUrl}'`],
+  ["from './savedJobs.types.js'", `from '${savedTypesUrl}'`]
+]));
 const deletionUrl = moduleUrl('../src/features/profile/api/accountDeletionApi.ts', [
+  ["from '../../saved-jobs/savedJobsCache.js'", `from '${savedCacheUrl}'`],
   ["from '../../../config/api.config.js'", `from '${configUrl}'`],
   ["from '../../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`],
   ["from '../../ai/aiSettings.js'", `from '${aiSettingsUrl}'`]
 ]);
 const { accountDeletionApi } = await import(deletionUrl);
 const { authApi, getCachedSessionUser } = await import(moduleUrl('../src/features/auth/api/authApi.ts', [
+  ["from '../../saved-jobs/savedJobsCache.js'", `from '${savedCacheUrl}'`],
   ["from '../../profile/api/accountDeletionApi.js'", `from '${deletionUrl}'`],
   ["from '../../ai/aiSettings.js'", `from '${moduleUrl('../src/features/ai/aiSettings.ts', [["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`]])}'`],
   ["from '../../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`],
@@ -83,6 +101,186 @@ function browser(t, userId = 'account-a') {
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected fetch'); });
   return storage;
 }
+
+function savedJob(id, changes = {}) {
+  return { id, companyName: 'Example', roleTitle: 'Engineer', jobUrl: 'https://example.test/job/1', location: null,
+    salaryRange: null, priority: 'MEDIUM', deadline: null, applicationId: null, appliedAt: null,
+    createdAt: '2026-11-29T00:00:00.000Z', updatedAt: '2026-11-29T00:00:00.000Z', ...changes };
+}
+
+test('mobile sharing captures links embedded in text without inventing a role or accepting unsafe URLs', async () => {
+  const { parseSharedJob } = await import(jobCaptureUrl);
+  assert.deepEqual(parseSharedJob({ title: 'Frontend Engineer', text: 'Check out this job at Acme: https://www.linkedin.com/jobs/view/123?trackingId=abc' }),
+    { companyName: 'Acme', roleTitle: 'Frontend Engineer', jobUrl: 'https://www.linkedin.com/jobs/view/123?trackingId=abc' });
+  assert.deepEqual(parseSharedJob({ title: 'Developer at Example | Careers', url: 'https://example.com/careers/42' }),
+    { companyName: 'Example', roleTitle: 'Developer', jobUrl: 'https://example.com/careers/42' });
+  assert.equal(parseSharedJob({ text: 'See this posting (https://example.com/jobs/1).' }).jobUrl, 'https://example.com/jobs/1');
+  assert.equal(parseSharedJob({ url: 'https://example.com/jobs/1' }).roleTitle, '');
+  assert.equal(parseSharedJob({ url: 'javascript:alert(1)' }).jobUrl, '');
+  assert.equal(parseSharedJob({ url: 'https://name:password@example.com/jobs' }).jobUrl, '');
+});
+
+test('imported suggestions preserve typed fields, notes, priority and the original shared link', async () => {
+  const { mergeJobPreview, clearImportedJobFields } = await import(jobCaptureUrl);
+  const fields = { companyName: 'My edited company', roleTitle: 'Shared title', jobUrl: 'https://example.com/original', location: '', salaryRange: '', deadline: '', jobDescription: '', notes: 'Private notes', priority: 'HIGH' };
+  const preview = { status: 'extracted', source: 'structured-data', message: 'Review', fields: { jobUrl: 'https://example.com/redirect', companyName: 'Extracted company', roleTitle: 'Developer', location: 'Remote' } };
+  const result = mergeJobPreview(fields, preview, new Set(['companyName']));
+  assert.equal(result.companyName, 'My edited company'); assert.equal(result.roleTitle, 'Developer'); assert.equal(result.location, 'Remote');
+  assert.equal(result.jobUrl, fields.jobUrl); assert.equal(result.notes, fields.notes); assert.equal(result.priority, 'HIGH');
+  const changedLink = clearImportedJobFields(result, preview.fields, new Set(['companyName']));
+  assert.equal(changedLink.roleTitle, ''); assert.equal(changedLink.location, ''); assert.equal(changedLink.companyName, fields.companyName);
+  assert.equal(changedLink.notes, fields.notes); assert.equal(changedLink.priority, fields.priority);
+});
+
+test('job preview sends JSON once, supports cancellation and leaves saved-job and application caches unchanged', async t => {
+  browser(t); savedJobsCache.clearAll(); const snapshot = savedJobsCache.capture(); savedJobsCache.write(snapshot, [savedJob('one')]);
+  const applicationSession = applicationsCache.getSession(); const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/v1/saved-jobs/preview'); assert.equal(options.method, 'POST');
+    assert.equal(options.headers['Content-Type'], 'application/json'); assert.equal(options.signal, controller.signal);
+    assert.deepEqual(JSON.parse(options.body), { jobUrl: 'https://example.com/jobs/1' });
+    return response({ status: 'unavailable', source: 'link', fields: { jobUrl: 'https://example.com/jobs/1' }, message: 'Keep the link' });
+  });
+  assert.equal((await savedJobsApi.preview('https://example.com/jobs/1', controller.signal)).status, 'unavailable');
+  assert.equal(savedJobsCache.current(snapshot), true); assert.equal(applicationsCache.isCurrent(applicationSession), true);
+  assert.equal(savedJobsCache.read()[0].id, 'one');
+});
+
+test('job preview rejects malformed responses and old-account results without modifying the new account', async t => {
+  const storage = browser(t);
+  t.mock.method(globalThis, 'fetch', async () => response({ status: 'extracted', fields: { jobUrl: 'javascript:alert(1)' } }));
+  await assert.rejects(savedJobsApi.preview('https://example.com/job'), /could not be read/);
+  const gate = deferred(); t.mock.method(globalThis, 'fetch', async () => gate.promise);
+  const pending = savedJobsApi.preview('https://example.com/job'); const rejected = assert.rejects(pending, /Account changed/);
+  storage.setItem('applytrack_token', token('account-b')); storage.setItem('applytrack_user', JSON.stringify({ id: 'account-b' }));
+  gate.resolve(response({ status: 'partial', source: 'link', fields: { jobUrl: 'https://example.com/job' }, message: 'Review' })); await rejected;
+});
+
+test('archive requests accept an empty DELETE body in Fastify while wishlist creates still parse JSON', async t => {
+  browser(t); savedJobsCache.clearAll();
+  const Fastify = createRequire(new URL('../../server/package.json', import.meta.url))('fastify');
+  const app = Fastify({ logger: false }); t.after(() => app.close());
+  app.delete('/api/v1/saved-jobs/one', async request => {
+    assert.equal(request.headers['content-type'], undefined);
+    assert.equal(request.body, undefined);
+    return { data: { archived: true } };
+  });
+  app.delete('/api/v1/applications/one', async request => {
+    assert.equal(request.headers['content-type'], undefined);
+    assert.equal(request.body, undefined);
+    return { data: { archived: true } };
+  });
+  app.post('/api/v1/saved-jobs', async request => {
+    assert.equal(request.headers['content-type'], 'application/json');
+    assert.equal(request.body.companyName, 'Example');
+    assert.equal(request.body.createRequestId, 'request-one');
+    return { data: savedJob('one') };
+  });
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const result = await app.inject({ method: options.method, url, headers: options.headers, ...(options.body !== undefined && { payload: options.body }) });
+    return new Response(result.body, { status: result.statusCode });
+  });
+  assert.equal((await savedJobsApi.archive('one')).archived, true);
+  await applicationsApi.archive('one');
+  assert.equal((await savedJobsApi.create({ companyName: 'Example', roleTitle: 'Engineer' }, 'request-one')).id, 'one');
+});
+
+test('wishlist refresh coalesces calls and keeps descriptions and notes out of the list snapshot', async t => {
+  const storage = browser(t); savedJobsCache.clearAll();
+  let calls = 0; const gate = deferred();
+  t.mock.method(globalThis, 'fetch', async () => { calls++; return gate.promise; });
+  const first = savedJobsApi.list(); const second = savedJobsApi.list();
+  assert.equal(first, second);
+  gate.resolve(response([savedJob('one', { jobDescription: 'Private description', notes: 'Private notes' })]));
+  assert.equal((await first)[0].id, 'one'); assert.equal(calls, 1);
+  const snapshot = storage.getItem('applytrack_saved_jobs:v1:account-a');
+  assert.ok(snapshot); assert.equal(snapshot.includes('jobDescription'), false); assert.equal(snapshot.includes('notes'), false);
+});
+
+test('wishlist cache rejects corrupt, expired, foreign and unsafe snapshots', t => {
+  const storage = browser(t); savedJobsCache.clearAll();
+  const key = 'applytrack_saved_jobs:v1:account-a';
+  for (const value of ['broken', JSON.stringify({ userId: 'account-b', expiresAt: Date.now() + 5000, jobs: [savedJob('one')] }),
+    JSON.stringify({ userId: 'account-a', expiresAt: Date.now() - 1, jobs: [] }),
+    JSON.stringify({ userId: 'account-a', expiresAt: Date.now() + 5000, jobs: [savedJob('one', { jobUrl: 'javascript:alert(1)' })] })]) {
+    storage.setItem(key, value); assert.equal(savedJobsCache.read(), null);
+  }
+});
+
+test('a late wishlist list cannot restore an archived job, including changes from another tab', async t => {
+  browser(t); savedJobsCache.clearAll();
+  for (const crossTab of [false, true]) {
+    const gate = deferred();
+    t.mock.method(globalThis, 'fetch', async (_url, options) => options.method === 'GET' ? gate.promise : response({ archived: true }));
+    const old = savedJobsApi.list(); const rejected = assert.rejects(old, /changed/);
+    if (crossTab) savedJobsCache.invalidate(false); else await savedJobsApi.archive('one');
+    gate.resolve(response([savedJob('one')])); await rejected;
+    assert.equal(savedJobsCache.read(), null);
+  }
+});
+
+test('wishlist responses and mutations cannot display or invalidate a different account', async t => {
+  const storage = browser(t); savedJobsCache.clearAll();
+  const gate = deferred(); t.mock.method(globalThis, 'fetch', async () => gate.promise);
+  const pending = savedJobsApi.create({ companyName: 'Private A', roleTitle: 'Engineer' }, 'request-one');
+  const rejected = assert.rejects(pending, /Account changed/);
+  storage.setItem('applytrack_token', token('account-b')); storage.setItem('applytrack_user', JSON.stringify({ id: 'account-b' }));
+  const current = savedJobsCache.capture(); savedJobsCache.write(current, [savedJob('b')]);
+  gate.resolve(response(savedJob('a'))); await rejected;
+  assert.equal(savedJobsCache.current(current), true); assert.equal(savedJobsCache.read()[0].id, 'b');
+});
+
+test('wishlist failed archives preserve snapshots and auth errors never become cached success', async t => {
+  browser(t); savedJobsCache.clearAll(); savedJobsCache.write(savedJobsCache.capture(), [savedJob('one')]);
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ error: 'Unavailable' }), { status: 503 }));
+  await assert.rejects(savedJobsApi.archive('one')); assert.equal(savedJobsCache.read()[0].id, 'one');
+  for (const status of [401, 403]) {
+    t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ error: 'Sign in' }), { status }));
+    await assert.rejects(savedJobsApi.list(), error => error.status === status);
+  }
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Offline'); });
+  assert.equal((await savedJobsApi.list())[0].id, 'one');
+});
+
+test('wishlist create forwards a stable request ID and apply invalidates the application snapshot', async t => {
+  browser(t); savedJobsCache.clearAll();
+  let body; t.mock.method(globalThis, 'fetch', async (_url, options) => { body = JSON.parse(options.body); return response(savedJob('one')); });
+  await savedJobsApi.create({ companyName: 'Example', roleTitle: 'Engineer' }, 'same-request');
+  assert.equal(body.createRequestId, 'same-request');
+  const session = applicationsCache.getSession(); applicationsCache.write(session, list(application('old')));
+  t.mock.method(globalThis, 'fetch', async () => response({ applicationId: 'new', alreadyApplied: false }));
+  await savedJobsApi.apply('one', '2026-11-29'); assert.equal(applicationsCache.isCurrent(session), false);
+});
+
+test('logout and confirmed account deletion purge wishlist snapshots and fence late responses', async t => {
+  const storage = browser(t); savedJobsCache.clearAll(); savedJobsCache.write(savedJobsCache.capture(), [savedJob('one')]);
+  storage.setItem('applytrack_saved_jobs:v1:account-b', 'other account snapshot');
+  const old = savedJobsCache.capture();
+  t.mock.method(globalThis, 'fetch', async () => response({})); await authApi.logout();
+  assert.equal(storage.getItem('applytrack_saved_jobs:v1:account-a'), null); assert.equal(storage.getItem('applytrack_saved_jobs:v1:account-b'), null);
+  savedJobsCache.write(old, [savedJob('late')]); assert.equal(savedJobsCache.read(), null);
+  storage.setItem('applytrack_token', token('account-a')); storage.setItem('applytrack_user', JSON.stringify({ id: 'account-a' }));
+  savedJobsCache.write(savedJobsCache.capture(), [savedJob('one')]);
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ code: 'ACCOUNT_DELETED' }), { status: 401 }));
+  await authApi.getMe(); assert.equal(storage.getItem('applytrack_saved_jobs:v1:account-a'), null);
+});
+
+test('saved job CSV neutralizes spreadsheet formulas and retains quoted multiline descriptions', async () => {
+  const { savedJobCsvCell } = await import(moduleUrl('../src/utils/csvExport.utils.ts'));
+  for (const value of ['=1+1', '+SUM(A1)', '-2', '@SUM(A1)', '  =1', '\ttext', '\ntext']) assert.ok(savedJobCsvCell(value).startsWith('"\''));
+  assert.equal(savedJobCsvCell('A "quoted"\nrole'), '"A ""quoted""\nrole"'); assert.equal(savedJobCsvCell(null), '""');
+});
+
+test('shared opportunity choice survives sign-in once and expires without keeping account records', async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage'); const storage = new MemoryStorage();
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage });
+  t.after(() => descriptor ? Object.defineProperty(globalThis, 'sessionStorage', descriptor) : Reflect.deleteProperty(globalThis, 'sessionStorage'));
+  const { shareCapture } = await import(moduleUrl('../src/features/saved-jobs/shareCapture.ts'));
+  shareCapture.keep('saved', { companyName: 'Example', roleTitle: 'Engineer', jobUrl: 'https://example.test/job' });
+  assert.equal(shareCapture.read().kind, 'saved'); shareCapture.clear(); assert.equal(shareCapture.read(), null);
+  storage.setItem('applytrack_pending_opportunity', JSON.stringify({ kind: 'saved', fields: {}, expiresAt: Date.now() - 1 }));
+  assert.equal(shareCapture.read(), null);
+});
 
 test('automatic sync coalesces requests and cooldown responses leave the cached list revision intact', async t => {
   browser(t);

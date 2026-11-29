@@ -16,7 +16,8 @@ import {
   Briefcase,
   Sun,
   Moon,
-  ChevronDown
+  ChevronDown,
+  Bookmark
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.js';
 import { ProfileDropdown } from '../features/profile/components/ProfileDropdown.js';
@@ -58,6 +59,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const automaticTrackingInactive = Boolean(user?.hasGoogleLinked && user.gmailSyncMode !== 'activity' && !hasActiveGmailWatch);
 
   const views: Array<{ id: ActiveNavView; label: string; icon: React.ElementType; badge?: number }> = [
+    { id: 'saved', label: 'Saved Jobs', icon: Bookmark },
     { id: 'board', label: 'Pipeline', icon: Trello },
     { id: 'list', label: 'Applications', icon: ListFilter },
     { id: 'analytics', label: 'Insights', icon: BarChart3 },
@@ -124,7 +126,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* 3. Controls: Search, Theme Toggle, Sync Gmail, Action Button */}
       <div className="app-topbar-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         {/* Search Bar (Desktop / Tablet) */}
-        {activeView !== 'board' && <div
+        {activeView !== 'board' && activeView !== 'saved' && <div
           className="desktop-only workspace-search"
           style={{
             position: 'relative',
@@ -239,7 +241,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--action-bg)')}
         >
           <Plus size={15} />
-          <span>New</span>
+          <span>{activeView === 'saved' ? 'Save job' : 'New'}</span>
         </button>}
 
         {/* User Avatar / Profile Dropdown Trigger */}

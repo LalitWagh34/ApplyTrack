@@ -6,6 +6,7 @@ import { API_ENDPOINTS } from '../../../config/api.config.js';
 import { applicationsCache } from '../../applications/cache/applicationsCache.js';
 import { aiSettings } from '../../ai/aiSettings.js';
 import { purgeDeletedAccountData } from '../../profile/api/accountDeletionApi.js';
+import { savedJobsCache } from '../../saved-jobs/savedJobsCache.js';
 
 let pendingProfile: { token: string; generation: number | undefined; request: Promise<User | null> } | null = null;
 
@@ -57,6 +58,7 @@ export const authApi = {
     const token = localStorage.getItem('applytrack_token');
     const session = applicationsCache.getSession();
     if (!token) {
+      savedJobsCache.clearAll();
       localStorage.removeItem('applytrack_user');
       applicationsCache.clear();
       return Promise.resolve(null);
@@ -80,6 +82,7 @@ export const authApi = {
           if (localStorage.getItem('applytrack_token') !== token
             || (session && !applicationsCache.isSameSession(session))) return null;
           if (failure.code === 'ACCOUNT_DELETED' && session) purgeDeletedAccountData(session.userId);
+          savedJobsCache.clearAll();
           // Token is genuinely expired or invalidated by server
           localStorage.removeItem('applytrack_token');
           localStorage.removeItem('applytrack_user');
@@ -119,6 +122,7 @@ export const authApi = {
   async logout(): Promise<void> {
     const headers = getAuthHeaders();
     pendingProfile = null;
+    savedJobsCache.clearAll();
     aiSettings.lock();
     // Clear locally before awaiting the server, so in-flight responses cannot
     // restore a signed-out account's profile or application cache.

@@ -31,7 +31,7 @@ test('health uses no database or Redis commands; readiness shares probes and rep
     ...['jwt', 'pubsub', 'rate-limit'].map(name => [`./plugins/${name}.plugin.js`, { default: noopPlugin }] as [string, unknown]),
     ...[
       ['auth', 'authRoutes'], ['applications', 'applicationRoutes'], ['webhooks', 'webhookRoutes'],
-      ['followups', 'followUpRoutes'], ['profile', 'profileRoutes'], ['notifications', 'notificationRoutes'], ['ai', 'aiRoutes']
+      ['followups', 'followUpRoutes'], ['profile', 'profileRoutes'], ['notifications', 'notificationRoutes'], ['ai', 'aiRoutes'], ['saved-jobs', 'savedJobRoutes']
     ].map(([name, exported]) => [`./modules/${name}/${name}.routes.js`, { [exported]: async () => {} }] as [string, unknown])
   ];
   for (const [specifier, exports] of stubs) {

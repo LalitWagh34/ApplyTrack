@@ -19,10 +19,10 @@ function filterCachedApplications(cached: ApplicationListResult, filters?: { sta
   return { applications, totalCount: applications.length };
 }
 
-function getAuthHeaders(): HeadersInit {
+function getAuthHeaders(json = true): HeadersInit {
   const token = localStorage.getItem('applytrack_token');
   return {
-    'Content-Type': 'application/json',
+    ...(json && { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {})
   };
 }
@@ -145,7 +145,7 @@ export const applicationsApi = {
     const session = applicationsCache.getSession();
     const res = await fetch(`${API_BASE}/${id}`, {
       method: 'DELETE',
-      headers: getAuthHeaders()
+      headers: getAuthHeaders(false)
     });
     if (!res.ok) throw new Error('Failed to archive application');
     applicationsCache.remove(session, [id]);

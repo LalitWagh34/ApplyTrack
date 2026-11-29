@@ -14,12 +14,13 @@ import {
   LogOut, 
   LogIn, 
   CheckCircle2,
-  Briefcase
+  Briefcase,
+  Bookmark
 } from 'lucide-react';
 import { User } from '../features/auth/types/auth.types.js';
 import { useTheme } from '../context/ThemeContext.js';
 
-export type ActiveNavView = 'board' | 'list' | 'analytics' | 'radar';
+export type ActiveNavView = 'board' | 'list' | 'analytics' | 'radar' | 'saved';
 
 interface SidebarProps {
   activeView: ActiveNavView;
@@ -49,6 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { theme, toggleTheme } = useTheme();
 
   const navItems = [
+    { id: 'saved' as ActiveNavView, label: 'Saved Jobs', icon: Bookmark },
     {
       id: 'board' as ActiveNavView,
       label: 'Pipeline',

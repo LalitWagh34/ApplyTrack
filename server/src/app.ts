@@ -21,6 +21,7 @@ import { followUpRoutes } from './modules/followups/followups.routes.js';
 import { profileRoutes } from './modules/profile/profile.routes.js';
 import { notificationRoutes } from './modules/notifications/notifications.routes.js';
 import { aiRoutes } from './modules/ai/ai.routes.js';
+import { savedJobRoutes } from './modules/saved-jobs/saved-jobs.routes.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -132,6 +133,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(profileRoutes, { prefix: '/api/v1/profile' });
   await app.register(notificationRoutes, { prefix: '/api/v1/notifications' });
   await app.register(aiRoutes, { prefix: '/api/v1/ai' });
+  await app.register(savedJobRoutes, { prefix: '/api/v1/saved-jobs' });
 
   return app;
 }

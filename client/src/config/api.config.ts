@@ -14,6 +14,7 @@ export const API_ENDPOINTS = {
     LOGOUT: `${API_BASE_URL}/auth/logout`
   },
   APPLICATIONS: `${API_BASE_URL}/applications`,
+  SAVED_JOBS: `${API_BASE_URL}/saved-jobs`,
   FOLLOWUPS: `${API_BASE_URL}/followups`,
   PROFILE: `${API_BASE_URL}/profile`,
   NOTIFICATIONS: `${API_BASE_URL}/notifications`

@@ -14,7 +14,7 @@ export function useDialogFocus(open: boolean, onClose: () => void, canClose = tr
     if (!open || !dialog) return;
     const previous = returnFocus.current.previous || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const elements = () => Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'))
-      .filter(element => element.getClientRects().length > 0 && !element.closest('[hidden], [inert]'));
+      .filter(element => element.getClientRects().length > 0 && !element.closest('[hidden], [inert], fieldset[disabled]'));
     if (!dialog.contains(document.activeElement)) (elements()[0] || dialog).focus();
     const handleKey = (event: KeyboardEvent) => {
       if (!dialog.contains(document.activeElement)) return;

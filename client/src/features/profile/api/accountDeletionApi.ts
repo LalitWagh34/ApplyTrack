@@ -1,10 +1,12 @@
 import { API_ENDPOINTS } from '../../../config/api.config.js';
 import { applicationsCache } from '../../applications/cache/applicationsCache.js';
 import { aiSettings } from '../../ai/aiSettings.js';
+import { savedJobsCache } from '../../saved-jobs/savedJobsCache.js';
 
 export interface AccountDeletionResult { deleted: boolean; providerCleanupIncomplete: boolean }
 export function purgeDeletedAccountData(userId: string): void {
   if (applicationsCache.getSession()?.userId !== userId) return;
+  savedJobsCache.clearAll();
   try { aiSettings.forget(); } catch { aiSettings.lock(); }
   for (const key of [`applytrack_ai_vault:v1:${encodeURIComponent(userId)}`, `applytrack_ai_mode:v1:${encodeURIComponent(userId)}`,
     `applytrack_gmail_manual_sync_${userId}`, `applytrack_gmail_auto_after_${userId}`]) {

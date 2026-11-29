@@ -19,6 +19,7 @@ test('deletion scopes every removal to its owner, quiesces first, and preserves 
       return [{ id: owner }];
     },
     followUpLog: { deleteMany: remove('followups', { application: { userId: owner } }) },
+    savedJob: { deleteMany: remove('saved-jobs', { userId: owner }) },
     timelineEvent: { deleteMany: remove('timeline', { application: { userId: owner } }) },
     application: { deleteMany: remove('applications', { userId: owner }) },
     followUpSetting: { deleteMany: remove('settings', { userId: owner }) },
@@ -56,7 +57,7 @@ test('deletion scopes every removal to its owner, quiesces first, and preserves 
   const { deleteConfirmedAccount } = require('./account-deletion.service.js') as typeof import('./account-deletion.service.js');
   const result = await deleteConfirmedAccount(owner, {} as Redis);
   assert.equal(result.deleted, true); assert.equal(result.providerCleanupIncomplete, true);
-  assert.deepEqual(events, ['quiesce','redis','providers','begin','lock-user','lock-applications','followups','timeline','applications','settings','subscriptions','usage','user','commit']);
+  assert.deepEqual(events, ['quiesce','redis','providers','begin','lock-user','lock-applications','saved-jobs','followups','timeline','applications','settings','subscriptions','usage','user','commit']);
   events.length = 0; fail = true;
   await assert.rejects(deleteConfirmedAccount(owner, {} as Redis), /fixture failure/);
   assert.ok(events.includes('rollback')); assert.ok(!events.includes('user')); assert.equal(marker, true); assert.equal(events.at(-1), 'release');

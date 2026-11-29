@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { ActiveNavView } from './Sidebar.js';
-import { Trello, ListFilter, BarChart3, Clock, Plus } from 'lucide-react';
+import { Trello, ListFilter, BarChart3, Clock, Plus, Bookmark } from 'lucide-react';
 
 interface MobileBottomNavProps {
   activeView: ActiveNavView;
@@ -22,7 +22,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 }) => {
   return (
     <nav
-      className="mobile-only"
+      className="mobile-only mobile-bottom-nav"
+      aria-label="Main navigation"
       style={{
         position: 'fixed',
         bottom: 0,
@@ -95,11 +96,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       </button>
 
       {/* 3. Quick + New Action Button (Center Highlight) */}
-      <div style={{ flex: 1, display: 'flex', justifyContent: 'center' }}>
+      <button type="button" onClick={() => setActiveView('saved')} aria-label="Saved Jobs" aria-current={activeView === 'saved' ? 'page' : undefined}
+        style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', padding: '6px 0', border: 'none', background: 'transparent', color: activeView === 'saved' ? 'var(--accent)' : 'var(--text-muted)', cursor: 'pointer' }}>
+        <Bookmark size={20} strokeWidth={activeView === 'saved' ? 2.4 : 1.8} /><span style={{ fontSize: '0.68rem', fontWeight: activeView === 'saved' ? 700 : 500 }}>Saved</span>
+      </button>
+      <div className="mobile-bottom-nav-add" style={{ position: 'absolute', top: '-60px', right: 'max(16px, env(safe-area-inset-right, 0px))', display: 'flex', justifyContent: 'center' }}>
         <button
           type="button"
           onClick={onOpenNewModal}
-          title="Track New Application"
+          title={activeView === 'saved' ? 'Save a job' : 'Track New Application'}
+          aria-label={activeView === 'saved' ? 'Save a job' : 'Track New Application'}
           style={{
             width: '44px',
             height: '44px',
@@ -167,7 +173,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           transition: 'all 0.15s ease'
         }}
       >
-        <div style={{ position: 'relative' }}>
+        <div style={{ position: 'relative', width: '20px', height: '20px' }}>
           <Clock size={20} strokeWidth={activeView === 'radar' ? 2.4 : 1.8} />
           {pendingFollowUpsCount > 0 && (
             <span
