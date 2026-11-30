@@ -45,10 +45,10 @@ const expiryCases = [null, '2020-01-01T00:00:00Z', 'invalid', '2030-01-01T00:00:
 
 test('unmatched status emails show a review notice and an explicit action to add the missing application', () => {
   let additions = 0;
-  const tree = GmailSyncFeedback({ feedback: { kind: 'review', message: 'One email needs matching.' }, onDismiss() {}, onSettings() {}, onAddApplication: () => { additions++; } });
+  const tree = GmailSyncFeedback({ feedback: { kind: 'review', message: 'One email needs matching.' }, onDismiss() {}, onSettings() {}, onReview: () => { additions++; } });
   assert.ok(text(tree).includes('Some emails need matching'));
   assert.equal(text(tree).includes('Gmail is up to date'), false);
-  elements(tree).find(element => element.type === 'button' && text(element) === 'Add missing application').props.onClick();
+  elements(tree).find(element => element.type === 'button' && text(element) === 'Review emails').props.onClick();
   assert.equal(additions, 1);
 });
 

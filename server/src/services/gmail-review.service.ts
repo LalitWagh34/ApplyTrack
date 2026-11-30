@@ -1,0 +1,162 @@
+import { prisma, Prisma } from '@applytrack/database';
+import { z } from 'zod';
+import { gmailService, type ExtractedEmailMetadata, GmailRetrievalError } from './gmail.service.js';
+import { retrievalState, pruneGmailReview, gmailRetrievalSchema, GMAIL_REVIEW_RETENTION_MS } from './gmail-retrieval-state.js';
+import { cryptoService } from './crypto.service.js';
+import { withGmailDbSlot, createGmailDatabaseLimiter } from './gmail-db.service.js';
+import { gmailEventId, explicitApplicationRole, roleConflictsWithEmail, emailAddress } from './gmail-rules.js';
+import { wasGmailApplicationDismissed } from './gmail-dismissal.js';
+import { nextFollowUpDate } from './followup-cadence.js';
+
+const idSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/);
+export const gmailReviewActionSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('ignore') }).strict(),
+  z.object({ action: z.literal('link'), applicationId: z.string().uuid() }).strict(),
+  z.object({ action: z.literal('create'), companyName: z.string().trim().min(1).max(200), roleTitle: z.string().trim().min(1).max(200),
+    appliedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value, 'Enter a valid applied date.') }).strict()
+]);
+type ReviewAction = z.infer<typeof gmailReviewActionSchema>;
+const withReviewReadSlot = createGmailDatabaseLimiter(2);
+const budgets = new Map<string, { until: number; used: number }>();
+function checkBudget(userId: string) {
+  const now = Date.now();
+  for (const [id, budget] of budgets) if (budget.until <= now) budgets.delete(id);
+  const budget = budgets.get(userId) || { until: now + 60_000, used: 0 };
+  if (budget.used >= 25 || !budgets.has(userId) && budgets.size >= 1000) throw new GmailReviewError('Please wait a minute before reviewing more emails.', 429);
+  budget.used++; budgets.set(userId, budget);
+}
+export interface GmailReviewItem {
+  id: string; subject: string; from: string; snippet: string; receivedAt: string | null; expiresAt: string;
+  detectedStage: string | null; companyName: string; roleTitle: string;
+  suggestedApplicationId: string | null; error: string | null;
+}
+export class GmailReviewError extends Error { constructor(message: string, public readonly statusCode = 400) { super(message); } }
+
+function suggestedIdentity(meta: ExtractedEmailMetadata) {
+  const parsed = gmailService.parsePortalApplication(meta.from, meta.to, meta.subject, meta.snippet);
+  let companyName = parsed.companyName;
+  const domain = emailAddress(meta.from).split('@')[1] || '';
+  const platforms = /(?:^|\.)(?:gmail\.com|yahoo\.com|outlook\.com|hotmail\.com|greenhouse\.io|lever\.co|workday\.com|myworkdayjobs\.com|myworkday\.com|ashbyhq\.com|smartrecruiters\.com|naukri\.com|linkedin\.com|indeed\.com)$/i;
+  if (!companyName && domain && !platforms.test(domain)) {
+    const brand = domain.split('.').slice(-2)[0] || '';
+    if (brand.length > 2 && !['com', 'net', 'org'].includes(brand)) companyName = brand.replace(/[-_]/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
+  }
+  let roleTitle = ['Role not specified', 'Role via LinkedIn'].includes(parsed.roleTitle) ? '' : parsed.roleTitle;
+  if (!roleTitle) {
+    roleTitle = explicitApplicationRole(meta.subject, meta.snippet) || '';
+    if (companyName && roleTitle.toLowerCase().startsWith(companyName.toLowerCase() + ' ')) roleTitle = roleTitle.slice(companyName.length + 1);
+  }
+  return { companyName, roleTitle };
+}
+
+async function activeUser(userId: string) {
+  const user = await withGmailDbSlot(() => prisma.user.findFirst({ where: { id: userId, isArchived: false, deletionRequestedAt: null }, select: { id: true, preferences: true, encryptedGoogleToken: true } }));
+  if (!user) throw new GmailReviewError('This account is unavailable.', 404);
+  return user;
+}
+
+export class GmailReviewService {
+  async list(userId: string, offset: number) {
+    if (!Number.isInteger(offset) || offset < 0 || offset > 500) throw new GmailReviewError('Invalid review page.');
+    const user = await activeUser(userId);
+    checkBudget(userId);
+    const raw = retrievalState(user.preferences);
+    if (!raw) return { items: [], total: 0, offset, hasMore: false };
+    const state = pruneGmailReview(raw);
+    const ids = (state.unmatchedIds || []).slice(offset, offset + 10);
+    if (ids.length && !user.encryptedGoogleToken) throw new GmailReviewError('Reconnect Gmail in Settings to read these emails.', 401);
+    const apps = await withGmailDbSlot(() => prisma.application.findMany({ where: { userId, isArchived: false }, select: { id: true, companyName: true, companyDomain: true, roleTitle: true, status: true, gmailThreadId: true } }));
+    const prepared = apps.map(app => ({ ...app, decryptedCompanyName: cryptoService.safeDecrypt(app.companyName) || app.companyName }));
+    const fetched = ids.length ? await withReviewReadSlot(() => gmailService.fetchReviewMetadata(userId, ids)) : [];
+    const items: GmailReviewItem[] = [];
+    for (const { id, meta, error } of fetched) {
+      const parsed = meta ? suggestedIdentity(meta) : null;
+      const suggested = meta ? await gmailService.findMatchingApplication(userId, meta, prepared) : null;
+      items.push({ id, subject: meta?.subject.slice(0, 500) || 'Email unavailable', from: meta?.from.slice(0, 300) || '', snippet: meta?.snippet.slice(0, 1000) || '',
+        receivedAt: meta?.date.toISOString() || null, expiresAt: new Date(Date.parse(state.unmatchedSeenAt![id]) + GMAIL_REVIEW_RETENTION_MS).toISOString(),
+        detectedStage: meta ? gmailService.classifyEmailStage(meta.subject, meta.snippet) : null,
+        companyName: parsed?.companyName || '', roleTitle: parsed?.roleTitle || '', suggestedApplicationId: suggested?.id || null, error });
+    }
+    return { items, total: state.unmatchedIds?.length || 0, offset, hasMore: offset + ids.length < (state.unmatchedIds?.length || 0) };
+  }
+
+  async resolve(userId: string, messageId: string, input: unknown) {
+    if (!idSchema.safeParse(messageId).success) throw new GmailReviewError('Invalid email identifier.');
+    const parsed = gmailReviewActionSchema.safeParse(input);
+    if (!parsed.success) throw new GmailReviewError('Check the selected application, company, role and applied date.');
+    const action = parsed.data;
+    const user = await activeUser(userId);
+    const stored = retrievalState(user.preferences);
+    const before = stored ? pruneGmailReview(stored) : null;
+    const prior = before?.reviewResolutions?.find(item => item.id === messageId);
+    if (prior) return { resolved: true, applicationId: prior.applicationId || null, stageApplied: false, message: 'This email was already reviewed.' };
+    if (!before || !pruneGmailReview(before).unmatchedIds?.includes(messageId)) throw new GmailReviewError('This email is no longer pending review. Refresh the review list.', 409);
+    checkBudget(userId);
+    let meta: ExtractedEmailMetadata | null = null;
+    if (action.action !== 'ignore') {
+      if (!user.encryptedGoogleToken) throw new GmailReviewError('Reconnect Gmail in Settings to read this email.', 401);
+      const fetched = (await withReviewReadSlot(() => gmailService.fetchReviewMetadata(userId, [messageId])))[0];
+      if (!fetched?.meta) throw new GmailReviewError(fetched?.error || 'Unable to read this email from Gmail.', 502);
+      meta = fetched.meta;
+      if (meta.bulk || meta.labels.some(label => label === 'SPAM' || label === 'TRASH')) throw new GmailReviewError('This message cannot be imported. You can ignore it.');
+    }
+    return withGmailDbSlot(() => prisma.$transaction(async transaction => {
+      const owners = await transaction.$queryRaw<Array<{ id: string; gmailSyncLeaseUntil: Date | null }>>`SELECT "id", "gmailSyncLeaseUntil" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR UPDATE`;
+      if (!owners.length) throw new GmailReviewError('This account is unavailable.', 404);
+      if (owners[0].gmailSyncLeaseUntil && owners[0].gmailSyncLeaseUntil.getTime() > Date.now()) throw new GmailReviewError('Gmail sync is running. Review this email once it finishes.', 409);
+      const current = await transaction.user.findUnique({ where: { id: userId }, select: { preferences: true } });
+      const raw = retrievalState(current?.preferences);
+      if (!raw) throw new GmailReviewError('This email is no longer pending review.', 409);
+      const state = pruneGmailReview(raw);
+      const repeated = state.reviewResolutions?.find(item => item.id === messageId);
+      if (repeated) return { resolved: true, applicationId: repeated.applicationId || null, stageApplied: false, message: 'This email was already reviewed.' };
+      if (!state.unmatchedIds?.includes(messageId)) throw new GmailReviewError('This email is no longer pending review.', 409);
+      if ((state.reviewResolutions?.length || 0) >= 1000) throw new GmailReviewError('The recent review limit has been reached. Please try later.', 409);
+      const result = await this.applyAction(transaction, userId, messageId, action, meta, current?.preferences);
+      state.reviewResolutions = [...(state.reviewResolutions || []), { id: messageId, at: new Date().toISOString(), action: action.action, ...(result.applicationId ? { applicationId: result.applicationId } : {}) }];
+      const cleaned = pruneGmailReview(state);
+      gmailRetrievalSchema.parse(cleaned);
+      await transaction.$executeRaw`UPDATE "User" SET "preferences" = jsonb_set(COALESCE("preferences", '{}'::jsonb), '{gmailRetrieval}', ${JSON.stringify(cleaned)}::jsonb, true) WHERE "id" = ${userId}`;
+      return { resolved: true, ...result, message: action.action === 'ignore' ? 'Email ignored.' : result.stageApplied ? 'Application saved and its status updated.' : 'Email linked. The application status was preserved; no older stage was applied.' };
+    }));
+  }
+
+  private async applyAction(transaction: Prisma.TransactionClient, userId: string, messageId: string, action: ReviewAction, meta: ExtractedEmailMetadata | null, preferences: unknown) {
+    if (action.action === 'ignore') return { applicationId: null, stageApplied: false };
+    if (!meta) throw new GmailRetrievalError('Unable to read this email.', 502);
+    let applicationId: string;
+    if (action.action === 'link') {
+      const owned = await transaction.application.findFirst({ where: { id: action.applicationId, userId, isArchived: false }, select: { id: true, appliedDate: true, companyName: true, roleTitle: true } });
+      if (!owned) throw new GmailReviewError('Choose an active application from your account.', 404);
+      if (owned.appliedDate > meta.date) throw new GmailReviewError('This email predates the selected application. Choose the original application instead.');
+      if (roleConflictsWithEmail(cryptoService.safeDecrypt(owned.roleTitle) || owned.roleTitle, cryptoService.safeDecrypt(owned.companyName) || owned.companyName, explicitApplicationRole(meta.subject, meta.snippet))) throw new GmailReviewError('This email names a different role. Choose its matching application.');
+      const threadOwner = await transaction.application.findFirst({ where: { userId, gmailThreadId: meta.threadId }, select: { id: true } });
+      if (threadOwner && threadOwner.id !== owned.id) throw new GmailReviewError('This email thread is already linked to another or archived application.', 409);
+      const existingEvent = await transaction.timelineEvent.findUnique({ where: { id: gmailEventId(userId, messageId) }, select: { applicationId: true } });
+      if (existingEvent && existingEvent.applicationId !== owned.id) throw new GmailReviewError('This email has already been applied to another application.', 409);
+      applicationId = owned.id;
+    } else {
+      if (roleConflictsWithEmail(action.roleTitle, action.companyName, explicitApplicationRole(meta.subject, meta.snippet))) throw new GmailReviewError('This email names a different role. Confirm its original role before creating the application.');
+      const appliedDate = new Date(action.appliedDate);
+      if (appliedDate > meta.date || appliedDate > new Date()) throw new GmailReviewError('The applied date must be on or before the status email.');
+      const existing = await transaction.application.findFirst({ where: { userId, gmailThreadId: meta.threadId }, select: { id: true } });
+      if (existing) throw new GmailReviewError('This thread already belongs to an application. Link it instead; archived applications remain protected.', 409);
+      const candidates = await transaction.application.findMany({ where: { userId }, select: { companyName: true, companyDomain: true, roleTitle: true, updatedAt: true, isArchived: true } });
+      for (const candidate of candidates) {
+        const companyName = cryptoService.safeDecrypt(candidate.companyName) || candidate.companyName;
+        const roleTitle = cryptoService.safeDecrypt(candidate.roleTitle) || candidate.roleTitle;
+        if (candidate.isArchived && wasGmailApplicationDismissed({ companyName: action.companyName, companyDomain: null, roleTitle: action.roleTitle, date: meta.date, text: `${meta.subject} ${meta.snippet}` }, { ...candidate, companyName, roleTitle })) throw new GmailReviewError('This application was dismissed. It will not be recreated from an older email.', 409);
+        if (!candidate.isArchived && companyName.trim().toLowerCase() === action.companyName.toLowerCase() && roleTitle.trim().toLowerCase() === action.roleTitle.toLowerCase()) throw new GmailReviewError('A matching application already exists. Link this email to it instead.', 409);
+      }
+      const created = await transaction.application.create({ data: { userId, companyName: cryptoService.encrypt(action.companyName), roleTitle: cryptoService.encrypt(action.roleTitle), appliedDate,
+        status: 'APPLIED', priority: 'MEDIUM', gmailThreadId: meta.threadId, nextFollowUpDate: nextFollowUpDate(appliedDate, preferences), notes: cryptoService.encrypt('Created from a Gmail status email after user review.'),
+        timeline: { create: { id: gmailEventId(userId, `review-create:${messageId}`), eventType: 'CREATED', description: cryptoService.encrypt('Application created from a reviewed Gmail email'), metadata: { source: 'gmail-review' } } }
+      }, select: { id: true } });
+      applicationId = created.id;
+    }
+    const stage = gmailService.classifyEmailStage(meta.subject, meta.snippet);
+    const applied = stage ? await gmailService.applyReviewedStatus(transaction, userId, applicationId, meta) : null;
+    return { applicationId, stageApplied: Boolean(applied?.stageChanged) };
+  }
+}
+export const gmailReviewService = new GmailReviewService();

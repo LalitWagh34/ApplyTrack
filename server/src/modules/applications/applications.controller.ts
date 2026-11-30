@@ -6,6 +6,7 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 import { applicationsService } from './applications.service.js';
 import { GmailSyncError, syncGmailForUser } from '../../services/gmail-sync.service.js';
 import { GmailRetrievalError } from '../../services/gmail.service.js';
+import { classifyGmailFailure, gmailFailure } from '../../services/gmail-diagnostics.js';
 import {
   CreateApplicationDTO,
   UpdateApplicationDTO,
@@ -146,7 +147,7 @@ export class ApplicationsController {
       return reply.send(successResponse(result, result.message));
     } catch (err: unknown) {
       request.log.error({ errorType: err instanceof Error ? err.name : 'unknown' }, 'Gmail on-demand sync error:');
-      const message = err instanceof Error ? err.message : 'Failed to sync Gmail';
+      const message = err instanceof GmailSyncError || err instanceof GmailRetrievalError ? err.message : gmailFailure(classifyGmailFailure(err, 'gmail')).message;
       return reply.status(err instanceof GmailSyncError || err instanceof GmailRetrievalError ? err.statusCode : 500).send(errorResponse(message));
     }
   }

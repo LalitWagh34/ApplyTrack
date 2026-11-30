@@ -1,0 +1,85 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { X, RefreshCw } from 'lucide-react';
+import { useDialogFocus } from '../../../hooks/useDialogFocus.js';
+import { gmailReviewApi, type GmailReviewAction, type GmailReviewItem, type GmailReviewPage } from '../sync/gmailReviewApi.js';
+import type { Application } from '../types/application.types.js';
+
+function EmailReview({ item, applications, disabled, onAction }: { item: GmailReviewItem; applications: Application[]; disabled: boolean; onAction: (id: string, action: GmailReviewAction) => Promise<void> }) {
+  const [mode, setMode] = useState<'link' | 'create'>('link');
+  const [applicationId, setApplicationId] = useState(item.suggestedApplicationId || '');
+  const [companyName, setCompanyName] = useState(item.companyName);
+  const [roleTitle, setRoleTitle] = useState(item.roleTitle);
+  const [appliedDate, setAppliedDate] = useState('');
+  const dateLimit = item.receivedAt?.slice(0, 10);
+  return <article className="gmail-review-card">
+    <div className="gmail-review-email-heading"><h3>{item.subject}</h3><span className="gmail-review-stage">{item.detectedStage?.replace(/_/g, ' ') || 'Needs review'}</span></div>
+    {item.from && <p className="gmail-review-from">{item.from}</p>}
+    {item.receivedAt && <p className="gmail-review-date">Received {new Date(item.receivedAt).toLocaleDateString()} · Review expires {new Date(item.expiresAt).toLocaleDateString()}</p>}
+    {item.snippet && <p className="gmail-review-snippet">{item.snippet}</p>}
+    {item.error && <p role="alert" className="gmail-review-error">{item.error}</p>}
+    <fieldset disabled={disabled || Boolean(item.error)} className="gmail-review-fields">
+      <legend className="pipeline-sr-only">Resolve {item.subject}</legend>
+      <div className="gmail-review-choices">
+        <button type="button" aria-pressed={mode === 'link'} onClick={() => setMode('link')}>Link existing</button>
+        <button type="button" aria-pressed={mode === 'create'} onClick={() => setMode('create')}>Create application</button>
+      </div>
+      {mode === 'link' ? <label>Matching application<select value={applicationId} onChange={event => setApplicationId(event.target.value)}>
+        <option value="">Choose an application</option>{applications.map(app => <option key={app.id} value={app.id}>{app.companyName} · {app.roleTitle}</option>)}
+      </select></label> : <div className="gmail-review-create">
+        <label>Company<input value={companyName} maxLength={200} onChange={event => setCompanyName(event.target.value)} /></label>
+        <label>Role<input value={roleTitle} maxLength={200} onChange={event => setRoleTitle(event.target.value)} /></label>
+        <label>Original applied date<input type="date" value={appliedDate} max={dateLimit} onChange={event => setAppliedDate(event.target.value)} /></label>
+        <p className="gmail-review-date">Confirm when you applied. The received date above is the email date.</p>
+      </div>}
+      <p className="gmail-review-explanation">Confirming applies the detected status when it is newer than the last stage change. Deleted applications stay protected.</p>
+      <button className="gmail-review-confirm" type="button" disabled={disabled || (mode === 'link' ? !applicationId : !companyName.trim() || !roleTitle.trim() || !appliedDate)}
+        onClick={() => { void onAction(item.id, mode === 'link' ? { action: 'link', applicationId } : { action: 'create', companyName: companyName.trim(), roleTitle: roleTitle.trim(), appliedDate }); }}>Confirm {mode === 'link' ? 'link' : 'application'}</button>
+    </fieldset>
+    <button type="button" className="gmail-review-ignore" disabled={disabled} onClick={() => { void onAction(item.id, { action: 'ignore' }); }}>Ignore this email</button>
+  </article>;
+}
+
+export function GmailReviewPanel({ applications, onClose, onResolved }: { applications: Application[]; onClose: () => void; onResolved: () => void }) {
+  const [page, setPage] = useState<GmailReviewPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const submitting = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const close = useCallback(() => { if (!busy) onClose(); }, [busy, onClose]);
+  const dialog = useDialogFocus(true, close, !busy);
+  useEffect(() => {
+    let active = true; setLoading(true); setError(null);
+    void gmailReviewApi.list(offset, revision > 0).then(data => {
+      if (!active) return;
+      if (offset && !data.items.length) { setOffset(Math.max(0, offset - 10)); return; }
+      setPage(data);
+    }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'Unable to load Gmail review.'); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [offset, revision]);
+  const resolve = async (id: string, action: GmailReviewAction) => {
+    if (submitting.current) return; submitting.current = true; setBusy(true); setError(null); setNotice(null);
+    try { const result = await gmailReviewApi.resolve(id, action); if (!alive.current) return; setNotice(result.message); setPage(null); onResolved(); setRevision(value => value + 1); }
+    catch (reason) { if (alive.current) setError(reason instanceof Error ? reason.message : 'Unable to review this email.'); }
+    finally { submitting.current = false; if (alive.current) setBusy(false); }
+  };
+  return <div className="gmail-review-overlay" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
+    <div ref={dialog} className="gmail-review-panel" role="dialog" aria-modal="true" aria-labelledby="gmail-review-title" aria-busy={busy || loading} tabIndex={-1}>
+      <header className="gmail-review-header"><div><h2 id="gmail-review-title">Review Gmail emails</h2><p>Link status updates to the right application.</p></div><button type="button" aria-label="Close Gmail review" disabled={busy} onClick={close}><X size={20} /></button></header>
+      <div className="gmail-review-body">
+        <p className="gmail-review-explanation">Email previews stay in this browser’s memory for up to five minutes. Unresolved message IDs expire after 90 days. Ignoring an email does not delete it from Gmail.</p>
+        {notice && <p role="status" className="gmail-review-notice">{notice}</p>}
+        {error && <div role="alert" className="gmail-review-error"><p>{error}</p><button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}>Retry review</button></div>}
+        {loading ? <p role="status"><RefreshCw size={16} /> Loading email previews…</p> : page && <>
+          <p className="gmail-review-date">{page.total ? `${page.total} email(s) need review` : 'No emails need review.'}</p>
+          {page.items.map(item => <EmailReview key={item.id} item={item} applications={applications} disabled={busy} onAction={resolve} />)}
+          <nav className="gmail-review-pagination" aria-label="Review pages"><button type="button" disabled={busy || !offset} onClick={() => setOffset(Math.max(0, offset - 10))}>Previous</button><button type="button" disabled={busy || !page.hasMore} onClick={() => setOffset(offset + 10)}>Next</button></nav>
+        </>}
+      </div>
+    </div>
+  </div>;
+}

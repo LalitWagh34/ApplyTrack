@@ -7,7 +7,7 @@ test('profile reads and saves retain Gmail watch and notification state without 
     id: 'account-a', email: 'a@example.test', fullName: 'Test User', avatarUrl: null,
     googleId: 'google-account', githubId: null, encryptedGoogleToken: 'encrypted-fixture' as string | null,
     googleWatchExpiry: new Date('2030-01-01T00:00:00Z'),
-    preferences: { notificationsEnabled: false, targetRole: 'Engineer' }
+    preferences: { notificationsEnabled: false, targetRole: 'Engineer', gmailRetrieval: { unmatchedIds: ['private-message-id'], reviewResolutions: [{ id: 'ignored-message', action: 'ignore' }] } }
   };
   const store = { user: {
       findUnique: async () => row,
@@ -51,6 +51,9 @@ test('profile reads and saves retain Gmail watch and notification state without 
   }
   assert.equal(read?.preferences.notificationsEnabled, false);
   assert.equal(saved.preferences.notificationsEnabled, true);
+  assert.equal('gmailRetrieval' in saved.preferences, false);
+  assert.deepEqual(row.preferences.gmailRetrieval.unmatchedIds, ['private-message-id']);
+  assert.equal(row.preferences.gmailRetrieval.reviewResolutions[0]?.id, 'ignored-message');
   row.encryptedGoogleToken = null;
   assert.equal((await profileService.getProfile(row.id))?.hasGoogleLinked, false);
   assert.equal((await profileService.updateProfile(row.id, {})).hasGoogleLinked, false);

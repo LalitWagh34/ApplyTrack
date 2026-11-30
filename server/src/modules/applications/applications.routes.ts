@@ -4,6 +4,7 @@
  */
 import { FastifyInstance } from 'fastify';
 import { applicationsController } from './applications.controller.js';
+import { gmailReviewController } from './gmail-review.controller.js';
 import {
   createApplicationSchema,
   updateStatusSchema,
@@ -16,6 +17,8 @@ import {
 export async function applicationRoutes(fastify: FastifyInstance): Promise<void> {
   // All application endpoints require valid JWT authentication
   fastify.addHook('preHandler', fastify.authenticate);
+  fastify.get('/gmail-review', gmailReviewController.list);
+  fastify.post('/gmail-review/:messageId', gmailReviewController.resolve);
 
   // List applications (with filter/search query support)
   fastify.get('/', { schema: filterApplicationsSchema }, applicationsController.list.bind(applicationsController));

@@ -4,13 +4,14 @@ import { Check, CircleAlert, RefreshCw, X } from 'lucide-react';
 export interface GmailSyncFeedbackState {
   kind: 'progress' | 'busy' | 'success' | 'error' | 'partial' | 'review';
   message: string;
+  needsReview?: boolean;
 }
 
-export function GmailSyncFeedback({ feedback, onDismiss, onSettings, onAddApplication }: {
+export function GmailSyncFeedback({ feedback, onDismiss, onSettings, onReview }: {
   feedback: GmailSyncFeedbackState;
   onDismiss: () => void;
   onSettings: () => void;
-  onAddApplication?: () => void;
+  onReview?: () => void;
 }) {
   const [leaving, setLeaving] = useState(false);
   const { kind, message } = feedback;
@@ -40,7 +41,7 @@ export function GmailSyncFeedback({ feedback, onDismiss, onSettings, onAddApplic
       <strong>{title}</strong>
       <p>{message}</p>
       {kind === 'error' && <button type="button" className="gmail-feedback-settings" onClick={() => { onDismiss(); onSettings(); }}>View Gmail settings</button>}
-      {kind === 'review' && onAddApplication && <button type="button" className="gmail-feedback-settings" onClick={() => { onDismiss(); onAddApplication(); }}>Add missing application</button>}
+      {(kind === 'review' || feedback.needsReview) && onReview && <button type="button" className="gmail-feedback-settings" onClick={() => { onDismiss(); onReview(); }}>Review emails</button>}
     </div>
     <button type="button" className="gmail-feedback-dismiss" aria-label="Dismiss Gmail sync notification" onClick={() => setLeaving(true)}><X size={15} /></button>
     {moving && <span className="gmail-feedback-track" aria-hidden="true"><span /></span>}

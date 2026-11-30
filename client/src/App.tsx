@@ -8,6 +8,8 @@ import { ThemeProvider } from './context/ThemeContext.js';
 import { Sidebar, ActiveNavView } from './components/Sidebar.js';
 import { Navbar } from './components/Navbar.js';
 import { GmailSyncFeedback, GmailSyncFeedbackState } from './components/GmailSyncFeedback.js';
+import { GmailReviewPanel } from './features/applications/components/GmailReviewPanel.js';
+import { gmailReviewApi } from './features/applications/sync/gmailReviewApi.js';
 import { MobileBottomNav } from './components/MobileBottomNav.js';
 import { WorkspaceLoading, WorkspaceLoadError } from './components/ui/WorkspaceLoading.js';
 import { SavedJobsPage } from './features/saved-jobs/SavedJobsPage.js';
@@ -90,6 +92,8 @@ export function AppContent() {
   const [gmailSyncError, setGmailSyncError] = useState<string | null>(null);
   const [gmailSyncFeedback, setGmailSyncFeedback] = useState<GmailSyncFeedbackState | null>(null);
   const dismissSyncFeedback = useCallback(() => setGmailSyncFeedback(null), []);
+  const [gmailReviewOwner, setGmailReviewOwner] = useState<string | null>(null);
+  useEffect(() => { setGmailReviewOwner(null); gmailReviewApi.clearCache(); return () => gmailReviewApi.clearCache(); }, [user?.id]);
   const [accountDeletedMessage, setAccountDeletedMessage] = useState<string | null>(null);
   const [gmailWatchWarning, setGmailWatchWarning] = useState<string | null>(null);
   const [authExchanging, setAuthExchanging] = useState(returningFromLogin);
@@ -298,9 +302,9 @@ export function AppContent() {
       if (!result.skipped) {
         await fetchData();
         if (applicationsCache.isSameSession(session)) window.dispatchEvent(new Event('applytrack-applications-changed'));
-        if (applicationsCache.isSameSession(session)) setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : result.needsReview ? 'review' : 'success', message: result.message });
+        if (applicationsCache.isSameSession(session)) setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : result.needsReview ? 'review' : 'success', message: result.message, needsReview: result.needsReview });
       } else if (trigger === 'manual') {
-        setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : result.needsReview ? 'review' : 'success', message: result.message });
+        setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : result.needsReview ? 'review' : 'success', message: result.message, needsReview: result.needsReview });
       }
     } catch (error: unknown) {
       if (!applicationsCache.isSameSession(session)) return;
@@ -567,11 +571,15 @@ export function AppContent() {
     />
   );
 
-  const syncFeedback = user && gmailSyncFeedback ? (
+  const syncFeedback = <>
+    {user && gmailSyncFeedback ? (
     <GmailSyncFeedback key={`${user.id}:${gmailSyncFeedback.kind}:${gmailSyncFeedback.message}`}
       feedback={gmailSyncFeedback} onDismiss={dismissSyncFeedback} onSettings={openProfile}
-      onAddApplication={() => { closeProfilePage(); setShareInitialData(null); setIsNewModalOpen(true); }} />
-  ) : null;
+      onReview={() => setGmailReviewOwner(user.id)} />
+    ) : null}
+    {user && gmailReviewOwner === user.id && !user.accountDeletionPending && <GmailReviewPanel key={user.id} applications={applicationOwner.current === user.id ? applications : []}
+      onClose={() => setGmailReviewOwner(null)} onResolved={() => { setGmailSyncFeedback(null); void fetchData(); window.dispatchEvent(new Event('applytrack-applications-changed')); }} />}
+  </>;
   const showWorkspaceLoading = authExchanging || (workspaceLoading && Boolean(localStorage.getItem('applytrack_token')));
 
   if (isProfilePage || user?.accountDeletionPending) {

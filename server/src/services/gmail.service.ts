@@ -8,14 +8,15 @@ import { createHash } from 'node:crypto';
 import { nextFollowUpDate } from './followup-cadence.js';
 import { prisma, Prisma, ApplicationStatus } from '@applytrack/database';
 import { gmailEventId, emailAddress, applicationAcknowledgement, transactionalEmail, emailStage, recruitmentMessage, roleMentioned, explicitApplicationRole, roleConflictsWithEmail } from './gmail-rules.js';
-import { retrievalState, gmailRetrievalSchema, GmailRetrievalState } from './gmail-retrieval-state.js';
+import { retrievalState, gmailRetrievalSchema, GmailRetrievalState, pruneGmailReview } from './gmail-retrieval-state.js';
+import { classifyGmailFailure, gmailFailure, type GmailFailure, type GmailFailureCategory } from './gmail-diagnostics.js';
 import { env } from '../config/env.js';
 import { cryptoService } from './crypto.service.js';
 import { shouldInitializeGoogleHistoryCursor } from './gmail-watch.utils.js';
 import { isGmailHistoryExpired, isUniqueConstraintViolation } from './gmail-consistency.utils.js';
 import { withGmailDbSlot } from './gmail-db.service.js';
 import { wasGmailApplicationDismissed } from './gmail-dismissal.js';
-export interface MailboxSyncResult { syncedCount: number; scannedCount: number; failedCount: number; partial: boolean; hasMore: boolean; needsReview: boolean; unmatchedCount: number; message: string }
+export interface MailboxSyncResult { syncedCount: number; scannedCount: number; failedCount: number; partial: boolean; hasMore: boolean; needsReview: boolean; unmatchedCount: number; failures: GmailFailure[]; message: string }
 export class GmailRetrievalError extends Error { constructor(message: string, public readonly statusCode: number) { super(message); } }
 function isGmailAuthorizationError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -312,6 +313,21 @@ export class GmailService {
   /**
    * Infers company name from recipient email address or subject
    */
+  public async fetchReviewMetadata(userId: string, ids: string[]): Promise<Array<{ id: string; meta: ExtractedEmailMetadata | null; error: string | null }>> {
+    if (ids.length > 10) throw new GmailRetrievalError('Review at most ten emails at a time.', 400);
+    const gmail = await this.getAuthenticatedGmailClient(userId);
+    const results: Array<{ id: string; meta: ExtractedEmailMetadata | null; error: string | null }> = [];
+    for (let offset = 0; offset < ids.length; offset += 3) {
+      results.push(...await Promise.all(ids.slice(offset, offset + 3).map(async id => {
+        try { return { id, meta: await this.fetchMessageMetadata(userId, id, gmail), error: null }; }
+        catch (error) {
+          return { id, meta: null, error: isGmailHistoryExpired(error) ? 'This email is no longer available in Gmail. You can ignore it.' : gmailFailure(classifyGmailFailure(error, 'gmail')).message };
+        }
+      })));
+    }
+    return results;
+  }
+
   private inferCompanyFromRecipient(to: string, subject: string): { companyName: string; companyDomain?: string } {
     const emailMatch = to.match(/<([^>]+)>/) || [null, to];
     const email = emailMatch[1] ? emailMatch[1].trim() : to.trim();
@@ -678,12 +694,17 @@ export class GmailService {
     if (meta.bulk || !detected && !acknowledgement && (meta.automated || !recruitmentMessage(meta.subject, meta.snippet))) {
       return { updated: false, stageChanged: false, handled: true };
     }
-    return withGmailDbSlot(() => prisma.$transaction(async transaction => {
+    return withGmailDbSlot(() => prisma.$transaction(transaction => this.applyReviewedStatus(transaction, userId, app.id, meta)));
+  }
+
+  public async applyReviewedStatus(transaction: Prisma.TransactionClient, userId: string, applicationId: string, meta: ExtractedEmailMetadata): Promise<{ updated: boolean; stageChanged: boolean; handled?: boolean }> {
+    const detected = this.classifyEmailStage(meta.subject, meta.snippet);
+    const acknowledgement = applicationAcknowledgement(meta.subject, meta.snippet);
       const owner = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR SHARE`;
       if (!owner.length) throw new Error('This account is unavailable.');
-      const locked = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Application" WHERE "id" = ${app.id} AND "userId" = ${userId} AND "isArchived" = false FOR UPDATE`;
+      const locked = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Application" WHERE "id" = ${applicationId} AND "userId" = ${userId} AND "isArchived" = false FOR UPDATE`;
       if (!locked.length) return { updated: false, stageChanged: false, handled: true };
-      const fresh = await transaction.application.findFirst({ where: { id: app.id, userId, isArchived: false } });
+      const fresh = await transaction.application.findFirst({ where: { id: applicationId, userId, isArchived: false } });
       if (!fresh) return { updated: false, stageChanged: false, handled: true };
       const eventId = gmailEventId(userId, meta.messageId);
       if (await transaction.timelineEvent.findUnique({ where: { id: eventId }, select: { id: true } })) return { updated: false, stageChanged: false, handled: true };
@@ -718,7 +739,7 @@ export class GmailService {
         metadata: { source: 'gmail', ...(advance && detected ? { previousStage: fresh.status, newStage: detected } : {}) }
       } });
       return { updated: true, stageChanged: advance, handled: true };
-    }));
+
   }
 
   /**
@@ -735,6 +756,7 @@ export class GmailService {
     applications?: PreparedApplication[],
     archivedThreads?: Set<string>
   ): Promise<{ created: boolean; updated: boolean; unmatchedStage?: boolean }> {
+    if (retrievalState(user.preferences)?.reviewResolutions?.some(item => item.id === meta.messageId)) return { created: false, updated: false };
     if (meta.bulk || meta.labels.some(label => label === 'SPAM' || label === 'TRASH') || this.isTransactionalOrSpam(meta.from, meta.subject)) return { created: false, updated: false };
     if (archivedThreads?.has(meta.threadId)) return { created: false, updated: false };
     if (!archivedThreads && await withGmailDbSlot(() => prisma.application.findFirst({ where: { userId: user.id, gmailThreadId: meta.threadId, isArchived: true }, select: { id: true } }))) return { created: false, updated: false };
@@ -797,6 +819,7 @@ export class GmailService {
     const gmail = await this.getAuthenticatedGmailClient(userId);
     let state = retrievalState(user.preferences);
     const save = async () => {
+      if (state) state = pruneGmailReview(state);
       gmailRetrievalSchema.parse(state);
       const stored = await withGmailDbSlot(() => prisma.$executeRaw`
         UPDATE "User" SET "preferences" = jsonb_set(COALESCE("preferences", '{}'::jsonb), '{gmailRetrieval}', ${JSON.stringify(state)}::jsonb, true)
@@ -809,6 +832,7 @@ export class GmailService {
       return { cursor: String(profile.data.historyId), cutoff: new Date(Date.now() - 45 * 86_400_000).toISOString(), classificationVersion: 2, snapshotPages: 0, snapshotComplete: false };
     };
     if (!state) { state = await initialize(); await save(); }
+    state = pruneGmailReview(state); await save();
     const recheckOlderClassification = state.classificationVersion !== 2;
     const rows = await withGmailDbSlot(() => prisma.application.findMany({
       where: { userId }, select: { id: true, companyName: true, companyDomain: true, roleTitle: true, status: true, gmailThreadId: true, isArchived: true }
@@ -817,9 +841,12 @@ export class GmailService {
     const applicationRevision = () => createHash('sha256').update(JSON.stringify(applications.map(app => [app.id, app.companyName, app.roleTitle, app.gmailThreadId]).sort((left, right) => String(left[0]).localeCompare(String(right[0]))))).digest('hex');
     const archived = new Set(rows.filter(app => app.isArchived && app.gmailThreadId).map(app => app.gmailThreadId as string));
     let syncedCount = 0, scannedCount = 0, failedCount = 0;
+    const failureCounts = new Map<GmailFailureCategory, number>();
+    const recordFailure = (category: GmailFailureCategory) => failureCounts.set(category, (failureCounts.get(category) || 0) + 1);
     let initialScanFinished = false;
     const processIds = async (messageIds: string[]): Promise<string[]> => {
-      const batch = messageIds.slice(0, 100);
+      const resolved = new Set((state!.reviewResolutions || []).map(item => item.id));
+      const batch = messageIds.slice(0, 100).filter(id => !resolved.has(id));
       const remaining = messageIds.slice(100);
       const metadata: ExtractedEmailMetadata[] = [];
       const failed: string[] = [];
@@ -828,7 +855,7 @@ export class GmailService {
           try { const meta = await this.fetchMessageMetadata(userId, id, gmail); if (meta) metadata.push(meta); }
           catch (error) {
             if (isGmailAuthorizationError(error)) throw new GmailRetrievalError('Gmail permission expired. Reconnect Gmail and try again.', 401);
-            if (!isGmailHistoryExpired(error)) failed.push(id);
+            if (!isGmailHistoryExpired(error)) { failed.push(id); recordFailure(classifyGmailFailure(error, 'gmail')); }
             else if (state!.unmatchedIds) state!.unmatchedIds = state!.unmatchedIds.filter(saved => saved !== id);
           }
         }));
@@ -841,18 +868,19 @@ export class GmailService {
           if (outcome.created || outcome.updated) syncedCount++;
           if (outcome.unmatchedStage && !state!.snapshotComplete) {
             const deferred = new Set(state!.deferredIds || []);
-            if (deferred.size >= 500 && !deferred.has(meta.messageId)) { failed.push(meta.messageId); continue; }
+            if (deferred.size >= 500 && !deferred.has(meta.messageId)) { failed.push(meta.messageId); recordFailure('review_capacity'); continue; }
             deferred.add(meta.messageId); state!.deferredIds = [...deferred];
           } else if (outcome.unmatchedStage) {
             const unmatched = new Set(state!.unmatchedIds || []);
-            if (unmatched.size >= 500 && !unmatched.has(meta.messageId)) { failed.push(meta.messageId); continue; }
+            if (unmatched.size >= 500 && !unmatched.has(meta.messageId)) { failed.push(meta.messageId); recordFailure('review_capacity'); continue; }
             if (!unmatched.size) state!.unmatchedRetryKey = applicationRevision();
             unmatched.add(meta.messageId); state!.unmatchedIds = [...unmatched];
+            state!.unmatchedSeenAt = { ...state!.unmatchedSeenAt, [meta.messageId]: state!.unmatchedSeenAt?.[meta.messageId] || new Date().toISOString() };
           } else if (state!.unmatchedIds?.includes(meta.messageId)) {
             state!.unmatchedIds = state!.unmatchedIds.filter(id => id !== meta.messageId);
           }
         }
-        catch { failed.push(meta.messageId); }
+        catch (error) { failed.push(meta.messageId); recordFailure(classifyGmailFailure(error, 'processing')); }
       }
       scannedCount += batch.length; failedCount += failed.length;
       return [...new Set([...failed, ...remaining])];
@@ -872,16 +900,18 @@ export class GmailService {
         state!.historyPageToken = pending.nextPageToken;
         if (!pending.nextPageToken && pending.nextCursor) state!.cursor = pending.nextCursor;
       }
-      delete state!.pending; await save(); return true;
+      delete state!.pending; state = pruneGmailReview(state!); await save(); return true;
     };
     const result = (): MailboxSyncResult => {
       const hasMore = !state!.snapshotComplete || Boolean(state!.pending || state!.historyPageToken || state!.deferredIds?.length || state!.unmatchedRetryIds?.length);
       const unmatchedCount = state!.unmatchedIds?.length || 0;
-      const reviewMessage = unmatchedCount ? ` ${unmatchedCount} status email(s) could not be linked. Check Gmail, add the missing application with its original applied date, then Sync again. These emails are saved for matching.` : '';
-      return { syncedCount, scannedCount, failedCount, partial: failedCount > 0, hasMore, unmatchedCount, needsReview: unmatchedCount > 0,
+      const failures = [...failureCounts].map(([category, count]) => gmailFailure(category, count));
+      if (failures.length) console.warn(JSON.stringify({ event: 'gmail_sync_partial', failures: failures.map(({ category, count }) => ({ category, count })) }));
+      const reviewMessage = unmatchedCount ? ` ${unmatchedCount} status email(s) need matching. Open Review emails to link, create or ignore them. Unresolved emails are retained for 90 days.` : '';
+      return { syncedCount, scannedCount, failedCount, partial: failedCount > 0, hasMore, unmatchedCount, needsReview: unmatchedCount > 0, failures,
         message: (failedCount ? `Updated ${syncedCount} application(s); ${failedCount} message(s) could not be processed. Sync again to retry.`
           : hasMore ? `Checked ${scannedCount} message(s), updated ${syncedCount} application(s). More mail remains; Sync again to continue.`
-            : `Gmail check completed. Updated ${syncedCount} application(s).${initialScanFinished ? ' Initial import checked up to 500 messages and only imported applications from the last 45 days.' : ''}`) + reviewMessage };
+            : `Gmail check completed. Updated ${syncedCount} application(s).${initialScanFinished ? ' Initial import checked up to 500 messages and only imported applications from the last 45 days.' : ''}`) + (failures.length ? ' ' + failures.map(item => `${item.count}: ${item.message}`).join(' ') : '') + reviewMessage };
     };
     let retriedUnmatched = false;
     const retryUnmatched = async () => {
@@ -923,7 +953,7 @@ export class GmailService {
       await save(); await processPending();
     } catch (error) {
       if (isGmailHistoryExpired(error)) {
-        const retained = { unmatchedIds: state.unmatchedIds, unmatchedRetryIds: state.unmatchedRetryIds, unmatchedRetryKey: state.unmatchedRetryKey };
+        const retained = { unmatchedIds: state.unmatchedIds, unmatchedSeenAt: state.unmatchedSeenAt, reviewResolutions: state.reviewResolutions, unmatchedRetryIds: state.unmatchedRetryIds, unmatchedRetryKey: state.unmatchedRetryKey };
         state = { ...await initialize(), ...retained }; await save();
         return { ...result(), hasMore: true, message: 'Gmail history expired. Recovery is ready; Sync again to continue the bounded import.' };
       }
