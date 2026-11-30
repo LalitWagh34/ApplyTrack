@@ -17,8 +17,9 @@ export function transactionalEmail(from: string, subject: string): boolean {
 }
 export function emailStage(subject: string, snippet: string): ApplicationStatus | null {
   const text = `${subject} ${snippet}`;
+  if (nonRecruitmentContent(subject, snippet)) return null;
   if (/\b(?:offer letter|job offer|offer of employment|formal (?:job |employment )?offer|pleased to offer you (?:the |a |an )?(?:position|role|employment))\b/i.test(text)) return ApplicationStatus.OFFER;
-  if (/\b(?:not (?:be )?(?:moving|proceeding) forward|will not be proceeding with your application|not to (?:progress|proceed) with your application|not be taking your application further|pursu(?:e|ing) other (?:candidates|applicants)|regret to inform|position has been filled|application (?:was |has been )?(?:rejected|unsuccessful)|decided to move forward with other)\b/i.test(text)) return ApplicationStatus.REJECTED;
+  if (/\b(?:not (?:be )?(?:moving|proceeding) forward|unable to (?:move|proceed|go) forward with your (?:application|candidacy)|will not be proceeding with your application|not to (?:progress|proceed) with your application|not be taking your application further|pursu(?:e|ing) other (?:candidates|applicants)|regret to inform|position has been filled|application (?:was |has been )?(?:rejected|unsuccessful)|decided to move forward with other)\b/i.test(text)) return ApplicationStatus.REJECTED;
   if (applicationAcknowledgement(subject, snippet)) {
     const directInvitation = /\b(?:interview invitation|invitation (?:to|for) (?:an? |your )?interview|(?:schedule|reschedule|confirm)(?:d|ing)? (?:your |an? |the )?interview|your interview (?:is|has been)|assessment invitation|complete (?:the |your )?assessment|your (?:coding|online) test (?:link|is))\b/i;
     // Acknowledgements often describe a possible future hiring process.
@@ -28,6 +29,15 @@ export function emailStage(subject: string, snippet: string): ApplicationStatus 
   if (/\b(?:online assessment|assessment invitation|complete (?:the |your )?assessment|coding (?:test|challenge)|technical assessment|take.home|hackerrank|codility|codesignal|test link|online test|screening test|hiring challenge)\b/i.test(text)) return ApplicationStatus.OA_TEST;
   if (/\b(?:interview|technical round|coding round|managerial round|discussion round|schedule a (?:call|chat)|phone screen|face.to.face)\b/i.test(text)) return ApplicationStatus.INTERVIEW;
   return null;
+}
+export function nonRecruitmentContent(subject: string, snippet: string): boolean {
+  const text = `${subject} ${snippet}`;
+  const promotion = /\b(?:weekly contest|biweekly contest|monthly contest|programming contest|coding contest|contest (?:reminder|starts|registration|results)|weekly (?:coding )?challenge|leaderboard|masterclass|webinar|bootcamp|interview prep(?:aration)?|interview practice|certification (?:test|exam)|scholarship test|(?:enroll|enrol|register|discount|sale|free).{0,40}(?:course|training|class))\b/i.test(text);
+  const hiringContext = /\b(?:your candidacy|your (?:job |employment )?application (?:for|to|with)|(?:application|applied) for .{0,100}(?:position|role)|(?:position|role) (?:at|with) |recruitment process|hiring process|hiring (?:contest|challenge|competition))\b/i.test(text);
+  const namedRole = explicitApplicationRole(subject, snippet) || '';
+  const specificApplication = /\b(?:engineer|developer|designer|analyst|manager|intern|scientist|consultant|specialist|architect|researcher|officer|sde|sre|qa)\b/i.test(namedRole)
+    && /\b(?:application|applied|applying|candidacy|recruitment|hiring)\b/i.test(text);
+  return promotion && !hiringContext && !specificApplication;
 }
 export function recruitmentMessage(subject: string, snippet: string): boolean {
   return /\b(?:application|recruit(?:er|ing|ment)?|hiring|candidate|availability|next steps|interview|assessment|resume|portfolio)\b/i.test(`${subject} ${snippet}`);

@@ -547,7 +547,16 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1
 .gmail-review-error { color: var(--stage-rejected); font-size: .85rem; line-height: 1.6; }
 .gmail-review-notice { border-left: 3px solid var(--accent); padding: 10px 12px; font-size: .85rem; line-height: 1.6; }
 .gmail-review-pagination { justify-content: space-between; }
-@media (max-width: 640px) { .gmail-review-overlay { padding: 0; } .gmail-review-panel { width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; } .gmail-review-header { padding: max(18px, env(safe-area-inset-top)) 16px 16px; } .gmail-review-body { padding: 12px 12px max(20px, env(safe-area-inset-bottom)); } .gmail-review-card { padding: 14px; } }
+@media (max-width: 768px) {
+  .gmail-review-overlay { padding: 0; align-items: flex-end; animation: gmail-review-backdrop-enter 180ms ease-out both; }
+  .gmail-review-panel { width: 100%; height: 90dvh; max-height: calc(100dvh - max(12px, env(safe-area-inset-top))); border-radius: 24px 24px 0 0; border-bottom: 0; animation: gmail-review-sheet-enter 280ms cubic-bezier(.16, 1, .3, 1) both; }
+  .gmail-review-header { padding: 22px 16px 16px; flex-shrink: 0; }
+  .gmail-review-body { padding: 12px 12px max(20px, env(safe-area-inset-bottom)); }
+  .gmail-review-card { padding: 14px; }
+}
+@keyframes gmail-review-sheet-enter { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes gmail-review-backdrop-enter { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .gmail-review-overlay, .gmail-review-panel { animation: none; } }
 .gmail-feedback--leaving { animation: gmail-feedback-exit 220ms ease-in both; }
 .gmail-feedback-icon { position: relative; flex: 0 0 38px; height: 38px; display: grid; place-items: center; color: var(--feedback-color); border-radius: 13px; background: var(--bg-subtle); }
 .gmail-feedback--progress .gmail-feedback-icon svg, .gmail-feedback--busy .gmail-feedback-icon svg { animation: gmail-feedback-spin 1.8s linear infinite; }

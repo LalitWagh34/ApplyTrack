@@ -4,16 +4,17 @@ import { gmailService, type ExtractedEmailMetadata, GmailRetrievalError } from '
 import { retrievalState, pruneGmailReview, gmailRetrievalSchema, GMAIL_REVIEW_RETENTION_MS } from './gmail-retrieval-state.js';
 import { cryptoService } from './crypto.service.js';
 import { withGmailDbSlot, createGmailDatabaseLimiter } from './gmail-db.service.js';
-import { gmailEventId, explicitApplicationRole, roleConflictsWithEmail, emailAddress } from './gmail-rules.js';
+import { gmailEventId, explicitApplicationRole, roleConflictsWithEmail, emailAddress, nonRecruitmentContent } from './gmail-rules.js';
 import { wasGmailApplicationDismissed } from './gmail-dismissal.js';
 import { nextFollowUpDate } from './followup-cadence.js';
 
 const idSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/);
+const confirmedStageSchema = z.enum(['APPLIED', 'OA_TEST', 'INTERVIEW', 'OFFER', 'REJECTED']).optional();
 export const gmailReviewActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('ignore') }).strict(),
-  z.object({ action: z.literal('link'), applicationId: z.string().uuid() }).strict(),
+  z.object({ action: z.literal('link'), applicationId: z.string().uuid(), confirmedStage: confirmedStageSchema }).strict(),
   z.object({ action: z.literal('create'), companyName: z.string().trim().min(1).max(200), roleTitle: z.string().trim().min(1).max(200),
-    appliedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value, 'Enter a valid applied date.') }).strict()
+    appliedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value, 'Enter a valid applied date.'), confirmedStage: confirmedStageSchema }).strict()
 ]);
 type ReviewAction = z.infer<typeof gmailReviewActionSchema>;
 const withReviewReadSlot = createGmailDatabaseLimiter(2);
@@ -69,7 +70,9 @@ export class GmailReviewService {
     const prepared = apps.map(app => ({ ...app, decryptedCompanyName: cryptoService.safeDecrypt(app.companyName) || app.companyName }));
     const fetched = ids.length ? await withReviewReadSlot(() => gmailService.fetchReviewMetadata(userId, ids)) : [];
     const items: GmailReviewItem[] = [];
+    const noise: string[] = [];
     for (const { id, meta, error } of fetched) {
+      if (meta && nonRecruitmentContent(meta.subject, meta.snippet)) { noise.push(id); continue; }
       const parsed = meta ? suggestedIdentity(meta) : null;
       const suggested = meta ? await gmailService.findMatchingApplication(userId, meta, prepared) : null;
       items.push({ id, subject: meta?.subject.slice(0, 500) || 'Email unavailable', from: meta?.from.slice(0, 300) || '', snippet: meta?.snippet.slice(0, 1000) || '',
@@ -77,7 +80,26 @@ export class GmailReviewService {
         detectedStage: meta ? gmailService.classifyEmailStage(meta.subject, meta.snippet) : null,
         companyName: parsed?.companyName || '', roleTitle: parsed?.roleTitle || '', suggestedApplicationId: suggested?.id || null, error });
     }
-    return { items, total: state.unmatchedIds?.length || 0, offset, hasMore: offset + ids.length < (state.unmatchedIds?.length || 0) };
+    const total = noise.length ? await this.discardNoise(userId, noise) : state.unmatchedIds?.length || 0;
+    return { items, total, offset, hasMore: offset + items.length < total };
+  }
+
+  private async discardNoise(userId: string, ids: string[]): Promise<number> {
+    return withGmailDbSlot(() => prisma.$transaction(async transaction => {
+      const owners = await transaction.$queryRaw<Array<{ id: string; gmailSyncLeaseUntil: Date | null }>>`SELECT "id", "gmailSyncLeaseUntil" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR UPDATE`;
+      if (!owners.length) throw new GmailReviewError('This account is unavailable.', 404);
+      if (owners[0].gmailSyncLeaseUntil && owners[0].gmailSyncLeaseUntil.getTime() > Date.now()) throw new GmailReviewError('Gmail sync is running. Refresh review once it finishes.', 409);
+      const user = await transaction.user.findUnique({ where: { id: userId }, select: { preferences: true } });
+      const state = retrievalState(user?.preferences); if (!state) return 0;
+      const excluded = new Set(ids);
+      state.unmatchedIds = state.unmatchedIds?.filter(id => !excluded.has(id));
+      state.unmatchedRetryIds = state.unmatchedRetryIds?.filter(id => !excluded.has(id));
+      state.deferredIds = state.deferredIds?.filter(id => !excluded.has(id));
+      if (state.pending) state.pending.ids = state.pending.ids.filter(id => !excluded.has(id));
+      const cleaned = pruneGmailReview(state); gmailRetrievalSchema.parse(cleaned);
+      await transaction.$executeRaw`UPDATE "User" SET "preferences" = jsonb_set(COALESCE("preferences", '{}'::jsonb), '{gmailRetrieval}', ${JSON.stringify(cleaned)}::jsonb, true) WHERE "id" = ${userId}`;
+      return cleaned.unmatchedIds?.length || 0;
+    }));
   }
 
   async resolve(userId: string, messageId: string, input: unknown) {
@@ -99,6 +121,8 @@ export class GmailReviewService {
       if (!fetched?.meta) throw new GmailReviewError(fetched?.error || 'Unable to read this email from Gmail.', 502);
       meta = fetched.meta;
       if (meta.bulk || meta.labels.some(label => label === 'SPAM' || label === 'TRASH')) throw new GmailReviewError('This message cannot be imported. You can ignore it.');
+      if (nonRecruitmentContent(meta.subject, meta.snippet)) throw new GmailReviewError('This email describes a contest or promotional course, not an application update. Ignore it or refresh review.');
+      if (!action.confirmedStage && !gmailService.classifyEmailStage(meta.subject, meta.snippet)) throw new GmailReviewError('The email preview does not show a clear decision. Confirm its status after reading the email in Gmail.');
     }
     return withGmailDbSlot(() => prisma.$transaction(async transaction => {
       const owners = await transaction.$queryRaw<Array<{ id: string; gmailSyncLeaseUntil: Date | null }>>`SELECT "id", "gmailSyncLeaseUntil" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR UPDATE`;
@@ -154,8 +178,8 @@ export class GmailReviewService {
       }, select: { id: true } });
       applicationId = created.id;
     }
-    const stage = gmailService.classifyEmailStage(meta.subject, meta.snippet);
-    const applied = stage ? await gmailService.applyReviewedStatus(transaction, userId, applicationId, meta) : null;
+    const stage = action.confirmedStage || gmailService.classifyEmailStage(meta.subject, meta.snippet);
+    const applied = stage && stage !== 'APPLIED' ? await gmailService.applyReviewedStatus(transaction, userId, applicationId, meta, action.confirmedStage) : null;
     return { applicationId, stageApplied: Boolean(applied?.stageChanged) };
   }
 }

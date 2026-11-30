@@ -71,7 +71,7 @@ async function renderFixture(t) {
   const react = import.meta.resolve('react');
   const hooks = dataModule(`export * from '${react}'; export {default} from '${react}'; export const useEffect=()=>{}; export const useCallback=value=>value; export const useRef=value=>({current:value});
     export function useState(initial) { const h=globalThis.__reviewRender; const i=h.index++; if(h.values[i]===undefined) h.values[i]=initial; return [h.values[i],value=>{h.values[i]=typeof value==='function'?value(h.values[i]):value}]; }`);
-  const api = dataModule('export const gmailReviewApi={list:async()=>({items:[],total:0,offset:0,hasMore:false}),resolve:async()=>({message:"Resolved"})};');
+  const api = dataModule('export const GMAIL_REVIEW_STAGES=["APPLIED","OA_TEST","INTERVIEW","OFFER","REJECTED"]; export const isGmailConfirmedStage=value=>GMAIL_REVIEW_STAGES.includes(value); export const gmailReviewApi={list:async()=>({items:[],total:0,offset:0,hasMore:false}),resolve:async()=>({message:"Resolved"})};');
   const source = readFileSync(new URL('../src/features/applications/components/GmailReviewPanel.tsx', import.meta.url), 'utf8')
     .replace("from 'react'", `from '${hooks}'`).replace("from 'lucide-react'", `from '${import.meta.resolve('lucide-react')}'`)
     .replace("from '../../../hooks/useDialogFocus.js'", `from '${dataModule('export const useDialogFocus=()=>({current:null});')}'`)
@@ -92,11 +92,24 @@ test('review requires an explicit application date and sends the confirmed actio
   assert.equal(elements(tree).find(node => node.type === 'button' && text(node) === 'Confirm application').props.disabled, true);
   date.props.onChange({ target: { value: '2026-11-01' } }); tree = render();
   elements(tree).find(node => node.type === 'button' && text(node) === 'Confirm application').props.onClick();
-  assert.deepEqual(actions[0], { id: 'email-1', action: { action: 'create', companyName: 'Agoda', roleTitle: 'Intern', appliedDate: '2026-11-01' } });
+  assert.deepEqual(actions[0], { id: 'email-1', action: { action: 'create', companyName: 'Agoda', roleTitle: 'Intern', appliedDate: '2026-11-01', confirmedStage: 'REJECTED' } });
   props.item = { ...page.items[0], error: 'Email no longer available' }; tree = render();
   assert.equal(elements(tree).find(node => node.type === 'fieldset').props.disabled, true);
   elements(tree).find(node => node.type === 'button' && text(node) === 'Ignore this email').props.onClick();
   assert.deepEqual(actions[1], { id: 'email-1', action: { action: 'ignore' } });
+});
+
+test('an unclear preview cannot silently create an Applied card; user must select the email status', async t => {
+  const { EmailReview, state } = await renderFixture(t); const actions = [];
+  const props = { item: { ...page.items[0], detectedStage: null }, applications: [], disabled: false, onAction: async (_id, action) => { actions.push(action); } };
+  const render = () => { state.index = 0; return EmailReview(props); };
+  let tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Create application').props.onClick(); tree = render();
+  elements(tree).find(node => node.type === 'input' && node.props.type === 'date').props.onChange({ target: { value: '2026-11-01' } }); tree = render();
+  assert.equal(elements(tree).find(node => node.type === 'button' && text(node) === 'Confirm application').props.disabled, true);
+  const status = elements(tree).find(node => node.type === 'select'); assert.equal(status.props.value, '');
+  status.props.onChange({ target: { value: 'REJECTED' } }); tree = render();
+  const confirm = elements(tree).find(node => node.type === 'button' && text(node) === 'Confirm application'); assert.equal(confirm.props.disabled, false); confirm.props.onClick();
+  assert.equal(actions[0].confirmedStage, 'REJECTED');
 });
 
 test('review loading and errors are distinct from a successful empty result', async t => {

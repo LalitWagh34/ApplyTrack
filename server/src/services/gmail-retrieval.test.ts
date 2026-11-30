@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import Module from 'node:module';
 import test from 'node:test';
 import type { ExtractedEmailMetadata, PreparedApplication } from './gmail.service.js';
-import { gmailEventId, emailStage, transactionalEmail, applicationAcknowledgement } from './gmail-rules.js';
+import { gmailEventId, emailStage, transactionalEmail, applicationAcknowledgement, nonRecruitmentContent } from './gmail-rules.js';
 import { retrievalState, publicPreferences } from './gmail-retrieval-state.js';
 
 test('Gmail rules distinguish recruitment from bank names, rescheduling and acknowledgements', () => {
@@ -26,6 +26,17 @@ test('acknowledgements describing future interviews stay Applied; direct invitat
   assert.equal(emailStage('Application received', 'Please complete your assessment.'), 'OA_TEST');
   assert.equal(emailStage('Your application outcome', 'We have decided not to progress with your application.'), 'REJECTED');
   assert.equal(emailStage('Your application outcome', 'We will not be taking your application further.'), 'REJECTED');
+  assert.equal(emailStage('Regarding your Application to Agoda', 'It was great looking through your qualifications, however, we are sadly unable to move forward with your candidacy.'), 'REJECTED');
+});
+
+test('contests and interview courses are excluded while actual employer hiring messages remain eligible', () => {
+  assert.equal(emailStage('LeetCode Weekly Contest - coding challenge starts soon', 'Join our weekly contest and improve your skills.'), null);
+  assert.equal(emailStage('Free interview preparation masterclass', 'Register for our course and practice interview questions.'), null);
+  assert.equal(nonRecruitmentContent('Coding Ninjas interview preparation course', 'Enroll in our bootcamp today.'), true);
+  assert.equal(nonRecruitmentContent('Coding Ninjas application outcome', 'Your application for the Software Engineer position has been reviewed. We are unable to move forward with your candidacy. You may attend a free webinar.'), false);
+  assert.equal(emailStage('Coding Ninjas application outcome', 'Your application for the Software Engineer position has been reviewed. We are unable to move forward with your candidacy.'), 'REJECTED');
+  assert.equal(emailStage('Acme hiring challenge invitation', 'You are invited to complete your assessment as part of the hiring process.'), 'OA_TEST');
+  assert.equal(nonRecruitmentContent('Application for Software Engineer', 'I completed a bootcamp and would like to join your team.'), false);
 });
 
 test('bounded retrieval retries failures, resumes pages, checks archived mail and stops at 500 initial messages', async t => {

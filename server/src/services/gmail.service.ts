@@ -7,7 +7,7 @@ import { google, gmail_v1 } from 'googleapis';
 import { createHash } from 'node:crypto';
 import { nextFollowUpDate } from './followup-cadence.js';
 import { prisma, Prisma, ApplicationStatus } from '@applytrack/database';
-import { gmailEventId, emailAddress, applicationAcknowledgement, transactionalEmail, emailStage, recruitmentMessage, roleMentioned, explicitApplicationRole, roleConflictsWithEmail } from './gmail-rules.js';
+import { gmailEventId, emailAddress, applicationAcknowledgement, transactionalEmail, emailStage, recruitmentMessage, roleMentioned, explicitApplicationRole, roleConflictsWithEmail, nonRecruitmentContent } from './gmail-rules.js';
 import { retrievalState, gmailRetrievalSchema, GmailRetrievalState, pruneGmailReview } from './gmail-retrieval-state.js';
 import { classifyGmailFailure, gmailFailure, type GmailFailure, type GmailFailureCategory } from './gmail-diagnostics.js';
 import { env } from '../config/env.js';
@@ -697,8 +697,8 @@ export class GmailService {
     return withGmailDbSlot(() => prisma.$transaction(transaction => this.applyReviewedStatus(transaction, userId, app.id, meta)));
   }
 
-  public async applyReviewedStatus(transaction: Prisma.TransactionClient, userId: string, applicationId: string, meta: ExtractedEmailMetadata): Promise<{ updated: boolean; stageChanged: boolean; handled?: boolean }> {
-    const detected = this.classifyEmailStage(meta.subject, meta.snippet);
+  public async applyReviewedStatus(transaction: Prisma.TransactionClient, userId: string, applicationId: string, meta: ExtractedEmailMetadata, confirmedStage?: ApplicationStatus): Promise<{ updated: boolean; stageChanged: boolean; handled?: boolean }> {
+    const detected = confirmedStage || this.classifyEmailStage(meta.subject, meta.snippet);
     const acknowledgement = applicationAcknowledgement(meta.subject, meta.snippet);
       const owner = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR SHARE`;
       if (!owner.length) throw new Error('This account is unavailable.');
@@ -715,7 +715,7 @@ export class GmailService {
         const latestStage = await transaction.timelineEvent.findFirst({ where: { applicationId: fresh.id, eventType: { in: ['STATUS_CHANGED', 'STAGE_CONFIRMED'] } }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
         if (latestStage && meta.date < latestStage.createdAt) return { updated: false, stageChanged: false, handled: true };
       } else if (!acknowledgement && fresh.lastInboundDate && meta.date < fresh.lastInboundDate) return { updated: false, stageChanged: false, handled: true };
-      if (!detected && acknowledgement) {
+      if (!confirmedStage && !detected && acknowledgement) {
         if (!fresh.gmailThreadId && meta.threadId) await transaction.application.update({ where: { id: fresh.id }, data: { gmailThreadId: meta.threadId } });
         await transaction.timelineEvent.create({ data: { id: eventId, applicationId: fresh.id, eventType: 'APPLICATION_ACKNOWLEDGED', description: cryptoService.encrypt('Application acknowledgement received via Gmail'), createdAt: meta.date, metadata: { source: 'gmail' } } });
         return { updated: false, stageChanged: false, handled: true };
@@ -736,7 +736,7 @@ export class GmailService {
       await transaction.timelineEvent.create({ data: { id: eventId, applicationId: fresh.id, createdAt: meta.date,
         eventType: advance ? 'STATUS_CHANGED' : detected === fresh.status ? 'STAGE_CONFIRMED' : 'REPLY_RECEIVED',
         description: cryptoService.encrypt(advance ? `Gmail updated the stage to ${detected}: ${meta.subject}` : `Recruiter reply: ${meta.subject}`),
-        metadata: { source: 'gmail', ...(advance && detected ? { previousStage: fresh.status, newStage: detected } : {}) }
+        metadata: { source: confirmedStage ? 'gmail-review' : 'gmail', ...(confirmedStage ? { confirmedByUser: true } : {}), ...(advance && detected ? { previousStage: fresh.status, newStage: detected } : {}) }
       } });
       return { updated: true, stageChanged: advance, handled: true };
 
@@ -757,7 +757,7 @@ export class GmailService {
     archivedThreads?: Set<string>
   ): Promise<{ created: boolean; updated: boolean; unmatchedStage?: boolean }> {
     if (retrievalState(user.preferences)?.reviewResolutions?.some(item => item.id === meta.messageId)) return { created: false, updated: false };
-    if (meta.bulk || meta.labels.some(label => label === 'SPAM' || label === 'TRASH') || this.isTransactionalOrSpam(meta.from, meta.subject)) return { created: false, updated: false };
+    if (meta.bulk || nonRecruitmentContent(meta.subject, meta.snippet) || meta.labels.some(label => label === 'SPAM' || label === 'TRASH') || this.isTransactionalOrSpam(meta.from, meta.subject)) return { created: false, updated: false };
     if (archivedThreads?.has(meta.threadId)) return { created: false, updated: false };
     if (!archivedThreads && await withGmailDbSlot(() => prisma.application.findFirst({ where: { userId: user.id, gmailThreadId: meta.threadId, isArchived: true }, select: { id: true } }))) return { created: false, updated: false };
     const outbound = meta.labels.includes('SENT') || emailAddress(meta.from) === user.email.toLowerCase();

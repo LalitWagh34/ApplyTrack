@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X, RefreshCw } from 'lucide-react';
 import { useDialogFocus } from '../../../hooks/useDialogFocus.js';
-import { gmailReviewApi, type GmailReviewAction, type GmailReviewItem, type GmailReviewPage } from '../sync/gmailReviewApi.js';
+import { gmailReviewApi, GMAIL_REVIEW_STAGES, isGmailConfirmedStage, type GmailConfirmedStage, type GmailReviewAction, type GmailReviewItem, type GmailReviewPage } from '../sync/gmailReviewApi.js';
 import type { Application } from '../types/application.types.js';
 
 function EmailReview({ item, applications, disabled, onAction }: { item: GmailReviewItem; applications: Application[]; disabled: boolean; onAction: (id: string, action: GmailReviewAction) => Promise<void> }) {
@@ -10,6 +10,8 @@ function EmailReview({ item, applications, disabled, onAction }: { item: GmailRe
   const [companyName, setCompanyName] = useState(item.companyName);
   const [roleTitle, setRoleTitle] = useState(item.roleTitle);
   const [appliedDate, setAppliedDate] = useState('');
+  const detected = item.detectedStage;
+  const [confirmedStage, setConfirmedStage] = useState<GmailConfirmedStage | ''>(detected && isGmailConfirmedStage(detected) ? detected : '');
   const dateLimit = item.receivedAt?.slice(0, 10);
   return <article className="gmail-review-card">
     <div className="gmail-review-email-heading"><h3>{item.subject}</h3><span className="gmail-review-stage">{item.detectedStage?.replace(/_/g, ' ') || 'Needs review'}</span></div>
@@ -31,9 +33,12 @@ function EmailReview({ item, applications, disabled, onAction }: { item: GmailRe
         <label>Original applied date<input type="date" value={appliedDate} max={dateLimit} onChange={event => setAppliedDate(event.target.value)} /></label>
         <p className="gmail-review-date">Confirm when you applied. The received date above is the email date.</p>
       </div>}
-      <p className="gmail-review-explanation">Confirming applies the detected status when it is newer than the last stage change. Deleted applications stay protected.</p>
-      <button className="gmail-review-confirm" type="button" disabled={disabled || (mode === 'link' ? !applicationId : !companyName.trim() || !roleTitle.trim() || !appliedDate)}
-        onClick={() => { void onAction(item.id, mode === 'link' ? { action: 'link', applicationId } : { action: 'create', companyName: companyName.trim(), roleTitle: roleTitle.trim(), appliedDate }); }}>Confirm {mode === 'link' ? 'link' : 'application'}</button>
+      <label>Status from this email<select value={confirmedStage} onChange={event => { const value = event.target.value; setConfirmedStage(isGmailConfirmedStage(value) ? value : ''); }}>
+        <option value="">Confirm the status</option>{GMAIL_REVIEW_STAGES.map(stage => <option key={stage} value={stage}>{stage.replace(/_/g, ' ')}</option>)}
+      </select></label>
+      <p className="gmail-review-explanation">Check the original email if this preview does not show its decision. Confirming applies your selected status when it is newer than the last stage change. Deleted applications stay protected.</p>
+      <button className="gmail-review-confirm" type="button" disabled={disabled || !confirmedStage || (mode === 'link' ? !applicationId : !companyName.trim() || !roleTitle.trim() || !appliedDate)}
+        onClick={() => { if (!confirmedStage) return; void onAction(item.id, mode === 'link' ? { action: 'link', applicationId, confirmedStage } : { action: 'create', companyName: companyName.trim(), roleTitle: roleTitle.trim(), appliedDate, confirmedStage }); }}>Confirm {mode === 'link' ? 'link' : 'application'}</button>
     </fieldset>
     <button type="button" className="gmail-review-ignore" disabled={disabled} onClick={() => { void onAction(item.id, { action: 'ignore' }); }}>Ignore this email</button>
   </article>;
@@ -56,7 +61,7 @@ export function GmailReviewPanel({ applications, onClose, onResolved }: { applic
     let active = true; setLoading(true); setError(null);
     void gmailReviewApi.list(offset, revision > 0).then(data => {
       if (!active) return;
-      if (offset && !data.items.length) { setOffset(Math.max(0, offset - 10)); return; }
+      if (offset && !data.items.length && !data.hasMore) { setOffset(Math.max(0, offset - 10)); return; }
       setPage(data);
     }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'Unable to load Gmail review.'); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -77,7 +82,7 @@ export function GmailReviewPanel({ applications, onClose, onResolved }: { applic
         {loading ? <p role="status"><RefreshCw size={16} /> Loading email previews…</p> : page && <>
           <p className="gmail-review-date">{page.total ? `${page.total} email(s) need review` : 'No emails need review.'}</p>
           {page.items.map(item => <EmailReview key={item.id} item={item} applications={applications} disabled={busy} onAction={resolve} />)}
-          <nav className="gmail-review-pagination" aria-label="Review pages"><button type="button" disabled={busy || !offset} onClick={() => setOffset(Math.max(0, offset - 10))}>Previous</button><button type="button" disabled={busy || !page.hasMore} onClick={() => setOffset(offset + 10)}>Next</button></nav>
+          <nav className="gmail-review-pagination" aria-label="Review pages"><button type="button" disabled={busy || !offset} onClick={() => setOffset(Math.max(0, offset - 10))}>Previous</button><button type="button" disabled={busy || !page.hasMore} onClick={() => { if (page.items.length) setOffset(offset + page.items.length); else setRevision(value => value + 1); }}>{page.items.length ? 'Next' : 'Continue review'}</button></nav>
         </>}
       </div>
     </div>

@@ -92,7 +92,9 @@ test('review is owner-scoped, atomic and idempotent; creates encrypt fields, lin
   }
   const { gmailService } = require('./gmail.service.js') as typeof import('./gmail.service.js');
   const { gmailReviewService, gmailReviewActionSchema } = require('./gmail-review.service.js') as typeof import('./gmail-review.service.js');
-  const meta = (id: string): ExtractedEmailMetadata => ({ messageId: id, threadId: `thread-${id}`, from: 'careers@agoda.test', to: 'me@example.test', subject: `${id === 'archived' ? 'DismissedCo' : id === 'link' ? 'OtherCo' : 'Agoda'} Software Engineer Intern application outcome`, snippet: 'We will not be moving forward with your application.', date: mailDate, companyName: 'Agoda', labels: [], automated: true, bulk: false, isLikelyJobApplication: false });
+  const meta = (id: string): ExtractedEmailMetadata => ({ messageId: id, threadId: `thread-${id}`, from: 'careers@agoda.test', to: 'me@example.test',
+    subject: id === 'contest' ? 'LeetCode Weekly Contest coding challenge' : id === 'promo' ? 'Free interview preparation masterclass' : id === 'preview-only' ? 'Regarding your Application to PreviewCo' : `${id === 'archived' ? 'DismissedCo' : id === 'link' ? 'OtherCo' : 'Agoda'} Software Engineer Intern application outcome`,
+    snippet: id === 'contest' || id === 'promo' ? 'Join our event and improve your skills.' : id === 'preview-only' ? 'Thank you for your interest. Read the original email for the outcome.' : 'We will not be moving forward with your application.', date: mailDate, companyName: 'Agoda', labels: [], automated: true, bulk: false, isLikelyJobApplication: false });
   t.mock.method(gmailService, 'fetchReviewMetadata', async (_user: string, ids: string[]) => { fetches++; return ids.map(id => ({ id, meta: meta(id), error: null })); });
   assert.equal(gmailReviewActionSchema.safeParse({ action: 'ignore', userId: 'other' }).success, false);
   assert.equal(gmailReviewActionSchema.safeParse({ action: 'create', companyName: 'Agoda', roleTitle: 'Intern', appliedDate: '2026-02-31' }).success, false);
@@ -123,4 +125,17 @@ test('review is owner-scoped, atomic and idempotent; creates encrypt fields, lin
   assert.ok(list.items.some(item => item.subject.includes('application outcome')));
   assert.equal(JSON.stringify(user.preferences).includes('application outcome'), false);
   assert.ok(retrievalState(user.preferences));
+  failUpdate = false;
+  user.preferences.gmailRetrieval.unmatchedIds!.push('contest', 'promo', 'preview-only');
+  await assert.rejects(gmailReviewService.resolve(owner, 'contest', { action: 'create', companyName: 'LeetCode', roleTitle: 'Intern', appliedDate, confirmedStage: 'OA_TEST' }), /contest or promotional/);
+  const filtered = await gmailReviewService.list(owner, 0);
+  assert.equal(filtered.items.some(item => item.id === 'contest' || item.id === 'promo'), false);
+  assert.equal(user.preferences.gmailRetrieval.unmatchedIds!.includes('contest'), false);
+  assert.equal(user.preferences.gmailRetrieval.unmatchedIds!.includes('promo'), false);
+  const previewInput = { action: 'create', companyName: 'PreviewCo', roleTitle: 'Software Engineer Intern', appliedDate };
+  await assert.rejects(gmailReviewService.resolve(owner, 'preview-only', previewInput), /Confirm its status/);
+  assert.equal(creations, 1);
+  const confirmed = await gmailReviewService.resolve(owner, 'preview-only', { ...previewInput, confirmedStage: 'REJECTED' });
+  assert.equal(confirmed.stageApplied, true); assert.equal(rows.get('created-2')?.status, 'REJECTED');
+  assert.ok([...events.values()].some(event => event.applicationId === 'created-2' && JSON.stringify(event.metadata).includes('confirmedByUser')));
 });
