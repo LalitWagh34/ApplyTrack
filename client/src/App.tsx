@@ -298,9 +298,9 @@ export function AppContent() {
       if (!result.skipped) {
         await fetchData();
         if (applicationsCache.isSameSession(session)) window.dispatchEvent(new Event('applytrack-applications-changed'));
-        if (applicationsCache.isSameSession(session)) setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : 'success', message: result.message });
+        if (applicationsCache.isSameSession(session)) setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : result.needsReview ? 'review' : 'success', message: result.message });
       } else if (trigger === 'manual') {
-        setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : 'success', message: result.message });
+        setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : result.needsReview ? 'review' : 'success', message: result.message });
       }
     } catch (error: unknown) {
       if (!applicationsCache.isSameSession(session)) return;
@@ -569,7 +569,8 @@ export function AppContent() {
 
   const syncFeedback = user && gmailSyncFeedback ? (
     <GmailSyncFeedback key={`${user.id}:${gmailSyncFeedback.kind}:${gmailSyncFeedback.message}`}
-      feedback={gmailSyncFeedback} onDismiss={dismissSyncFeedback} onSettings={openProfile} />
+      feedback={gmailSyncFeedback} onDismiss={dismissSyncFeedback} onSettings={openProfile}
+      onAddApplication={() => { closeProfilePage(); setShareInitialData(null); setIsNewModalOpen(true); }} />
   ) : null;
   const showWorkspaceLoading = authExchanging || (workspaceLoading && Boolean(localStorage.getItem('applytrack_token')));
 

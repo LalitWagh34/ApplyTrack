@@ -2,20 +2,21 @@ import React, { useEffect, useState } from 'react';
 import { Check, CircleAlert, RefreshCw, X } from 'lucide-react';
 
 export interface GmailSyncFeedbackState {
-  kind: 'progress' | 'busy' | 'success' | 'error' | 'partial';
+  kind: 'progress' | 'busy' | 'success' | 'error' | 'partial' | 'review';
   message: string;
 }
 
-export function GmailSyncFeedback({ feedback, onDismiss, onSettings }: {
+export function GmailSyncFeedback({ feedback, onDismiss, onSettings, onAddApplication }: {
   feedback: GmailSyncFeedbackState;
   onDismiss: () => void;
   onSettings: () => void;
+  onAddApplication?: () => void;
 }) {
   const [leaving, setLeaving] = useState(false);
   const { kind, message } = feedback;
   const moving = kind === 'progress' || kind === 'busy';
   useEffect(() => {
-    if (kind === 'progress' || kind === 'error' || kind === 'partial') return;
+    if (kind === 'progress' || kind === 'error' || kind === 'partial' || kind === 'review') return;
     const timer = window.setTimeout(() => setLeaving(true), kind === 'busy' ? 6000 : 4500);
     return () => window.clearTimeout(timer);
   }, [kind]);
@@ -26,6 +27,7 @@ export function GmailSyncFeedback({ feedback, onDismiss, onSettings }: {
   }, [leaving, onDismiss]);
   const title = kind === 'progress' ? 'Checking your Gmail'
     : kind === 'busy' ? 'Sync in progress'
+      : kind === 'review' ? 'Some emails need matching'
       : kind === 'partial' ? 'Gmail check needs another step'
         : kind === 'success' ? 'Gmail is up to date' : 'Gmail needs attention';
 
@@ -38,6 +40,7 @@ export function GmailSyncFeedback({ feedback, onDismiss, onSettings }: {
       <strong>{title}</strong>
       <p>{message}</p>
       {kind === 'error' && <button type="button" className="gmail-feedback-settings" onClick={() => { onDismiss(); onSettings(); }}>View Gmail settings</button>}
+      {kind === 'review' && onAddApplication && <button type="button" className="gmail-feedback-settings" onClick={() => { onDismiss(); onAddApplication(); }}>Add missing application</button>}
     </div>
     <button type="button" className="gmail-feedback-dismiss" aria-label="Dismiss Gmail sync notification" onClick={() => setLeaving(true)}><X size={15} /></button>
     {moving && <span className="gmail-feedback-track" aria-hidden="true"><span /></span>}

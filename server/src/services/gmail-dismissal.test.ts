@@ -97,4 +97,12 @@ test('single and bulk deletion prevent cross-thread reimports; fresh roles, late
   // The optional push-worker entry point has no preloaded application or archive snapshots.
   assert.equal((await gmail.processGmailMessage(user, message('worker-replay', 'Data Engineer'))).created, false);
   assert.equal(creations, 2);
+  const confirmation = await gmail.processGmailMessage(user, {
+    ...message('agoda-confirmation', 'Software Engineer Intern'), from: 'careers@agoda.test',
+    subject: 'Thank you for applying to Agoda',
+    snippet: 'Your application for the Software Engineer Intern position has been received. Only shortlisted candidates will be contacted for an interview.'
+  }, [], staleArchivedThreads);
+  assert.equal(confirmation.created, true);
+  assert.equal(rows.at(-1)?.status, 'APPLIED');
+  assert.equal(rows.at(-1)?.companyName, encode('Agoda'));
 });

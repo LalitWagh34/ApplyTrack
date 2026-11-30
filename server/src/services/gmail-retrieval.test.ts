@@ -19,12 +19,26 @@ test('Gmail rules distinguish recruitment from bank names, rescheduling and ackn
   assert.equal(retrievalState({ gmailRetrieval: { cursor: 'broken' } }), null);
 });
 
+test('acknowledgements describing future interviews stay Applied; direct invitations and common rejection wording are recognised', () => {
+  assert.equal(emailStage('Thank you for applying to Agoda', 'Your application for the Software Engineer Intern position has been received. Only shortlisted candidates will be contacted for an interview.'), null);
+  assert.equal(emailStage('Application received', 'If you are selected, we will schedule your interview.'), null);
+  assert.equal(emailStage('Application received', 'Please schedule your interview using the link.'), 'INTERVIEW');
+  assert.equal(emailStage('Application received', 'Please complete your assessment.'), 'OA_TEST');
+  assert.equal(emailStage('Your application outcome', 'We have decided not to progress with your application.'), 'REJECTED');
+  assert.equal(emailStage('Your application outcome', 'We will not be taking your application further.'), 'REJECTED');
+});
+
 test('bounded retrieval retries failures, resumes pages, checks archived mail and stops at 500 initial messages', async t => {
   const user = { id: 'a', email: 'a@example.test', encryptedGoogleToken: 'fixture', preferences: {} as Record<string, unknown> };
   let listCalls = 0;
   let historyCalls = 0;
   let failMetadata = true;
   let failHistoryMetadata = false;
+  let unmatchedMode = false;
+  let failPending = false;
+  let expireHistory = false;
+  const applicationRows: PreparedApplication[] = [];
+  const metadataReads = new Map<string, number>();
   const processed: string[] = [];
   const meta = (id: string): ExtractedEmailMetadata => ({ messageId: id, threadId: id, from: 'jobs@acme.test', to: user.email, subject: 'Interview', snippet: '', date: new Date(), labels: [], automated: false, bulk: false, companyName: 'Acme', isLikelyJobApplication: false });
   const gmail = { users: {
@@ -34,18 +48,19 @@ test('bounded retrieval retries failures, resumes pages, checks archived mail an
       return { data: { messages: Array.from({ length: 100 }, (_, i) => ({ id: `p${listCalls}-${i}` })), nextPageToken: `page${listCalls}` } };
     } },
     history: { list: async (args: { startHistoryId: string; labelId?: string }) => {
+      if (expireHistory) throw { code: 404 };
       historyCalls++; assert.equal(args.startHistoryId, historyCalls === 1 ? '100' : String(99 + historyCalls)); assert.equal(args.labelId, undefined);
       return { data: { historyId: String(100 + historyCalls), history: [{ messagesAdded: [{ message: { id: `archived-${historyCalls}` } }] }] } };
     } }
   } };
   const stubs: Array<[string, unknown]> = [
     ['@applytrack/database', { prisma: {
-      user: { findUnique: async () => user }, application: { findMany: async () => [] },
+      user: { findUnique: async () => user }, application: { findMany: async () => applicationRows },
       $executeRaw: async (_parts: TemplateStringsArray, ...values: unknown[]) => { user.preferences.gmailRetrieval = JSON.parse(String(values[0])); return 1; }
     } }],
     ['googleapis', { google: { auth: { OAuth2: class { setCredentials() {} } }, gmail: () => gmail } }],
     ['../config/env.js', { env: {} }],
-    ['./crypto.service.js', { cryptoService: { decrypt: () => 'fixture' } }]
+    ['./crypto.service.js', { cryptoService: { decrypt: () => 'fixture', safeDecrypt: (value: string) => value } }]
   ];
   for (const [specifier, exports] of stubs) {
     const id = require.resolve(specifier), previous = require.cache[id], replacement = new Module(id);
@@ -57,15 +72,17 @@ test('bounded retrieval retries failures, resumes pages, checks archived mail an
   const { GmailService } = require('./gmail.service.js') as typeof import('./gmail.service.js');
   const service = new GmailService();
   t.mock.method(service, 'fetchMessageMetadata', async (_user: string, messageId: string) => {
+    metadataReads.set(messageId, (metadataReads.get(messageId) || 0) + 1);
     if (failMetadata && messageId === 'p1-0') throw new Error('Temporary Gmail failure');
     if (failHistoryMetadata && messageId.startsWith('archived-')) throw new Error('Temporary history message failure');
+    if (failPending && messageId === 'retry-failure') throw new Error('Temporary pending message failure');
     if (messageId === 'p1-1') return { ...meta(messageId), date: new Date(Date.now() - 46 * 86_400_000) };
     return meta(messageId);
   });
-  t.mock.method(service, 'processGmailMessage', async (_user: { id: string }, message: ExtractedEmailMetadata) => {
+  t.mock.method(service, 'processGmailMessage', async (_user: { id: string }, message: ExtractedEmailMetadata, apps?: PreparedApplication[]) => {
     const defer = message.messageId === 'p1-2' && !processed.includes(message.messageId);
     processed.push(message.messageId);
-    return { created: false, updated: false, unmatchedStage: defer };
+    return { created: false, updated: false, unmatchedStage: defer || unmatchedMode && message.messageId.startsWith('archived-') && !apps?.length };
   });
   const first = await service.syncMailbox('a', 'lease');
   assert.equal(first.partial, true); assert.equal(first.hasMore, true); assert.equal(historyCalls, 0);
@@ -90,15 +107,51 @@ test('bounded retrieval retries failures, resumes pages, checks archived mail an
   const retriedDelta = await service.syncMailbox('a', 'lease');
   assert.equal(retriedDelta.partial, false);
   assert.notEqual(retrievalState(user.preferences)?.cursor, beforeFailure);
+  unmatchedMode = true;
+  const unmatched = await service.syncMailbox('a', 'lease');
+  assert.equal(unmatched.needsReview, true); assert.equal(unmatched.unmatchedCount, 1); assert.equal(unmatched.hasMore, false);
+  const retainedId = retrievalState(user.preferences)?.unmatchedIds?.[0]; assert.ok(retainedId);
+  assert.equal(metadataReads.get(retainedId), 1);
+  await service.syncMailbox('a', 'lease'); assert.equal(metadataReads.get(retainedId), 1);
+  applicationRows.push({ id: 'added', companyName: 'Acme', decryptedCompanyName: 'Acme', companyDomain: 'acme.test', roleTitle: 'Engineer', status: 'APPLIED', gmailThreadId: null });
+  const matched = await service.syncMailbox('a', 'lease');
+  assert.equal(matched.needsReview, false); assert.equal(matched.unmatchedCount, 0);
+  assert.equal(metadataReads.get(retainedId), 2);
+  const checkpoint = retrievalState(user.preferences); assert.ok(checkpoint);
+  user.preferences.gmailRetrieval = { ...checkpoint, unmatchedIds: ['old-unmatched'], unmatchedRetryKey: 'old-revision', pending: { kind: 'history', ids: ['retry-failure'], nextCursor: 'must-not-advance' } };
+  failPending = true;
+  const interrupted = await service.syncMailbox('a', 'lease');
+  assert.equal(interrupted.partial, true);
+  assert.deepEqual(retrievalState(user.preferences)?.pending?.ids, ['retry-failure']);
+  assert.equal(retrievalState(user.preferences)?.cursor, checkpoint.cursor);
+  assert.equal(retrievalState(user.preferences)?.unmatchedIds?.length, 0);
+  failPending = false;
+  user.preferences.gmailRetrieval = { ...checkpoint, classificationVersion: undefined };
+  const beforeUpgrade = listCalls;
+  await service.syncMailbox('a', 'lease');
+  assert.equal(listCalls, beforeUpgrade + 1);
+  assert.equal(retrievalState(user.preferences)?.classificationVersion, 2);
+  assert.equal(retrievalState(user.preferences)?.snapshotPages, 1);
+  await service.syncMailbox('a', 'lease');
+  assert.equal(retrievalState(user.preferences)?.snapshotPages, 2);
+  user.preferences.gmailRetrieval = { ...checkpoint, unmatchedIds: ['retain-through-recovery'] };
+  expireHistory = true;
+  await service.syncMailbox('a', 'lease');
+  assert.deepEqual(retrievalState(user.preferences)?.unmatchedIds, ['retain-through-recovery']);
+  assert.equal(retrievalState(user.preferences)?.snapshotComplete, false);
 });
 
 test('fresh locked stages resist older messages, acknowledgements retain reminders, retries deduplicate and ambiguous roles stay unmatched', async t => {
   const app = { id: 'app', userId: 'a', companyName: 'Acme', companyDomain: 'acme.test', roleTitle: 'Software Engineer', status: 'APPLIED', gmailThreadId: 'thread', appliedDate: new Date('2026-01-01'), lastInboundDate: null as Date | null, nextFollowUpDate: new Date('2026-02-01'), hasReply: false };
-  const events = new Map<string, { description: string; metadata: unknown }>();
+  const events = new Map<string, { description: string; metadata: unknown; createdAt: Date; eventType: string }>();
   const transaction = {
     $queryRaw: async () => [{ id: 'app' }],
     application: { findFirst: async () => ({ ...app }), update: async (args: { data: Record<string, unknown> }) => Object.assign(app, args.data) },
-    timelineEvent: { findUnique: async (args: { where: { id: string } }) => events.get(args.where.id), create: async (args: { data: { id: string; description: string; metadata: unknown } }) => { events.set(args.data.id, args.data); return args.data; } }
+    timelineEvent: {
+      findFirst: async () => [...events.values()].filter(event => ['STATUS_CHANGED', 'STAGE_CONFIRMED'].includes(event.eventType)).sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0] || null,
+      findUnique: async (args: { where: { id: string } }) => events.get(args.where.id),
+      create: async (args: { data: { id: string; description: string; metadata: unknown; createdAt: Date; eventType: string } }) => { events.set(args.data.id, args.data); return args.data; }
+    }
   };
   const stubs: Array<[string, unknown]> = [
     ['@applytrack/database', { prisma: { $transaction: async (fn: (value: typeof transaction) => Promise<unknown>) => fn(transaction) } }],
@@ -127,9 +180,24 @@ test('fresh locked stages resist older messages, acknowledgements retain reminde
   await service.processInboundStageProgression('a', 'me@example.test', { ...message, messageId: 'oa', subject: 'Complete your online assessment', date: new Date('2026-01-03') }, cached);
   await service.processInboundStageProgression('a', 'me@example.test', interview, cached);
   assert.equal(app.status, 'INTERVIEW'); assert.equal(events.size, 2);
+  await service.processInboundStageProgression('a', 'me@example.test', { ...message, messageId: 'general', subject: 'Acme application update', snippet: 'Thank you for contacting our recruiting team.', automated: false, date: new Date('2026-01-10') }, cached);
+  await service.processInboundStageProgression('a', 'me@example.test', { ...message, messageId: 'rejection', subject: 'Your application outcome', snippet: 'We will not be moving forward with your application.', date: new Date('2026-01-08') }, cached);
+  assert.equal(app.status, 'REJECTED'); assert.equal(app.lastInboundDate?.toISOString(), new Date('2026-01-10').toISOString());
+  assert.equal(events.size, 4);
   for (const event of events.values()) { assert.ok(event.description.startsWith('encrypted:')); assert.equal(JSON.stringify(event.metadata).includes('acme'), false); }
   const roles = [...cached, { ...cached[0], id: 'other', roleTitle: 'Data Engineer', gmailThreadId: 'other-thread' }];
   assert.equal(await service.findMatchingApplication('a', { ...message, threadId: 'new', subject: 'Acme interview' }, roles), null);
   assert.equal((await service.findMatchingApplication('a', { ...message, threadId: 'new', subject: 'Acme Data Engineer interview' }, roles))?.id, 'other');
+  assert.equal((await service.findMatchingApplication('a', { ...message, subject: 'Complete your online assessment' }, cached))?.id, app.id);
+  assert.equal(await service.findMatchingApplication('a', { ...message, threadId: 'new', subject: 'Data Engineer application outcome', snippet: 'We will not be moving forward with your application.' }, cached), null);
+  assert.equal(await service.findMatchingApplication('a', { ...message, subject: 'Data Engineer application outcome' }, cached), null);
+  app.status = 'APPLIED';
+  events.set('manual', { eventType: 'STATUS_CHANGED', createdAt: new Date('2026-01-20'), description: 'manual', metadata: {} });
+  await service.processInboundStageProgression('a', 'me@example.test', { ...interview, messageId: 'stale-after-manual', date: new Date('2026-01-15') }, cached);
+  assert.equal(app.status, 'APPLIED');
+  app.status = 'OA_TEST';
+  await service.processInboundStageProgression('a', 'me@example.test', { ...message, messageId: 'assessment-confirmed', subject: 'Complete your online assessment', date: new Date('2026-01-25') }, cached);
+  await service.processInboundStageProgression('a', 'me@example.test', { ...message, messageId: 'older-rejection', subject: 'Application unsuccessful', date: new Date('2026-01-24') }, cached);
+  assert.equal(app.status, 'OA_TEST');
   assert.deepEqual(await service.processGmailMessage({ id: 'a', email: 'me@example.test', preferences: {} }, message, cached, new Set(['thread'])), { created: false, updated: false });
 });

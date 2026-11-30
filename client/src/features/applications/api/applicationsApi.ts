@@ -39,6 +39,8 @@ export interface GmailSyncResult {
   hasMore?: boolean;
   failedCount?: number;
   scannedCount?: number;
+  needsReview?: boolean;
+  unmatchedCount?: number;
   reason?: 'cooldown' | 'busy';
 }
 const pendingSyncs = new Map<string, Promise<GmailSyncResult>>();

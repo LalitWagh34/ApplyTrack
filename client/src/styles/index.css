@@ -523,6 +523,7 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1
 .gmail-feedback--success { --feedback-color: var(--stage-offer); }
 .gmail-feedback--error { --feedback-color: var(--stage-rejected); }
 .gmail-feedback--partial { --feedback-color: var(--stage-oa); }
+.gmail-feedback--review { --feedback-color: var(--stage-oa); }
 .gmail-feedback--leaving { animation: gmail-feedback-exit 220ms ease-in both; }
 .gmail-feedback-icon { position: relative; flex: 0 0 38px; height: 38px; display: grid; place-items: center; color: var(--feedback-color); border-radius: 13px; background: var(--bg-subtle); }
 .gmail-feedback--progress .gmail-feedback-icon svg, .gmail-feedback--busy .gmail-feedback-icon svg { animation: gmail-feedback-spin 1.8s linear infinite; }

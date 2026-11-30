@@ -16,13 +16,15 @@ function componentModule(path, replacements) {
 const react = import.meta.resolve('react');
 // Static element inspection needs no DOM; Navbar's dropdown starts closed.
 const hooks = dataModule(`export * from '${react}'; export { default } from '${react}';
-  export const useState = initial => [initial, () => {}];`);
+  export const useState = initial => [initial, () => {}];
+  export const useEffect = () => {};`);
 const imports = [
   ["from 'react'", `from '${hooks}'`],
   ["from 'lucide-react'", `from '${import.meta.resolve('lucide-react')}'`]
 ];
 const statusUrl = componentModule('../src/components/GmailSyncStatus.tsx', imports);
 const { GmailSyncStatus } = await import(statusUrl);
+const { GmailSyncFeedback } = await import(componentModule('../src/components/GmailSyncFeedback.tsx', imports));
 const { Navbar } = await import(componentModule('../src/components/Navbar.tsx', [
   ...imports,
   ["from '../context/ThemeContext.js'", `from '${dataModule("export const useTheme = () => ({theme: 'light', toggleTheme: () => {}});")}'`],
@@ -40,6 +42,15 @@ function text(node) {
   return typeof node === 'object' ? text(node.props?.children) : String(node);
 }
 const expiryCases = [null, '2020-01-01T00:00:00Z', 'invalid', '2030-01-01T00:00:00Z'];
+
+test('unmatched status emails show a review notice and an explicit action to add the missing application', () => {
+  let additions = 0;
+  const tree = GmailSyncFeedback({ feedback: { kind: 'review', message: 'One email needs matching.' }, onDismiss() {}, onSettings() {}, onAddApplication: () => { additions++; } });
+  assert.ok(text(tree).includes('Some emails need matching'));
+  assert.equal(text(tree).includes('Gmail is up to date'), false);
+  elements(tree).find(element => element.type === 'button' && text(element) === 'Add missing application').props.onClick();
+  assert.equal(additions, 1);
+});
 
 test('expired Gmail permissions offer reconnect even while the account remains linked', () => {
   let connections = 0;

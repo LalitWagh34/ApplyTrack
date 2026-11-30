@@ -18,7 +18,13 @@ export function transactionalEmail(from: string, subject: string): boolean {
 export function emailStage(subject: string, snippet: string): ApplicationStatus | null {
   const text = `${subject} ${snippet}`;
   if (/\b(?:offer letter|job offer|offer of employment|formal (?:job |employment )?offer|pleased to offer you (?:the |a |an )?(?:position|role|employment))\b/i.test(text)) return ApplicationStatus.OFFER;
-  if (/\b(?:not (?:be )?(?:moving|proceeding) forward|will not be proceeding with your application|pursu(?:e|ing) other (?:candidates|applicants)|regret to inform|position has been filled|application (?:was |has been )?(?:rejected|unsuccessful)|decided to move forward with other)\b/i.test(text)) return ApplicationStatus.REJECTED;
+  if (/\b(?:not (?:be )?(?:moving|proceeding) forward|will not be proceeding with your application|not to (?:progress|proceed) with your application|not be taking your application further|pursu(?:e|ing) other (?:candidates|applicants)|regret to inform|position has been filled|application (?:was |has been )?(?:rejected|unsuccessful)|decided to move forward with other)\b/i.test(text)) return ApplicationStatus.REJECTED;
+  if (applicationAcknowledgement(subject, snippet)) {
+    const directInvitation = /\b(?:interview invitation|invitation (?:to|for) (?:an? |your )?interview|(?:schedule|reschedule|confirm)(?:d|ing)? (?:your |an? |the )?interview|your interview (?:is|has been)|assessment invitation|complete (?:the |your )?assessment|your (?:coding|online) test (?:link|is))\b/i;
+    // Acknowledgements often describe a possible future hiring process.
+    const actionable = text.split(/[.!?\n]+/).filter(sentence => !/\b(?:only (?:the )?(?:shortlisted|selected|successful) candidates|if you (?:are|have been)|if selected|if shortlisted|may be (?:contacted|invited)|should you be (?:selected|shortlisted))\b/i.test(sentence)).join('. ');
+    if (!directInvitation.test(actionable)) return null;
+  }
   if (/\b(?:online assessment|assessment invitation|complete (?:the |your )?assessment|coding (?:test|challenge)|technical assessment|take.home|hackerrank|codility|codesignal|test link|online test|screening test|hiring challenge)\b/i.test(text)) return ApplicationStatus.OA_TEST;
   if (/\b(?:interview|technical round|coding round|managerial round|discussion round|schedule a (?:call|chat)|phone screen|face.to.face)\b/i.test(text)) return ApplicationStatus.INTERVIEW;
   return null;
@@ -30,4 +36,30 @@ export function roleMentioned(role: string, text: string): boolean {
   const clean = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const name = clean(role);
   return name.length >= 5 && !['role not specified', 'role via linkedin', 'application via cold email'].includes(name) && (` ${clean(text)} `).includes(` ${name} `);
+}
+
+export function explicitApplicationRole(subject: string, snippet: string): string | null {
+  const patterns = [
+    /\b(?:application for|applied for|position of|role of|position:|role:)\s+(.+?)(?=\s+at\b|\s+(?:position|role)\b|[.!?\n]|$)/i,
+    /\b(?:for the|for our)\s+(.+?)\s+(?:position|role)\b/i
+  ];
+  for (const text of [subject, snippet]) {
+    for (const pattern of patterns) { const value = text.match(pattern)?.[1]?.trim(); if (value) return value; }
+  }
+  const named = subject.replace(/^(?:(?:re|fw|fwd):\s*)+/i, '').match(/^(.+?)\s+(?:application|interview|assessment)\b/i)?.[1]?.trim();
+  if (!named || /^(?:please|complete|take|schedule|reschedule|confirm|invitation|we|congratulations|action required|reminder)\b/i.test(named)) return null;
+  // A bare company or assessment instruction is not an explicit job title.
+  return /\b(?:engineer|developer|designer|analyst|manager|intern|internship|scientist|consultant|associate|specialist|architect|researcher|officer|recruiter|sde|sre|qa)\b/i.test(named) ? named : null;
+}
+
+export function roleConflictsWithEmail(role: string, company: string, explicitRole: string | null): boolean {
+  if (!explicitRole) return false;
+  const clean = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const known = clean(role);
+  let named = clean(explicitRole).replace(/^(?:your|the|our)\s+/, '');
+  const firm = clean(company);
+  if (firm && named.startsWith(firm + ' ')) named = named.slice(firm.length + 1);
+  if (named === firm || /^(?:your|the|our|job|internship|career|application)$/.test(named)) return false;
+  if (!named || !known || ['role not specified', 'role via linkedin', 'application via cold email'].includes(known)) return false;
+  return !(` ${known} `).includes(` ${named} `) && !(` ${named} `).includes(` ${known} `);
 }

@@ -22,6 +22,8 @@ export interface GmailSyncResult {
   hasMore?: boolean;
   failedCount?: number;
   scannedCount?: number;
+  needsReview?: boolean;
+  unmatchedCount?: number;
   reason?: 'cooldown' | 'busy';
 }
 function nextAutoSyncAt(state: SyncState): string | null {
