@@ -13,6 +13,7 @@ import { cryptoService } from './crypto.service.js';
 import { shouldInitializeGoogleHistoryCursor } from './gmail-watch.utils.js';
 import { isGmailHistoryExpired, isUniqueConstraintViolation } from './gmail-consistency.utils.js';
 import { withGmailDbSlot } from './gmail-db.service.js';
+import { wasGmailApplicationDismissed } from './gmail-dismissal.js';
 export interface MailboxSyncResult { syncedCount: number; scannedCount: number; failedCount: number; partial: boolean; hasMore: boolean; message: string }
 export class GmailRetrievalError extends Error { constructor(message: string, public readonly statusCode: number) { super(message); } }
 function isGmailAuthorizationError(error: unknown): boolean {
@@ -748,6 +749,17 @@ export class GmailService {
         if (!owner.length) throw new Error('This account is unavailable.');
         if (await transaction.application.findFirst({ where: { userId: user.id, gmailThreadId: meta.threadId }, select: { id: true } })) return null;
         if (await transaction.timelineEvent.findUnique({ where: { id: eventId }, select: { id: true } })) return null;
+        // Read current archives inside the write transaction, rather than relying on
+        // the snapshot taken before Google requests. Bulk archives use the same records.
+        const dismissed = await transaction.application.findMany({
+          where: { userId: user.id, isArchived: true },
+          select: { companyName: true, companyDomain: true, roleTitle: true, updatedAt: true }
+        });
+        if (dismissed.some(app => wasGmailApplicationDismissed({
+          companyName: parsed.companyName, companyDomain: domain, roleTitle: parsed.roleTitle,
+          date: meta.date, text: `${meta.subject} ${meta.snippet}`
+        }, { ...app, companyName: cryptoService.safeDecrypt(app.companyName) || app.companyName,
+          roleTitle: cryptoService.safeDecrypt(app.roleTitle) || app.roleTitle }))) return null;
         return transaction.application.create({ data: {
           userId: user.id, companyName: cryptoService.encrypt(parsed.companyName.slice(0, 200)), companyDomain: domain,
           roleTitle: cryptoService.encrypt(parsed.roleTitle.slice(0, 200)), notes: cryptoService.encrypt('Source: Gmail'),
