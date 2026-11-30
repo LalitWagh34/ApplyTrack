@@ -10,6 +10,7 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
     status: 'APPLIED', nextFollowUpDate: null
   };
   let cacheCalls = 0;
+  const writes: Array<Record<string, unknown>> = [];
   const forbiddenCacheCall = () => { cacheCalls++; throw new Error('Redis application cache must not be accessed'); };
   const stubs: Array<[string, unknown]> = [
     ['@applytrack/database', {
@@ -20,7 +21,7 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
           count: async () => 1,
           findFirst: async () => row,
           create: async () => row,
-          update: async () => row,
+          update: async (args: { data: Record<string, unknown> }) => { writes.push(args.data); return row; },
           updateMany: async () => ({ count: 1 })
         }
       },
@@ -71,5 +72,11 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
   await service.updateApplication('account-a', row.id, { notes: 'Updated' });
   await service.archiveApplication('account-a', row.id);
   await service.batchArchiveApplications('account-a', [row.id]);
+  await service.updateApplication('account-a', row.id, { status: 'INTERVIEW' });
+  assert.deepEqual(writes.at(-1)?.timeline, { create: { eventType: 'STATUS_CHANGED', description: 'Moved stage from APPLIED to INTERVIEW', metadata: { previousStatus: 'APPLIED', newStatus: 'INTERVIEW', source: 'manual' } } });
+  await service.updateApplication('account-a', row.id, { status: 'REJECTED' });
+  assert.equal(writes.at(-1)?.nextFollowUpDate, null);
+  await service.updateApplication('account-a', row.id, { notes: 'Only notes changed', status: 'APPLIED' });
+  assert.equal(writes.at(-1)?.timeline, undefined);
   assert.equal(cacheCalls, 0);
 });

@@ -30,6 +30,7 @@ export interface GmailReviewItem {
   id: string; subject: string; from: string; snippet: string; receivedAt: string | null; expiresAt: string;
   detectedStage: string | null; companyName: string; roleTitle: string;
   suggestedApplicationId: string | null; error: string | null;
+  recovery?: boolean;
 }
 export class GmailReviewError extends Error { constructor(message: string, public readonly statusCode = 400) { super(message); } }
 
@@ -74,11 +75,13 @@ export class GmailReviewService {
     for (const { id, meta, error } of fetched) {
       if (meta && nonRecruitmentContent(meta.subject, meta.snippet)) { noise.push(id); continue; }
       const parsed = meta ? suggestedIdentity(meta) : null;
-      const suggested = meta ? await gmailService.findMatchingApplication(userId, meta, prepared) : null;
+      const recovering = state.reviewResolutions?.find(item => item.id === id && item.needsStatusReview);
+      const suggested = recovering ? prepared.find(app => app.id === recovering.applicationId) || null : meta ? await gmailService.findMatchingApplication(userId, meta, prepared) : null;
       items.push({ id, subject: meta?.subject.slice(0, 500) || 'Email unavailable', from: meta?.from.slice(0, 300) || '', snippet: meta?.snippet.slice(0, 1000) || '',
         receivedAt: meta?.date.toISOString() || null, expiresAt: new Date(Date.parse(state.unmatchedSeenAt![id]) + GMAIL_REVIEW_RETENTION_MS).toISOString(),
         detectedStage: meta ? gmailService.classifyEmailStage(meta.subject, meta.snippet) : null,
-        companyName: parsed?.companyName || '', roleTitle: parsed?.roleTitle || '', suggestedApplicationId: suggested?.id || null, error });
+        companyName: recovering && suggested ? suggested.decryptedCompanyName : parsed?.companyName || suggested?.decryptedCompanyName || '',
+        roleTitle: recovering && suggested ? cryptoService.safeDecrypt(suggested.roleTitle) || suggested.roleTitle : parsed?.roleTitle || (suggested ? cryptoService.safeDecrypt(suggested.roleTitle) || suggested.roleTitle : ''), suggestedApplicationId: suggested?.id || null, recovery: Boolean(recovering), error });
     }
     const total = noise.length ? await this.discardNoise(userId, noise) : state.unmatchedIds?.length || 0;
     return { items, total, offset, hasMore: offset + items.length < total };
@@ -111,7 +114,8 @@ export class GmailReviewService {
     const stored = retrievalState(user.preferences);
     const before = stored ? pruneGmailReview(stored) : null;
     const prior = before?.reviewResolutions?.find(item => item.id === messageId);
-    if (prior) return { resolved: true, applicationId: prior.applicationId || null, stageApplied: false, message: 'This email was already reviewed.' };
+    if (prior && !prior.needsStatusReview) return { resolved: true, applicationId: prior.applicationId || null, stageApplied: false, message: 'This email was already reviewed.' };
+    if (prior?.needsStatusReview && action.action !== 'ignore' && (action.action !== 'link' || action.applicationId !== prior.applicationId)) throw new GmailReviewError('This email already created or linked an application. Confirm the status of that existing card instead of creating another.', 409);
     if (!before || !pruneGmailReview(before).unmatchedIds?.includes(messageId)) throw new GmailReviewError('This email is no longer pending review. Refresh the review list.', 409);
     checkBudget(userId);
     let meta: ExtractedEmailMetadata | null = null;
@@ -133,11 +137,12 @@ export class GmailReviewService {
       if (!raw) throw new GmailReviewError('This email is no longer pending review.', 409);
       const state = pruneGmailReview(raw);
       const repeated = state.reviewResolutions?.find(item => item.id === messageId);
-      if (repeated) return { resolved: true, applicationId: repeated.applicationId || null, stageApplied: false, message: 'This email was already reviewed.' };
+      if (repeated && !repeated.needsStatusReview) return { resolved: true, applicationId: repeated.applicationId || null, stageApplied: false, message: 'This email was already reviewed.' };
+      if (repeated?.needsStatusReview && action.action !== 'ignore' && (action.action !== 'link' || action.applicationId !== repeated.applicationId)) throw new GmailReviewError('Confirm the status of the previously linked application instead of creating another.', 409);
       if (!state.unmatchedIds?.includes(messageId)) throw new GmailReviewError('This email is no longer pending review.', 409);
-      if ((state.reviewResolutions?.length || 0) >= 1000) throw new GmailReviewError('The recent review limit has been reached. Please try later.', 409);
+      if (!repeated && (state.reviewResolutions?.length || 0) >= 1000) throw new GmailReviewError('The recent review limit has been reached. Please try later.', 409);
       const result = await this.applyAction(transaction, userId, messageId, action, meta, current?.preferences);
-      state.reviewResolutions = [...(state.reviewResolutions || []), { id: messageId, at: new Date().toISOString(), action: action.action, ...(result.applicationId ? { applicationId: result.applicationId } : {}) }];
+      state.reviewResolutions = [...(state.reviewResolutions || []).filter(item => item.id !== messageId), { id: messageId, at: new Date().toISOString(), action: action.action, statusRecoveryChecked: true, needsStatusReview: false, ...(result.applicationId ? { applicationId: result.applicationId } : {}) }];
       const cleaned = pruneGmailReview(state);
       gmailRetrievalSchema.parse(cleaned);
       await transaction.$executeRaw`UPDATE "User" SET "preferences" = jsonb_set(COALESCE("preferences", '{}'::jsonb), '{gmailRetrieval}', ${JSON.stringify(cleaned)}::jsonb, true) WHERE "id" = ${userId}`;

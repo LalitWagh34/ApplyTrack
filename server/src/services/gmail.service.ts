@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { nextFollowUpDate } from './followup-cadence.js';
 import { prisma, Prisma, ApplicationStatus } from '@applytrack/database';
 import { gmailEventId, emailAddress, applicationAcknowledgement, transactionalEmail, emailStage, recruitmentMessage, roleMentioned, explicitApplicationRole, roleConflictsWithEmail, nonRecruitmentContent } from './gmail-rules.js';
-import { retrievalState, gmailRetrievalSchema, GmailRetrievalState, pruneGmailReview } from './gmail-retrieval-state.js';
+import { retrievalState, gmailRetrievalSchema, GmailRetrievalState, pruneGmailReview, queueLegacyGmailReviews } from './gmail-retrieval-state.js';
 import { classifyGmailFailure, gmailFailure, type GmailFailure, type GmailFailureCategory } from './gmail-diagnostics.js';
 import { env } from '../config/env.js';
 import { cryptoService } from './crypto.service.js';
@@ -756,10 +756,29 @@ export class GmailService {
     applications?: PreparedApplication[],
     archivedThreads?: Set<string>
   ): Promise<{ created: boolean; updated: boolean; unmatchedStage?: boolean }> {
-    if (retrievalState(user.preferences)?.reviewResolutions?.some(item => item.id === meta.messageId)) return { created: false, updated: false };
+    const receipt = retrievalState(user.preferences)?.reviewResolutions?.find(item => item.id === meta.messageId);
+    if (receipt && (receipt.action === 'ignore' || !receipt.needsStatusReview)) return { created: false, updated: false };
     if (meta.bulk || nonRecruitmentContent(meta.subject, meta.snippet) || meta.labels.some(label => label === 'SPAM' || label === 'TRASH') || this.isTransactionalOrSpam(meta.from, meta.subject)) return { created: false, updated: false };
     if (archivedThreads?.has(meta.threadId)) return { created: false, updated: false };
     if (!archivedThreads && await withGmailDbSlot(() => prisma.application.findFirst({ where: { userId: user.id, gmailThreadId: meta.threadId, isArchived: true }, select: { id: true } }))) return { created: false, updated: false };
+    if (receipt?.needsStatusReview) {
+      if (meta.labels.includes('SENT') || emailAddress(meta.from) === user.email.toLowerCase()) return { created: false, updated: false };
+      if (!receipt.applicationId) return { created: false, updated: false };
+      return withGmailDbSlot(() => prisma.$transaction(async transaction => {
+        const owners = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "id" = ${user.id} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR SHARE`;
+        if (!owners.length) throw new Error('This account is unavailable.');
+        const locked = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Application" WHERE "id" = ${receipt.applicationId} AND "userId" = ${user.id} AND "isArchived" = false FOR UPDATE`;
+        if (!locked.length) return { created: false, updated: false };
+        const app = await transaction.application.findFirst({ where: { id: receipt.applicationId, userId: user.id, isArchived: false } });
+        if (!app || app.status !== 'APPLIED') return { created: false, updated: false };
+        const stage = this.classifyEmailStage(meta.subject, meta.snippet);
+        // Legacy detail edits did not always record a stage event. Defer any
+        // card edited after its receipt to explicit review rather than guessing.
+        if (stage !== 'REJECTED' || app.updatedAt > new Date(receipt.at) || roleConflictsWithEmail(cryptoService.safeDecrypt(app.roleTitle) || app.roleTitle, cryptoService.safeDecrypt(app.companyName) || app.companyName, explicitApplicationRole(meta.subject, meta.snippet))) return { created: false, updated: false, unmatchedStage: true };
+        const result = await this.applyReviewedStatus(transaction, user.id, app.id, meta);
+        return { created: false, updated: result.updated };
+      }));
+    }
     const outbound = meta.labels.includes('SENT') || emailAddress(meta.from) === user.email.toLowerCase();
     if (!outbound) {
       const inbound = await this.processInboundStageProgression(user.id, user.email, meta, applications);
@@ -837,6 +856,7 @@ export class GmailService {
     const rows = await withGmailDbSlot(() => prisma.application.findMany({
       where: { userId }, select: { id: true, companyName: true, companyDomain: true, roleTitle: true, status: true, gmailThreadId: true, isArchived: true }
     }));
+    state = queueLegacyGmailReviews(state, rows); await save();
     const applications: PreparedApplication[] = rows.filter(app => !app.isArchived).map(app => ({ ...app, decryptedCompanyName: cryptoService.safeDecrypt(app.companyName) || app.companyName }));
     const applicationRevision = () => createHash('sha256').update(JSON.stringify(applications.map(app => [app.id, app.companyName, app.roleTitle, app.gmailThreadId]).sort((left, right) => String(left[0]).localeCompare(String(right[0]))))).digest('hex');
     const archived = new Set(rows.filter(app => app.isArchived && app.gmailThreadId).map(app => app.gmailThreadId as string));
@@ -845,7 +865,7 @@ export class GmailService {
     const recordFailure = (category: GmailFailureCategory) => failureCounts.set(category, (failureCounts.get(category) || 0) + 1);
     let initialScanFinished = false;
     const processIds = async (messageIds: string[]): Promise<string[]> => {
-      const resolved = new Set((state!.reviewResolutions || []).map(item => item.id));
+      const resolved = new Set((state!.reviewResolutions || []).filter(item => item.action === 'ignore' || !item.needsStatusReview).map(item => item.id));
       const batch = messageIds.slice(0, 100).filter(id => !resolved.has(id));
       const remaining = messageIds.slice(100);
       const metadata: ExtractedEmailMetadata[] = [];
@@ -856,7 +876,11 @@ export class GmailService {
           catch (error) {
             if (isGmailAuthorizationError(error)) throw new GmailRetrievalError('Gmail permission expired. Reconnect Gmail and try again.', 401);
             if (!isGmailHistoryExpired(error)) { failed.push(id); recordFailure(classifyGmailFailure(error, 'gmail')); }
-            else if (state!.unmatchedIds) state!.unmatchedIds = state!.unmatchedIds.filter(saved => saved !== id);
+            else {
+              if (state!.unmatchedIds) state!.unmatchedIds = state!.unmatchedIds.filter(saved => saved !== id);
+              const receipt = state!.reviewResolutions?.find(item => item.id === id);
+              if (receipt?.needsStatusReview) receipt.needsStatusReview = false;
+            }
           }
         }));
       }
@@ -864,7 +888,10 @@ export class GmailService {
       for (const meta of metadata) {
         if (meta.date.getTime() < Date.parse(state!.cutoff) && !state!.unmatchedIds?.includes(meta.messageId)) continue;
         try {
-          const outcome = await this.processGmailMessage(user, meta, applications, archived);
+          const preferences = user.preferences && typeof user.preferences === 'object' && !Array.isArray(user.preferences) ? user.preferences : {};
+          const outcome = await this.processGmailMessage({ ...user, preferences: { ...preferences, gmailRetrieval: state } }, meta, applications, archived);
+          const receipt = state!.reviewResolutions?.find(item => item.id === meta.messageId && item.needsStatusReview);
+          if (receipt && !outcome.unmatchedStage) receipt.needsStatusReview = false;
           if (outcome.created || outcome.updated) syncedCount++;
           if (outcome.unmatchedStage && !state!.snapshotComplete) {
             const deferred = new Set(state!.deferredIds || []);

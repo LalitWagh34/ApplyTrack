@@ -2,7 +2,7 @@
  * Applications Service
  * Business logic for job applications lifecycle, Kanban transitions, and activity timelines
  */
-import { prisma, ApplicationStatus, PriorityLevel } from '@applytrack/database';
+import { prisma, Prisma, ApplicationStatus, PriorityLevel } from '@applytrack/database';
 import { cryptoService } from '../../services/crypto.service.js';
 import { nextFollowUpDate } from '../../services/followup-cadence.js';
 import {
@@ -208,7 +208,7 @@ export class ApplicationsService {
       return null;
     }
 
-    const updateData: Record<string, any> = {};
+    const updateData: Prisma.ApplicationUpdateInput = {};
 
     if (data.companyName) updateData.companyName = cryptoService.encrypt(data.companyName);
     if (data.companyDomain !== undefined) updateData.companyDomain = data.companyDomain;
@@ -217,6 +217,10 @@ export class ApplicationsService {
     if (data.salaryRange !== undefined) updateData.salaryRange = data.salaryRange ? cryptoService.encrypt(data.salaryRange) : null;
     if (data.jobUrl !== undefined) updateData.jobUrl = data.jobUrl ? cryptoService.encrypt(data.jobUrl) : null;
     if (data.status) updateData.status = data.status as ApplicationStatus;
+    if (data.status && data.status !== existing.status) {
+      updateData.timeline = { create: { eventType: 'STATUS_CHANGED', description: `Moved stage from ${existing.status} to ${data.status}`, metadata: { previousStatus: existing.status, newStatus: data.status, source: 'manual' } } };
+      if (data.status === 'OFFER' || data.status === 'REJECTED') updateData.nextFollowUpDate = null;
+    }
     if (data.priority) updateData.priority = data.priority as PriorityLevel;
     if (data.stageDueDate !== undefined) updateData.stageDueDate = data.stageDueDate ? new Date(data.stageDueDate) : null;
     if (data.notes !== undefined) updateData.notes = data.notes ? cryptoService.encrypt(data.notes) : null;

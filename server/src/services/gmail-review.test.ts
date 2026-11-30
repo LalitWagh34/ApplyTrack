@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import Module from 'node:module';
 import test from 'node:test';
 import { classifyGmailFailure, gmailFailure } from './gmail-diagnostics.js';
-import { pruneGmailReview, retrievalState, GMAIL_REVIEW_RETENTION_MS, type GmailRetrievalState } from './gmail-retrieval-state.js';
+import { pruneGmailReview, retrievalState, queueLegacyGmailReviews, GMAIL_REVIEW_RETENTION_MS, type GmailRetrievalState } from './gmail-retrieval-state.js';
 import type { ExtractedEmailMetadata } from './gmail.service.js';
 
 test('diagnostics separate access, quotas, database and parsing without exposing raw error content', () => {
@@ -29,10 +29,27 @@ test('review expiry removes old IDs and resolutions, retains fresh retries, and 
   assert.equal(cleaned.unmatchedSeenAt?.legacy, new Date(now).toISOString());
 });
 
+test('legacy recovery queues only unchecked reviews of owned Applied cards and remains bounded and idempotent', () => {
+  const at = new Date().toISOString();
+  const state: GmailRetrievalState = { cursor: '100', cutoff: at, snapshotPages: 5, snapshotComplete: true, reviewResolutions: [
+    { id: 'recover', action: 'create', applicationId: 'applied', at }, { id: 'ignored', action: 'ignore', applicationId: 'applied', at },
+    { id: 'archived', action: 'create', applicationId: 'archived-app', at }, { id: 'corrected', action: 'link', applicationId: 'rejected', at },
+    { id: 'new-review', action: 'create', applicationId: 'applied', statusRecoveryChecked: true, at }, { id: 'foreign', action: 'create', applicationId: 'foreign-app', at }
+  ] };
+  const apps = [{ id: 'applied', status: 'APPLIED', isArchived: false }, { id: 'rejected', status: 'REJECTED', isArchived: false }, { id: 'archived-app', status: 'APPLIED', isArchived: true }] as const;
+  const queued = queueLegacyGmailReviews(state, apps);
+  assert.deepEqual(queued.unmatchedIds, ['recover']); assert.deepEqual(queued.unmatchedRetryIds, ['recover']);
+  assert.equal(queued.reviewResolutions?.find(item => item.id === 'recover')?.needsStatusReview, true);
+  const retried = queueLegacyGmailReviews({ ...queued, unmatchedRetryIds: [] }, apps);
+  assert.deepEqual(retried.unmatchedIds, ['recover']); assert.deepEqual(retried.unmatchedRetryIds, []);
+  const full = queueLegacyGmailReviews({ ...state, unmatchedIds: Array.from({ length: 500 }, (_, index) => `pending-${index}`) }, apps);
+  assert.equal(full.unmatchedIds?.length, 500); assert.equal(full.reviewResolutions?.find(item => item.id === 'recover')?.statusRecoveryChecked, undefined);
+});
+
 test('review is owner-scoped, atomic and idempotent; creates encrypt fields, links respect chronology, and ignore never calls Gmail', async t => {
   const encode = (value: string) => `vault:${value}`;
   const owner = 'review-owner';
-  const user = { id: owner, encryptedGoogleToken: 'fixture', preferences: { targetRole: 'Engineer', gmailRetrieval: {} as GmailRetrievalState } };
+  const user = { id: owner, email: 'owner@example.test', encryptedGoogleToken: 'fixture', preferences: { targetRole: 'Engineer', gmailRetrieval: {} as GmailRetrievalState } };
   const now = new Date(); const mailDate = new Date(now.getTime() - 2 * 86_400_000); const appliedDate = new Date(now.getTime() - 10 * 86_400_000).toISOString().slice(0, 10);
   user.preferences.gmailRetrieval = { cursor: '100', cutoff: new Date(now.getTime() - 45 * 86_400_000).toISOString(), classificationVersion: 2, snapshotComplete: true, snapshotPages: 5, unmatchedIds: ['ignore', 'create', 'link', 'foreign', 'archived', 'busy', 'rollback'] };
   interface Row { id: string; userId: string; companyName: string; roleTitle: string; companyDomain: string | null; gmailThreadId: string | null; status: string; appliedDate: Date; updatedAt: Date; isArchived: boolean; lastInboundDate: Date | null; hasReply: boolean; nextFollowUpDate: Date | null }
@@ -72,7 +89,7 @@ test('review is owner-scoped, atomic and idempotent; creates encrypt fields, lin
   };
   let serial = Promise.resolve();
   const stubs: Array<[string, unknown]> = [
-    ['@applytrack/database', { prisma: { application, user: { findFirst: async ({ where }: { where: { id: string } }) => where.id === owner ? user : null },
+    ['@applytrack/database', { prisma: { application, $executeRaw: transaction.$executeRaw, user: { findFirst: async ({ where }: { where: { id: string } }) => where.id === owner ? user : null, findUnique: async () => user },
       $transaction: (fn: (client: typeof transaction) => Promise<unknown>) => {
         const result = serial.then(async () => {
           const rowSnapshot = structuredClone(rows), eventSnapshot = structuredClone(events), preferences = structuredClone(user.preferences), previousCreations = creations;
@@ -80,7 +97,8 @@ test('review is owner-scoped, atomic and idempotent; creates encrypt fields, lin
         }); serial = result.then(() => {}, () => {}); return result;
       } }, ApplicationStatus: { APPLIED: 'APPLIED', OA_TEST: 'OA_TEST', INTERVIEW: 'INTERVIEW', OFFER: 'OFFER', REJECTED: 'REJECTED', GHOSTED: 'GHOSTED' } }],
     ['../config/env.js', { env: {} }],
-    ['./crypto.service.js', { cryptoService: { encrypt: encode, safeDecrypt: (value: string) => value?.replace(/^vault:/, '') } }]
+    ['googleapis', { google: { auth: { OAuth2: class { setCredentials() {} } }, gmail: () => ({ users: { history: { list: async () => ({ data: { history: [], historyId: '200' } }) } } }) } }],
+    ['./crypto.service.js', { cryptoService: { decrypt: () => 'fixture', encrypt: encode, safeDecrypt: (value: string) => value?.replace(/^vault:/, '') } }]
   ];
   for (const [specifier, exports] of stubs) {
     const id = require.resolve(specifier), previous = require.cache[id], replacement = new Module(id); replacement.filename = id; replacement.loaded = true; replacement.exports = exports; require.cache[id] = replacement;
@@ -93,8 +111,8 @@ test('review is owner-scoped, atomic and idempotent; creates encrypt fields, lin
   const { gmailService } = require('./gmail.service.js') as typeof import('./gmail.service.js');
   const { gmailReviewService, gmailReviewActionSchema } = require('./gmail-review.service.js') as typeof import('./gmail-review.service.js');
   const meta = (id: string): ExtractedEmailMetadata => ({ messageId: id, threadId: `thread-${id}`, from: 'careers@agoda.test', to: 'me@example.test',
-    subject: id === 'contest' ? 'LeetCode Weekly Contest coding challenge' : id === 'promo' ? 'Free interview preparation masterclass' : id === 'preview-only' ? 'Regarding your Application to PreviewCo' : `${id === 'archived' ? 'DismissedCo' : id === 'link' ? 'OtherCo' : 'Agoda'} Software Engineer Intern application outcome`,
-    snippet: id === 'contest' || id === 'promo' ? 'Join our event and improve your skills.' : id === 'preview-only' ? 'Thank you for your interest. Read the original email for the outcome.' : 'We will not be moving forward with your application.', date: mailDate, companyName: 'Agoda', labels: [], automated: true, bulk: false, isLikelyJobApplication: false });
+    subject: id === 'contest' ? 'LeetCode Weekly Contest coding challenge' : id === 'promo' ? 'Free interview preparation masterclass' : id === 'preview-only' || id === 'legacy-unclear' ? 'Regarding your Application to PreviewCo' : `${id === 'archived' ? 'DismissedCo' : id === 'link' ? 'OtherCo' : 'Agoda'} Software Engineer Intern application outcome`,
+    snippet: id === 'contest' || id === 'promo' ? 'Join our event and improve your skills.' : id === 'preview-only' || id === 'legacy-unclear' ? 'Thank you for your interest. Read the original email for the outcome.' : 'We will not be moving forward with your application.', date: mailDate, companyName: 'Agoda', labels: [], automated: true, bulk: false, isLikelyJobApplication: false });
   t.mock.method(gmailService, 'fetchReviewMetadata', async (_user: string, ids: string[]) => { fetches++; return ids.map(id => ({ id, meta: meta(id), error: null })); });
   assert.equal(gmailReviewActionSchema.safeParse({ action: 'ignore', userId: 'other' }).success, false);
   assert.equal(gmailReviewActionSchema.safeParse({ action: 'create', companyName: 'Agoda', roleTitle: 'Intern', appliedDate: '2026-02-31' }).success, false);
@@ -138,4 +156,32 @@ test('review is owner-scoped, atomic and idempotent; creates encrypt fields, lin
   const confirmed = await gmailReviewService.resolve(owner, 'preview-only', { ...previewInput, confirmedStage: 'REJECTED' });
   assert.equal(confirmed.stageApplied, true); assert.equal(rows.get('created-2')?.status, 'REJECTED');
   assert.ok([...events.values()].some(event => event.applicationId === 'created-2' && JSON.stringify(event.metadata).includes('confirmedByUser')));
+  const clearId = '10000000-0000-4000-8000-000000000003', unclearId = '10000000-0000-4000-8000-000000000004', manualId = '10000000-0000-4000-8000-000000000005', editedId = '10000000-0000-4000-8000-000000000006';
+  rows.set(clearId, makeRow(clearId)); rows.set(unclearId, makeRow(unclearId, owner, 'PreviewCo')); rows.set(manualId, makeRow(manualId)); rows.set(editedId, makeRow(editedId));
+  events.set('newer-manual', { id: 'newer-manual', applicationId: manualId, eventType: 'STATUS_CHANGED', createdAt: now, description: 'Manual status change' });
+  user.preferences.gmailRetrieval.reviewResolutions!.push(
+    { id: 'legacy-clear', action: 'create', applicationId: clearId, at: now.toISOString() },
+    { id: 'legacy-unclear', action: 'create', applicationId: unclearId, at: now.toISOString() },
+    { id: 'legacy-manual', action: 'create', applicationId: manualId, at: now.toISOString() },
+    { id: 'legacy-edited', action: 'create', applicationId: editedId, at: new Date(now.getTime() - 5000).toISOString() }
+  );
+  user.preferences.gmailRetrieval.pending = { kind: 'history', ids: ['saved-page-failure'], nextCursor: 'saved-cursor' };
+  const reads = new Map<string, number>(); let failSavedPage = true;
+  t.mock.method(gmailService, 'fetchMessageMetadata', async (_owner: string, id: string) => {
+    reads.set(id, (reads.get(id) || 0) + 1); if (id === 'saved-page-failure' && failSavedPage) throw new Error('Temporary Gmail failure'); return meta(id);
+  });
+  const recovered = await gmailService.syncMailbox(owner, 'fixture-lease');
+  assert.equal(recovered.partial, true); assert.equal(rows.get(clearId)?.status, 'REJECTED'); assert.equal(rows.get(unclearId)?.status, 'APPLIED'); assert.equal(rows.get(manualId)?.status, 'APPLIED');
+  assert.equal(creations, 2); assert.deepEqual(user.preferences.gmailRetrieval.pending?.ids, ['saved-page-failure']);
+  assert.equal(rows.get(editedId)?.status, 'APPLIED'); assert.ok(user.preferences.gmailRetrieval.unmatchedIds?.includes('legacy-edited'));
+  assert.ok(user.preferences.gmailRetrieval.unmatchedIds?.includes('legacy-unclear')); assert.equal(user.preferences.gmailRetrieval.unmatchedIds?.includes('legacy-clear'), false);
+  assert.equal(reads.get('ignore'), undefined); assert.equal(reads.get('create'), undefined);
+  const recoveryList = await gmailReviewService.list(owner, 0);
+  const item = recoveryList.items.find(item => item.id === 'legacy-unclear'); assert.equal(item?.recovery, true); assert.equal(item?.suggestedApplicationId, unclearId); assert.equal(item?.companyName, 'PreviewCo');
+  await assert.rejects(gmailReviewService.resolve(owner, 'legacy-unclear', { ...previewInput, confirmedStage: 'REJECTED' }), /existing card/);
+  const corrected = await gmailReviewService.resolve(owner, 'legacy-unclear', { action: 'link', applicationId: unclearId, confirmedStage: 'REJECTED' });
+  assert.equal(corrected.stageApplied, true); assert.equal(rows.get(unclearId)?.status, 'REJECTED'); assert.equal(creations, 2);
+  const clearReads = reads.get('legacy-clear'); failSavedPage = false;
+  await gmailService.syncMailbox(owner, 'fixture-lease');
+  assert.equal(reads.get('legacy-clear'), clearReads); assert.equal(creations, 2);
 });

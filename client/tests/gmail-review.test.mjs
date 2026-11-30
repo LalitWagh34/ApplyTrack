@@ -112,6 +112,20 @@ test('an unclear preview cannot silently create an Applied card; user must selec
   assert.equal(actions[0].confirmedStage, 'REJECTED');
 });
 
+test('recovered email selects its existing card and prevents creating a duplicate', async t => {
+  const { EmailReview, state } = await renderFixture(t); const actions = [];
+  const item = { ...page.items[0], detectedStage: null, recovery: true, suggestedApplicationId: 'existing-card' };
+  const render = () => { state.index = 0; return EmailReview({ item, applications: [], disabled: false, onAction: async (id, action) => { actions.push({ id, action }); } }); };
+  let tree = render();
+  assert.equal(elements(tree).find(node => node.type === 'button' && text(node) === 'Create application').props.disabled, true);
+  const selects = elements(tree).filter(node => node.type === 'select');
+  assert.equal(selects[0].props.value, 'existing-card'); assert.equal(selects[0].props.disabled, true);
+  assert.ok(text(tree).includes('This earlier review left the application as Applied'));
+  selects[1].props.onChange({ target: { value: 'REJECTED' } }); tree = render();
+  elements(tree).find(node => node.type === 'button' && text(node) === 'Confirm link').props.onClick();
+  assert.deepEqual(actions[0], { id: 'email-1', action: { action: 'link', applicationId: 'existing-card', confirmedStage: 'REJECTED' } });
+});
+
 test('review loading and errors are distinct from a successful empty result', async t => {
   const { GmailReviewPanel, state } = await renderFixture(t);
   const render = values => { state.values = values; state.index = 0; return GmailReviewPanel({ applications: [], onClose() {}, onResolved() {} }); };

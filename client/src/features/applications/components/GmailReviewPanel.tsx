@@ -18,15 +18,16 @@ function EmailReview({ item, applications, disabled, onAction }: { item: GmailRe
     {item.from && <p className="gmail-review-from">{item.from}</p>}
     {item.receivedAt && <p className="gmail-review-date">Received {new Date(item.receivedAt).toLocaleDateString()} · Review expires {new Date(item.expiresAt).toLocaleDateString()}</p>}
     {item.snippet && <p className="gmail-review-snippet">{item.snippet}</p>}
+    {item.recovery && <p className="gmail-review-notice">This earlier review left the application as Applied. Confirm the email’s status for the existing card below.</p>}
     {item.error && <p role="alert" className="gmail-review-error">{item.error}</p>}
     <fieldset disabled={disabled || Boolean(item.error)} className="gmail-review-fields">
       <legend className="pipeline-sr-only">Resolve {item.subject}</legend>
       <div className="gmail-review-choices">
         <button type="button" aria-pressed={mode === 'link'} onClick={() => setMode('link')}>Link existing</button>
-        <button type="button" aria-pressed={mode === 'create'} onClick={() => setMode('create')}>Create application</button>
+        <button type="button" aria-pressed={mode === 'create'} disabled={Boolean(item.recovery)} onClick={() => setMode('create')}>Create application</button>
       </div>
-      {mode === 'link' ? <label>Matching application<select value={applicationId} onChange={event => setApplicationId(event.target.value)}>
-        <option value="">Choose an application</option>{applications.map(app => <option key={app.id} value={app.id}>{app.companyName} · {app.roleTitle}</option>)}
+      {mode === 'link' ? <label>Matching application<select value={applicationId} disabled={Boolean(item.recovery)} onChange={event => setApplicationId(event.target.value)}>
+        {item.recovery && item.suggestedApplicationId ? <option value={item.suggestedApplicationId}>{item.companyName} · {item.roleTitle}</option> : <><option value="">Choose an application</option>{applications.map(app => <option key={app.id} value={app.id}>{app.companyName} · {app.roleTitle}</option>)}</>}
       </select></label> : <div className="gmail-review-create">
         <label>Company<input value={companyName} maxLength={200} onChange={event => setCompanyName(event.target.value)} /></label>
         <label>Role<input value={roleTitle} maxLength={200} onChange={event => setRoleTitle(event.target.value)} /></label>
