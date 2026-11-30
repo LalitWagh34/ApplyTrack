@@ -375,3 +375,11 @@ To prevent Google API quota burn, race conditions, and denial of service:
    * Resume PDF parsing: 10 req / hour.
    * Pub/Sub webhook receiver: 600 req / minute.
    * Follow-up draft generation: 30 req / hour.
+
+### Activity Gmail retrieval
+
+Activity sync uses a private `User.preferences.gmailRetrieval` PostgreSQL checkpoint; profile and auth responses exclude it. No schema migration or additional Redis polling is needed. The first scan checks at most five pages of 100 messages, including archived incoming mail, and only imports applications dated within the last 45 days. Gmail metadata scope does not allow search queries, so received dates are checked after fetching headers. Older messages can consume the 500-message scan allowance.
+
+Each request processes bounded batches and persists pending message IDs before processing. Use **Sync now** to continue an unfinished import; automatic activity sync retains its 15-minute cooldown. Incremental history captures messages arriving during the initial scan and advances only after a page succeeds. Failed messages stay pending for retry, and incomplete responses do not update the last successful sync timestamp. Expired history starts another bounded recovery scan.
+
+Gmail timeline events use stable per-user/message IDs and encrypted descriptions. Application updates lock and reread the owned row before changing a stage; old messages cannot overwrite newer stages. Acknowledgements preserve follow-up reminders, ambiguous company/role matches are left untouched, and archived applications are never automatically restored. The optional push worker shares these processing rules. Existing plaintext timeline rows are not rewritten by this change.

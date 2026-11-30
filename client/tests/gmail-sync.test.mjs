@@ -41,6 +41,17 @@ function text(node) {
 }
 const expiryCases = [null, '2020-01-01T00:00:00Z', 'invalid', '2030-01-01T00:00:00Z'];
 
+test('expired Gmail permissions offer reconnect even while the account remains linked', () => {
+  let connections = 0;
+  const tree = GmailSyncStatus({ user: { id: 'a', hasGoogleLinked: true }, isSyncing: false,
+    lastManualSyncAt: null, error: 'Gmail permission expired. Reconnect Gmail and try again.',
+    onConnect: () => { connections++; }, onSync: () => assert.fail('Must reconnect') });
+  const button = elements(tree).find(element => element.type === 'button');
+  assert.equal(text(button), 'Reconnect Gmail');
+  button.props.onClick();
+  assert.equal(connections, 1);
+});
+
 test('navbar Sync uses manual sync for linked Gmail regardless of watch status', () => {
   for (const googleWatchExpiry of expiryCases) {
     let syncs = 0;

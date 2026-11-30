@@ -40,6 +40,7 @@ test('manual sync, watch updates and ingest share database slots while profiles 
   };
   const gmail = {
     users: {
+      getProfile: async () => ({ data: { historyId: '100' } }),
       messages: { list: async () => ({ data: { messages: [] } }) },
       history: { list: async () => ({ data: { history: [], historyId: '200' } }) },
       watch: async () => ({ data: { historyId: '200', expiration: String(Date.now() + 86_400_000) } })
@@ -48,6 +49,8 @@ test('manual sync, watch updates and ingest share database slots while profiles 
   const stubs: Array<[string, unknown]> = [
     ['@applytrack/database', {
       prisma: {
+        application: { findMany: async () => databaseQuery(async () => []) },
+        $executeRaw: async () => databaseQuery(async () => 1),
         user: {
           findUnique: async (args: { select?: { createdAt?: boolean } }) => databaseQuery(async () => user, args.select?.createdAt === true),
           updateMany: async () => databaseQuery(async () => ({ count: 1 }))

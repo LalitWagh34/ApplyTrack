@@ -3,6 +3,7 @@
  * Manages Google OAuth 2.0 & GitHub OAuth authentication, token encryption, and user synchronization
  */
 import { google } from 'googleapis';
+import { publicPreferences } from '../../services/gmail-retrieval-state.js';
 import { prisma } from '@applytrack/database';
 import { createHash, randomBytes } from 'node:crypto';
 import type Redis from 'ioredis';
@@ -328,7 +329,7 @@ export class AuthService {
       gmailLastSyncAt: user.gmailLastSyncAt,
       gmailSyncMode: env.GMAIL_SYNC_MODE,
       hasGithubLinked: Boolean(user.githubId),
-      preferences: user.preferences || {},
+      preferences: publicPreferences(user.preferences),
       createdAt: user.createdAt
     };
   }

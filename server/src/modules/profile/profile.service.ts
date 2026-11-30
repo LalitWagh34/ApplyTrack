@@ -6,6 +6,7 @@
 import { prisma, Prisma } from '@applytrack/database';
 import pdf from 'pdf-parse';
 import { z } from 'zod';
+import { publicPreferences } from '../../services/gmail-retrieval-state.js';
 import type { AiOptions } from '../../services/ai-provider.service.js';
 import { generateAiJson } from '../../services/ai-generation.service.js';
 import { env } from '../../config/env.js';
@@ -191,7 +192,7 @@ Do not wrap with markdown code blocks or add conversational text. Return only va
       gmailLastSyncAt: updatedUser.gmailLastSyncAt,
       gmailSyncMode: env.GMAIL_SYNC_MODE,
       hasGithubLinked: Boolean(updatedUser.githubId),
-      preferences: updatedPrefs
+      preferences: publicPreferences(updatedPrefs)
     };
     });
   }

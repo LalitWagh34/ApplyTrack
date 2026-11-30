@@ -10,6 +10,7 @@ test('automatic sync is gated across callers; manual sync bypasses cooldown and 
   let syncCalls = 0;
   let redisCalls = 0;
   let fail = false;
+  let partial = false;
   let wait: Promise<void> | undefined;
   const stubs: Array<[string, unknown]> = [
     ['@applytrack/database', { prisma: {
@@ -38,7 +39,7 @@ test('automatic sync is gated across callers; manual sync bypasses cooldown and 
     } }],
     ['./gmail.service.js', { gmailService: { syncMailbox: async () => {
       syncCalls++; if (wait) await wait; if (fail) throw new Error('Temporary Gmail error');
-      return { syncedCount: 1, message: 'Synced' };
+      return { syncedCount: 1, message: 'Synced', partial, hasMore: partial };
     } } }],
     ['./redis-cache.service.js', { redisCache: {
       acquireLock: async () => { redisCalls++; return true; }, releaseLock: async () => { redisCalls++; }
@@ -63,10 +64,18 @@ test('automatic sync is gated across callers; manual sync bypasses cooldown and 
   assert.equal(syncCalls, 1);
   assert.equal(redisCalls, 1);
   finish(); await first; wait = undefined;
-  assert.equal(syncCalls, 1); assert.equal(redisCalls, 1);
+  assert.equal(syncCalls, 1); assert.equal(redisCalls, 2);
   const skipped = await syncGmailForUser('a', 'auto');
-  assert.equal(skipped.reason, 'cooldown'); assert.equal(redisCalls, 1);
+  assert.equal(skipped.reason, 'cooldown'); assert.equal(redisCalls, 2);
   await syncGmailForUser('a', 'manual'); assert.equal(syncCalls, 2);
+  const previousCompleted = row.gmailLastSyncAt;
+  partial = true;
+  const unfinished = await syncGmailForUser('a', 'manual');
+  assert.equal(unfinished.completedAt, null);
+  assert.equal(unfinished.hasMore, true);
+  assert.equal(row.gmailLastSyncAt, previousCompleted);
+  assert.equal(row.token, null);
+  partial = false;
   now += 900_001; fail = true;
   await assert.rejects(syncGmailForUser('a', 'auto'), /Temporary Gmail/);
   assert.equal(row.token, null);

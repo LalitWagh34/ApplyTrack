@@ -4,12 +4,11 @@
  * auto-tracks candidates, and marks inbound replies to cancel follow-up timers.
  */
 import { Worker, Job } from 'bullmq';
-import { prisma, ApplicationStatus, PriorityLevel } from '@applytrack/database';
-import { followUpCadenceDays } from '../services/followup-cadence.js';
+import { prisma } from '@applytrack/database';
 import { QUEUE_NAMES, queueConnection, gmailIngestQueue } from '../config/bullmq.js';
 import { startQueueWorker } from './worker-lifecycle.js';
 import { gmailService } from '../services/gmail.service.js';
-import { isUniqueConstraintViolation, shouldAdvanceHistoryCursor } from '../services/gmail-consistency.utils.js';
+import { shouldAdvanceHistoryCursor } from '../services/gmail-consistency.utils.js';
 import { withGmailDbSlot } from '../services/gmail-db.service.js';
 
 interface EmailIngestJobPayload {
@@ -55,96 +54,15 @@ export function createEmailIngestWorker(): Worker {
       let replyDetectedCount = 0;
 
       const processChanges = async (changes: MessageChangeSet): Promise<void> => {
-        // Process OUTBOUND Sent Messages (Detect Job Applications)
-        for (const messageId of changes.sentMessageIds) {
-          const meta = await gmailService.fetchMessageMetadata(user.id, messageId);
-          if (!meta) continue;
-
-          // Check if thread is already tracked
-          const existing = await withGmailDbSlot(() => prisma.application.findFirst({
-            where: {
-              userId: user.id,
-              OR: [
-                { gmailThreadId: meta.threadId },
-                {
-                  companyName: { equals: meta.companyName, mode: 'insensitive' },
-                  createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
-                }
-              ]
-            }
-          }));
-
-          if (existing) {
-            if (existing.isArchived) {
-              await withGmailDbSlot(() => prisma.application.update({
-                where: { id: existing.id },
-                data: {
-                  isArchived: false,
-                  status: ApplicationStatus.APPLIED
-                }
-              }));
-              newTrackedCount++;
-            }
-            continue;
-          }
-
-          if (meta.isLikelyJobApplication) {
-            // Auto-create application card
-            const initialFollowUp = new Date(meta.date.getTime() + followUpCadenceDays(user.preferences) * 86_400_000);
-
-            try {
-              await withGmailDbSlot(() => prisma.application.create({
-                data: {
-                userId: user.id,
-                companyName: meta.companyName,
-                companyDomain: meta.companyDomain || null,
-                roleTitle: meta.subject || 'Application via Cold Email',
-                notes: 'Source: Cold Mail',
-                status: ApplicationStatus.APPLIED,
-                priority: PriorityLevel.MEDIUM,
-                appliedDate: meta.date,
-                gmailThreadId: meta.threadId,
-                lastOutboundDate: meta.date,
-                nextFollowUpDate: initialFollowUp,
-                timeline: {
-                  create: {
-                    eventType: 'EMAIL_SENT',
-                    description: `Auto-detected application to ${meta.companyName} via Gmail sync`,
-                    metadata: {
-                      threadId: meta.threadId,
-                      recipient: meta.to,
-                      subject: meta.subject
-                    }
-                  }
-                }
-                }
-              }));
-            } catch (error: unknown) {
-              if (!isUniqueConstraintViolation(error)) throw error;
-
-              const concurrentApplication = await withGmailDbSlot(() => prisma.application.findFirst({
-                where: { userId: user.id, gmailThreadId: meta.threadId }
-              }));
-              if (!concurrentApplication) throw error;
-              continue;
-            }
-
-            newTrackedCount++;
-          }
-        }
-
-        // Process INBOUND Messages (Recruiter Reply & Stage Progression Radar)
-        for (const messageId of changes.inboxMessageIds) {
-          const meta = await gmailService.fetchMessageMetadata(user.id, messageId);
-          if (!meta) continue;
-
-          // Skip spam/transactional
-          if (gmailService.isTransactionalOrSpam(meta.from, meta.subject)) continue;
-
-          // Process 3-layer domain match and OA/Interview progression
-          const res = await gmailService.processInboundStageProgression(user.id, user.email, meta);
-          if (res.updated) {
-            replyDetectedCount++;
+        const ids = [...new Set([...changes.sentMessageIds, ...changes.inboxMessageIds])];
+        for (let offset = 0; offset < ids.length; offset += 6) {
+          const messages = await Promise.all(ids.slice(offset, offset + 6).map(id => gmailService.fetchMessageMetadata(user.id, id)));
+          messages.sort((left, right) => (left?.date.getTime() || 0) - (right?.date.getTime() || 0));
+          for (const meta of messages) {
+            if (!meta) continue;
+            const outcome = await gmailService.processGmailMessage(user, meta);
+            if (outcome.created) newTrackedCount++;
+            if (outcome.updated) replyDetectedCount++;
           }
         }
       };

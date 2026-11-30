@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, CircleAlert, RefreshCw, X } from 'lucide-react';
 
 export interface GmailSyncFeedbackState {
-  kind: 'progress' | 'busy' | 'success' | 'error';
+  kind: 'progress' | 'busy' | 'success' | 'error' | 'partial';
   message: string;
 }
 
@@ -15,7 +15,7 @@ export function GmailSyncFeedback({ feedback, onDismiss, onSettings }: {
   const { kind, message } = feedback;
   const moving = kind === 'progress' || kind === 'busy';
   useEffect(() => {
-    if (kind === 'progress' || kind === 'error') return;
+    if (kind === 'progress' || kind === 'error' || kind === 'partial') return;
     const timer = window.setTimeout(() => setLeaving(true), kind === 'busy' ? 6000 : 4500);
     return () => window.clearTimeout(timer);
   }, [kind]);
@@ -26,7 +26,8 @@ export function GmailSyncFeedback({ feedback, onDismiss, onSettings }: {
   }, [leaving, onDismiss]);
   const title = kind === 'progress' ? 'Checking your Gmail'
     : kind === 'busy' ? 'Sync in progress'
-      : kind === 'success' ? 'Gmail is up to date' : 'Gmail needs attention';
+      : kind === 'partial' ? 'Gmail check needs another step'
+        : kind === 'success' ? 'Gmail is up to date' : 'Gmail needs attention';
 
   return <aside className={`gmail-feedback gmail-feedback--${kind}${leaving ? ' gmail-feedback--leaving' : ''}`}
     role={kind === 'error' ? 'alert' : 'status'} aria-live={kind === 'error' ? 'assertive' : 'polite'} aria-atomic="true">

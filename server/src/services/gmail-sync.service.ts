@@ -18,6 +18,10 @@ export interface GmailSyncResult {
   completedAt: string | null;
   nextAutoSyncAt: string | null;
   skipped: boolean;
+  partial?: boolean;
+  hasMore?: boolean;
+  failedCount?: number;
+  scannedCount?: number;
   reason?: 'cooldown' | 'busy';
 }
 function nextAutoSyncAt(state: SyncState): string | null {
@@ -59,7 +63,12 @@ export async function syncGmailForUser(userId: string, trigger: 'manual' | 'auto
   try {
     redisLockAcquired = await redisCache.acquireLock(lockKey, 60, token);
     if (!redisLockAcquired) throw new GmailSyncError('Sync is running or on cooldown. Please wait 60 seconds.', 429);
-    const result = await gmailService.syncMailbox(userId);
+    const result = await gmailService.syncMailbox(userId, token);
+    if (result.partial || result.hasMore) {
+      const released = await prisma.$executeRaw`UPDATE "User" SET "gmailSyncLeaseToken" = NULL, "gmailSyncLeaseUntil" = NULL, "gmailAutoSyncAttemptAt" = CURRENT_TIMESTAMP WHERE "id" = ${userId} AND "gmailSyncLeaseToken" = ${token}`;
+      if (!released) throw new GmailSyncError('Sync ownership expired. Refresh and try again.', 409);
+      return { ...result, skipped: false, completedAt: null, nextAutoSyncAt: new Date(Date.now() + 15 * 60_000).toISOString() };
+    }
     const finished = await prisma.$queryRaw<Array<{ gmailLastSyncAt: Date }>>`
       UPDATE "User" SET "gmailLastSyncAt" = CURRENT_TIMESTAMP,
         "gmailSyncLeaseToken" = NULL, "gmailSyncLeaseUntil" = NULL
@@ -71,7 +80,6 @@ export async function syncGmailForUser(userId: string, trigger: 'manual' | 'auto
       nextAutoSyncAt: new Date(completedAt.getTime() + 15 * 60_000).toISOString() };
   } catch (error) {
     await releaseLease().catch(() => {});
-    if (redisLockAcquired) await redisCache.releaseLock(lockKey, token);
     throw error;
-  }
+  } finally { if (redisLockAcquired) await redisCache.releaseLock(lockKey, token); }
 }

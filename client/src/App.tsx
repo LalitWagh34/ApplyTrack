@@ -298,9 +298,9 @@ export function AppContent() {
       if (!result.skipped) {
         await fetchData();
         if (applicationsCache.isSameSession(session)) window.dispatchEvent(new Event('applytrack-applications-changed'));
-        if (applicationsCache.isSameSession(session)) setGmailSyncFeedback({ kind: 'success', message: result.message });
+        if (applicationsCache.isSameSession(session)) setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : 'success', message: result.message });
       } else if (trigger === 'manual') {
-        setGmailSyncFeedback({ kind: 'success', message: result.message });
+        setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : 'success', message: result.message });
       }
     } catch (error: unknown) {
       if (!applicationsCache.isSameSession(session)) return;

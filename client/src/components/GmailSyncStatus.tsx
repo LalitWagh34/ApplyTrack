@@ -53,8 +53,9 @@ export function GmailSyncStatus({
   } else if (error) {
     icon = <CircleAlert size={16} style={{ color: 'var(--stage-rejected)' }} />;
     message = error;
-    actionLabel = user.hasGoogleLinked ? 'Try again' : 'Reconnect Gmail';
-    onAction = user.hasGoogleLinked ? onSync : onConnect;
+    const reconnect = !user.hasGoogleLinked || /reconnect|permission expired|invalid.grant/i.test(error);
+    actionLabel = reconnect ? 'Reconnect Gmail' : 'Try again';
+    onAction = reconnect ? onConnect : onSync;
   } else if (!user.hasGoogleLinked) {
     icon = <Link2 size={16} style={{ color: 'var(--text-muted)' }} />;
     message = 'Gmail is not connected.';

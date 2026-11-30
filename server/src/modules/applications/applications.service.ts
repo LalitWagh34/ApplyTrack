@@ -24,7 +24,8 @@ export class ApplicationsService {
       notes: cryptoService.safeDecrypt(app.notes) ?? app.notes,
       salaryRange: cryptoService.safeDecrypt(app.salaryRange) ?? app.salaryRange,
       jobUrl: cryptoService.safeDecrypt(app.jobUrl) ?? app.jobUrl,
-      location: cryptoService.safeDecrypt(app.location) ?? app.location
+      location: cryptoService.safeDecrypt(app.location) ?? app.location,
+      ...(Array.isArray(app.timeline) ? { timeline: app.timeline.map((event: { description: string }) => ({ ...event, description: cryptoService.safeDecrypt(event.description) ?? event.description })) } : {})
     };
   }
 
