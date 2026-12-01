@@ -16,7 +16,8 @@ import {
   Sun,
   Moon,
   ChevronDown,
-  Bookmark
+  Bookmark,
+  Inbox
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.js';
 import { ProfileDropdown } from '../features/profile/components/ProfileDropdown.js';
@@ -34,6 +35,7 @@ interface NavbarProps {
   onSyncGmail?: () => void;
   isSyncing?: boolean;
   onOpenProfile?: () => void;
+  onReview?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -46,7 +48,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onLogout,
   onSyncGmail,
   isSyncing = false,
-  onOpenProfile
+  onOpenProfile,
+  onReview
 }) => {
   const { theme, toggleTheme } = useTheme();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -174,6 +177,12 @@ export const Navbar: React.FC<NavbarProps> = ({
           <span className="desktop-only workspace-sync-label">{isSyncing ? 'Syncing...' : user?.hasGoogleLinked ? 'Sync Gmail' : 'Connect Gmail'}</span>
           <span className="mobile-only">{isSyncing ? '...' : 'Sync'}</span>
         </button>
+
+        {user?.hasGoogleLinked && onReview && <button type="button" className="workspace-review-button" onClick={onReview}
+          disabled={isSyncing} aria-label={`Review emails${user.gmailReviewCount ? `: ${user.gmailReviewCount} pending` : ''}`} title="Review emails">
+          <Inbox size={15} aria-hidden="true" /><span className="desktop-only">Review</span>
+          {Boolean(user.gmailReviewCount) && <span>{user.gmailReviewCount}</span>}
+        </button>}
 
         {/* Primary Action Button (Desktop) */}
         {activeView !== 'board' && activeView !== 'list' && <button

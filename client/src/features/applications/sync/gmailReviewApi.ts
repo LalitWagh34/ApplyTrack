@@ -5,13 +5,14 @@ export interface GmailReviewItem {
   id: string; subject: string; from: string; snippet: string; receivedAt: string | null; expiresAt: string;
   detectedStage: string | null; companyName: string; roleTitle: string; suggestedApplicationId: string | null; error: string | null;
   recovery?: boolean;
+  reason?: 'status' | 'possible_duplicate';
 }
 export interface GmailReviewPage { items: GmailReviewItem[]; total: number; offset: number; hasMore: boolean }
 export const GMAIL_REVIEW_STAGES = ['APPLIED', 'OA_TEST', 'INTERVIEW', 'OFFER', 'REJECTED'] as const;
 export type GmailConfirmedStage = typeof GMAIL_REVIEW_STAGES[number];
 export function isGmailConfirmedStage(value: string): value is GmailConfirmedStage { return GMAIL_REVIEW_STAGES.some(stage => stage === value); }
 export type GmailReviewAction = { action: 'ignore' } | { action: 'link'; applicationId: string; confirmedStage?: GmailConfirmedStage }
-  | { action: 'create'; companyName: string; roleTitle: string; appliedDate: string; confirmedStage?: GmailConfirmedStage };
+  | { action: 'create'; companyName: string; roleTitle: string; appliedDate: string; confirmedStage?: GmailConfirmedStage; separateApplicationConfirmed?: boolean };
 export interface GmailReviewResolution { resolved: boolean; applicationId: string | null; stageApplied: boolean; message: string }
 const previews = new Map<number, { expiresAt: number; revision: number; data: GmailReviewPage }>();
 const pending = new Map<number, Promise<GmailReviewPage>>();

@@ -9,6 +9,7 @@ export const gmailRetrievalSchema = z.object({
   deferredIds: z.array(z.string()).max(500).optional(),
   unmatchedIds: z.array(z.string()).max(500).optional(),
   unmatchedSeenAt: z.record(z.string().datetime()).refine(value => Object.keys(value).length <= 500).optional(),
+  unmatchedReasons: z.record(z.enum(['status', 'possible_duplicate'])).refine(value => Object.keys(value).length <= 500).optional(),
   reviewResolutions: z.array(z.object({ id: z.string(), at: z.string().datetime(), action: z.enum(['ignore', 'link', 'create']), applicationId: z.string().optional(), statusRecoveryChecked: z.boolean().optional(), needsStatusReview: z.boolean().optional() })).max(1000).optional(),
   unmatchedRetryKey: z.string().optional(),
   unmatchedRetryIds: z.array(z.string()).max(500).optional(),
@@ -24,7 +25,7 @@ export function pruneGmailReview(state: GmailRetrievalState, now = Date.now()): 
   const resolved = new Set(resolutions.filter(item => item.action === 'ignore' || !item.needsStatusReview).map(item => item.id));
   const keep = (id: string) => !expired.has(id) && !resolved.has(id);
   const unmatchedIds = ids.filter(keep);
-  return { ...state, unmatchedIds, unmatchedSeenAt: Object.fromEntries(unmatchedIds.map(id => [id, seen[id] || new Date(now).toISOString()])),
+  return { ...state, unmatchedIds, unmatchedSeenAt: Object.fromEntries(unmatchedIds.map(id => [id, seen[id] || new Date(now).toISOString()])), unmatchedReasons: Object.fromEntries(unmatchedIds.map(id => [id, state.unmatchedReasons?.[id] || 'status'])),
     reviewResolutions: resolutions, unmatchedRetryIds: state.unmatchedRetryIds?.filter(keep),
     deferredIds: state.deferredIds?.filter(keep), pending: state.pending ? { ...state.pending, ids: state.pending.ids.filter(keep) } : undefined };
 }

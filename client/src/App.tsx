@@ -637,6 +637,7 @@ export function AppContent() {
             setPendingFollowUps([]);
           }}
           onSyncGmail={() => { void handleSyncGmail('manual'); }}
+          onReview={() => { if (user) setGmailReviewOwner(user.id); }}
           isSyncing={isSyncing}
           onOpenProfile={openProfile}
         />

@@ -11,6 +11,8 @@ config();
 const envSchema = z.object({
   // Server
   PORT: z.coerce.number().default(4000),
+  APP_RELEASE: z.string().max(80).regex(/^[a-zA-Z0-9._-]*$/).optional(),
+  RENDER_GIT_COMMIT: z.string().max(80).regex(/^[a-zA-Z0-9._-]*$/).optional(),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   CLIENT_URL: z
     .string()
