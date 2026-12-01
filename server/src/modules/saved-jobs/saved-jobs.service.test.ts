@@ -81,8 +81,38 @@ test('wishlist writes encrypt data, scope ownership, detect duplicates and atomi
   applications.set('gmail-application', { id: 'gmail-application', userId: 'owner', companyName: encode('Gmail Company'), roleTitle: encode('Developer'), jobUrl: null, gmailThreadId: 'thread', isArchived: false, appliedDate: new Date('2026-11-10') });
   const list = await service.list('owner'); const matching = list.find(row => row.id === suggestion.id)!;
   assert.equal(matching.matches[0].fromGmail, true); assert.equal('jobDescription' in matching, false); assert.equal('notes' in matching, false);
+  const beforeDuplicate = applications.size;
+  await assert.rejects(service.apply('owner', suggestion.id, '2026-11-11'), error => error instanceof Error && 'matches' in error && Array.isArray(error.matches) && error.matches.some((match: { id: string }) => match.id === 'gmail-application'));
+  assert.equal(applications.size, beforeDuplicate); assert.equal(jobs.get(suggestion.id)?.applicationId, null);
   await service.apply('owner', suggestion.id, '', false, 'gmail-application'); assert.equal(jobs.get(suggestion.id)?.applicationId, 'gmail-application');
   const count = applications.size; await service.archive('owner', suggestion.id); assert.equal(jobs.get(suggestion.id)?.isArchived, true); assert.equal(applications.size, count);
   assert.ok((await service.export('owner')).every(row => row.id !== other.id));
+  const normalized = await service.create('owner', { companyName: 'Acme Pvt Ltd', roleTitle: 'Software Engineer', createRequestId: 'normalized-link' });
+  applications.set('cold-mail', { id: 'cold-mail', userId: 'owner', companyName: encode('Acme'), roleTitle: encode('Application for SDE at Acme'),
+    jobUrl: null, gmailThreadId: 'cold-thread', isArchived: false, appliedDate: new Date('2025-10-01'), notes: encode('Existing recruiter notes') });
+  applications.set('other-owner-mail', { ...applications.get('cold-mail')!, id: 'other-owner-mail', userId: 'other' });
+  applications.set('archived-mail', { ...applications.get('cold-mail')!, id: 'archived-mail', isArchived: true });
+  applications.set('different-role', { ...applications.get('cold-mail')!, id: 'different-role', roleTitle: encode('Product Designer') });
+  const normalizedMatch = (await service.list('owner')).find(row => row.id === normalized.id)!;
+  assert.deepEqual(normalizedMatch.matches.map(match => match.id), ['cold-mail']);
+  assert.equal(normalizedMatch.matches[0].appliedDate?.toISOString(), '2025-10-01T00:00:00.000Z');
+  assert.equal(jobs.get(normalized.id)?.appliedAt, null, 'checking suggestions never marks a saved job applied');
+  const beforeOldMatch = applications.size;
+  await assert.rejects(service.apply('owner', normalized.id, '2026-12-01'), error => error instanceof Error && 'matches' in error
+    && Array.isArray(error.matches) && error.matches.some((match: { id: string }) => match.id === 'cold-mail'));
+  assert.equal(applications.size, beforeOldMatch, 'an older matching cold email still requires a link-or-separate decision');
+  await assert.rejects(service.apply('owner', normalized.id, '', false, 'archived-mail'), /not found/);
+  await assert.rejects(service.apply('owner', normalized.id, '', false, 'other-owner-mail'), /not found/);
+  const existingColdMail = structuredClone(applications.get('cold-mail'));
+  await service.apply('owner', normalized.id, '', false, 'cold-mail');
+  assert.equal(jobs.get(normalized.id)?.appliedAt?.toISOString(), '2025-10-01T00:00:00.000Z');
+  assert.deepEqual(applications.get('cold-mail'), existingColdMail, 'linking preserves the Gmail record, dates and notes');
+  assert.equal((await service.apply('owner', normalized.id, '', false, 'cold-mail')).alreadyApplied, true);
+  assert.equal(applications.size, beforeOldMatch);
+  await assert.rejects(service.apply('owner', normalized.id, '', false, 'different-role'), /already linked/);
+  const separate = await service.create('owner', { companyName: 'Acme', roleTitle: 'SWE', createRequestId: 'separate-confirmed' });
+  const separatelyApplied = await service.apply('owner', separate.id, '2026-12-01', true);
+  assert.notEqual(separatelyApplied.applicationId, 'cold-mail');
+  assert.equal(applications.size, beforeOldMatch + 1, 'a user can still explicitly create a separate application');
   await assert.rejects(service.create('deleted', { ...input, createRequestId: 'blocked' }), /unavailable/);
 });

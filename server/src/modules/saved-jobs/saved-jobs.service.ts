@@ -4,18 +4,18 @@ import { cryptoService } from '../../services/crypto.service.js';
 import { env } from '../../config/env.js';
 import { nextFollowUpDate } from '../../services/followup-cadence.js';
 import { normalizeJobUrl, SavedJobInput, SavedJobUpdate } from './saved-jobs.schemas.js';
+import { matchOpportunityApplications } from '../../services/application-identity.js';
 
 const summarySelect = { id: true, companyName: true, roleTitle: true, jobUrl: true, location: true, salaryRange: true,
   priority: true, deadline: true, applicationId: true, appliedAt: true, createdAt: true, updatedAt: true } satisfies Prisma.SavedJobSelect;
 type SummaryRow = Prisma.SavedJobGetPayload<{ select: typeof summarySelect }>;
-export interface SavedJobMatch { id: string; kind: 'saved' | 'application'; companyName: string; roleTitle: string; reason: 'url' | 'company-role'; fromGmail?: boolean }
+export interface SavedJobMatch { id: string; kind: 'saved' | 'application'; companyName: string; roleTitle: string; reason: 'url' | 'company-role' | 'company'; fromGmail?: boolean; appliedDate?: Date }
 export class SavedJobError extends Error {
   constructor(message: string, public readonly statusCode: number, public readonly matches: SavedJobMatch[] = []) { super(message); }
 }
 const decode = (value: string | null) => value ? cryptoService.decrypt(value) : null;
 const encode = (value: string | null | undefined) => value?.trim() ? cryptoService.encrypt(value.trim()) : null;
 const fingerprint = (value: string | null | undefined) => value ? createHmac('sha256', Buffer.from(env.TOKEN_ENCRYPTION_KEY, 'hex')).update(normalizeJobUrl(value)).digest('hex') : null;
-const nameKey = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 function summary(row: SummaryRow) {
   return { id: row.id, priority: row.priority, deadline: row.deadline, applicationId: row.applicationId, appliedAt: row.appliedAt,
     createdAt: row.createdAt, updatedAt: row.updatedAt, companyName: cryptoService.decrypt(row.companyName), roleTitle: cryptoService.decrypt(row.roleTitle),
@@ -36,21 +36,30 @@ async function activeOwner(transaction: Prisma.TransactionClient, userId: string
   const rows = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR UPDATE`;
   if (!rows.length) throw new SavedJobError('This account is unavailable.', 403);
 }
-interface ApplicationCandidate { id: string; companyName: string; roleTitle: string; jobUrl: string | null; gmailThreadId: string | null }
+interface ApplicationCandidate { id: string; companyName: string; roleTitle: string; jobUrl: string | null; gmailThreadId: string | null; appliedDate?: Date }
 function matchApplications(rows: ApplicationCandidate[], job: { companyName: string; roleTitle: string; jobUrl?: string | null }, exactUrlOnly = false): SavedJobMatch[] {
   const targetUrl = job.jobUrl ? normalizeJobUrl(job.jobUrl) : null;
-  return rows.flatMap(row => {
-    const companyName = cryptoService.safeDecrypt(row.companyName) || '';
-    const roleTitle = cryptoService.safeDecrypt(row.roleTitle) || '';
-    const url = cryptoService.safeDecrypt(row.jobUrl);
+  const applications = rows.map(row => ({ ...row, companyName: cryptoService.safeDecrypt(row.companyName) || '',
+    roleTitle: cryptoService.safeDecrypt(row.roleTitle) || '', jobUrl: cryptoService.safeDecrypt(row.jobUrl) }));
+  // User-confirmed links can refer to older applications. Keep Gmail's automatic
+  // seven-day matching window separate from these suggestions and duplicate checks.
+  const identities = new Map(exactUrlOnly ? [] : matchOpportunityApplications(applications, job).map(match => [match.id, match]));
+  return applications.flatMap<SavedJobMatch>(row => {
+    const { companyName, roleTitle } = row;
+    const url = row.jobUrl;
     let urlMatches = false;
     if (targetUrl && url) try { urlMatches = normalizeJobUrl(url) === targetUrl; } catch { /* Legacy invalid links cannot match by URL. */ }
-    if (!urlMatches && (exactUrlOnly || nameKey(companyName) !== nameKey(job.companyName) || nameKey(roleTitle) !== nameKey(job.roleTitle))) return [];
-    return [{ id: row.id, kind: 'application' as const, companyName, roleTitle, reason: urlMatches ? 'url' as const : 'company-role' as const, fromGmail: Boolean(row.gmailThreadId) }];
+    const identity = identities.get(row.id);
+    if (!urlMatches && !identity) return [];
+    return [{ id: row.id, kind: 'application', companyName, roleTitle, reason: urlMatches ? 'url' : identity!.reason,
+      fromGmail: Boolean(row.gmailThreadId), appliedDate: row.appliedDate }];
+  }).sort((left, right) => {
+    const rank = { url: 0, 'company-role': 1, company: 2 };
+    return rank[left.reason] - rank[right.reason] || (right.appliedDate?.getTime() || 0) - (left.appliedDate?.getTime() || 0);
   }).slice(0, 5);
 }
 async function applicationMatches(client: Prisma.TransactionClient, userId: string, job: { companyName: string; roleTitle: string; jobUrl?: string | null }, exactUrlOnly = false): Promise<SavedJobMatch[]> {
-  const rows = await client.application.findMany({ where: { userId, isArchived: false }, select: { id: true, companyName: true, roleTitle: true, jobUrl: true, gmailThreadId: true } });
+  const rows = await client.application.findMany({ where: { userId, isArchived: false }, select: { id: true, companyName: true, roleTitle: true, jobUrl: true, gmailThreadId: true, appliedDate: true } });
   return matchApplications(rows, job, exactUrlOnly);
 }
 async function duplicates(client: Prisma.TransactionClient, userId: string, job: { companyName: string; roleTitle: string; jobUrl?: string | null }, excludeId?: string): Promise<SavedJobMatch[]> {
@@ -64,7 +73,7 @@ export const savedJobsService = {
     const rows = await prisma.savedJob.findMany({ where: { userId, isArchived: false }, select: summarySelect, orderBy: { createdAt: 'desc' } });
     const jobs = rows.map(summary);
     // Match locally in this request, once per application set. No Gmail calls or polling.
-    const applications = jobs.some(job => !job.appliedAt) ? await prisma.application.findMany({ where: { userId, isArchived: false }, select: { id: true, companyName: true, roleTitle: true, jobUrl: true, gmailThreadId: true } }) : [];
+    const applications = jobs.some(job => !job.appliedAt) ? await prisma.application.findMany({ where: { userId, isArchived: false }, select: { id: true, companyName: true, roleTitle: true, jobUrl: true, gmailThreadId: true, appliedDate: true } }) : [];
     return jobs.map(job => ({ ...job, matches: job.appliedAt ? [] : matchApplications(applications, job) }));
   },
   async get(userId: string, id: string) {
@@ -128,8 +137,8 @@ export const savedJobsService = {
         return { applicationId, alreadyApplied: false };
       }
       const plain = summary(job);
-      const matches = allowDuplicate ? [] : await applicationMatches(transaction, userId, plain, true);
-      if (matches.length) throw new SavedJobError('This job is already in your pipeline. Link it or create a separate application.', 409, matches);
+      const matches = allowDuplicate ? [] : await applicationMatches(transaction, userId, plain);
+      if (matches.length) throw new SavedJobError('A matching application may already be in your pipeline. Link it or confirm a separate application.', 409, matches);
       const appliedAt = new Date(`${appliedDate}T00:00:00Z`);
       const owner = await transaction.user.findUnique({ where: { id: userId }, select: { preferences: true } });
       const description = decode(job.jobDescription);

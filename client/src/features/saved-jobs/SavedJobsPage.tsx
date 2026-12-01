@@ -9,6 +9,8 @@ import { SavedJobEditor } from './SavedJobEditor.js';
 import { safeSavedJobUrl, SavedJob, SavedJobInput, SavedJobMatch, SavedJobSummary } from './savedJobs.types.js';
 import { exportSavedJobsToCSV } from '../../utils/csvExport.utils.js';
 import type { User } from '../auth/types/auth.types.js';
+import { applicationsApi } from '../applications/api/applicationsApi.js';
+import type { Application } from '../applications/types/application.types.js';
 
 export function savedJobDate(value: string): string { return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(value)); }
 function today(): string { const value = new Date(); return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`; }
@@ -17,9 +19,38 @@ function ApplySavedJob({ job, onClose, onApplied, onOpenMatch }: { job: SavedJob
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [matches, setMatches] = useState<SavedJobMatch[]>(job.matches || []);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [checking, setChecking] = useState(true);
+  const [checkError, setCheckError] = useState('');
+  const [checkRevision, setCheckRevision] = useState(0);
+  const [showSearch, setShowSearch] = useState(false);
+  const [search, setSearch] = useState('');
+  const [separateConfirmed, setSeparateConfirmed] = useState(false);
   const dialog = useDialogFocus(true, onClose, !busy);
+  useEffect(() => {
+    let active = true;
+    const snapshot = savedJobsCache.capture();
+    setChecking(true); setCheckError(''); setSeparateConfirmed(false);
+    void Promise.all([savedJobsApi.list(), applicationsApi.list()]).then(([saved, pipeline]) => {
+      if (!active || !savedJobsCache.sameSession(snapshot)) return;
+      if (applicationsApi.getListReadState()?.source !== 'server') throw new Error('Existing applications could not be checked. Retry before continuing.');
+      const current = saved.find(item => item.id === job.id);
+      if (!current) throw new Error('This saved job is no longer available. Close this dialog and refresh Saved Jobs.');
+      if (current.appliedAt) throw new Error('This job was already marked as applied. Close this dialog and refresh Saved Jobs.');
+      setApplications(pipeline.applications);
+      const available = new Map(pipeline.applications.map(application => [application.id, application]));
+      setMatches((current.matches || []).filter(match => match.kind === 'application' && available.has(match.id))
+        .map(match => ({ ...match, appliedDate: available.get(match.id)!.appliedDate })));
+    }).catch(value => {
+      if (active && savedJobsCache.sameSession(snapshot)) setCheckError(value instanceof Error ? value.message : 'Unable to check existing applications. Please retry.');
+    }).finally(() => { if (active && savedJobsCache.sameSession(snapshot)) setChecking(false); });
+    return () => { active = false; };
+  }, [job.id, checkRevision]);
   const apply = async (applicationId?: string, separate = false) => {
-    if (busy) return;
+    if (busy || checking || checkError) return;
+    if (!applicationId && matches.length && (!separate || !separateConfirmed)) {
+      setError('Link an existing application or confirm this is a separate application.'); return;
+    }
     const snapshot = savedJobsCache.capture(); setBusy(true); setError('');
     try {
       if (applicationId) await savedJobsApi.link(job.id, applicationId);
@@ -28,17 +59,41 @@ function ApplySavedJob({ job, onClose, onApplied, onOpenMatch }: { job: SavedJob
     } catch (value) {
       if (!savedJobsCache.sameSession(snapshot)) return;
       setError(value instanceof Error ? value.message : 'Unable to update this job.');
-      if (value instanceof SavedJobsApiError) setMatches(value.matches);
+      if (value instanceof SavedJobsApiError && value.status === 409 && value.matches.length) {
+        setMatches(value.matches); setSeparateConfirmed(false); setShowSearch(false);
+      }
     } finally { if (savedJobsCache.sameSession(snapshot)) setBusy(false); }
   };
+  const query = search.normalize('NFKC').trim().toLowerCase();
+  const searchResults = applications.filter(application => !query || [application.companyName, application.roleTitle]
+    .some(value => value.normalize('NFKC').toLowerCase().includes(query)));
+  const candidates: SavedJobMatch[] = showSearch
+    ? searchResults.slice(0, 10).map(application => ({ id: application.id, kind: 'application', companyName: application.companyName,
+      roleTitle: application.roleTitle, reason: 'company-role', appliedDate: application.appliedDate })) : matches;
+  const disabled = busy || checking || Boolean(checkError);
   return <div className="modal-overlay saved-job-overlay"><div ref={dialog} className="saved-job-dialog saved-job-apply-dialog" role="dialog" aria-modal="true" aria-labelledby="saved-job-apply-title" tabIndex={-1}>
     <header><div><span className="saved-jobs-eyebrow">NEXT STEP</span><h2 id="saved-job-apply-title">Mark as applied</h2></div><button type="button" className="saved-job-icon-button" disabled={busy} onClick={onClose} aria-label="Close apply dialog"><X size={18} /></button></header>
-    <form onSubmit={event => { event.preventDefault(); void apply(); }} aria-busy={busy}>
+    <form onSubmit={event => { event.preventDefault(); void apply(undefined, matches.length > 0 && separateConfirmed); }} aria-busy={busy || checking}>
       <p><strong>{job.companyName}</strong> · {job.roleTitle}</p><p className="saved-job-secondary">Move this opportunity into your application pipeline. Its saved description and notes will be retained.</p>
-      <label>Application date<input type="date" required value={date} disabled={busy} onChange={event => setDate(event.target.value)} /></label>
-      {matches.length > 0 && <div className="saved-job-matches"><strong>A matching application may already exist</strong>{matches.filter(match => match.kind === 'application').map(match => <div key={match.id}><span>{match.companyName} · {match.roleTitle}{match.fromGmail ? ' · Gmail import' : ''}</span><div><button type="button" disabled={busy} onClick={() => onOpenMatch(match)}>Review</button><button type="button" disabled={busy} onClick={() => { void apply(match.id); }}>Link this application</button></div></div>)}</div>}
+      {checking && <p role="status">Checking existing applications…</p>}
+      {checkError && <div className="saved-job-error" role="alert"><p>{checkError}</p><button type="button" disabled={busy || checking} onClick={() => setCheckRevision(value => value + 1)}>Retry check</button></div>}
+      {!checking && !checkError && <>
+        <p className="saved-job-secondary">{matches.length ? 'A matching application may already exist. Choose whether to link it or create a separate application.' : 'No suggested matches found. You can search existing applications before creating a new one.'}</p>
+        <button type="button" aria-expanded={showSearch} disabled={busy} onClick={() => setShowSearch(value => !value)}><Search size={14} />{showSearch ? 'Show suggested matches' : 'Search existing applications'}</button>
+        {showSearch && <label className="saved-job-application-search">Find an existing application<input type="search" value={search} disabled={busy} placeholder="Search company or role" onChange={event => setSearch(event.target.value)} /></label>}
+        {candidates.length > 0 && <div className="saved-job-matches"><strong>{showSearch ? 'Existing applications' : 'Suggested applications'}</strong>{candidates.map(match => <div key={match.id}>
+          <span>{match.companyName} · {match.roleTitle}{match.fromGmail ? ' · Gmail import' : ''}</span>
+          <small>{match.appliedDate ? `Applied ${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(match.appliedDate))}` : 'Application date unavailable'}{applications.find(application => application.id === match.id)?.status ? ` · ${applications.find(application => application.id === match.id)!.status.replace(/_/g, ' ')}` : ''}</small>
+          <div><button type="button" disabled={disabled} onClick={() => onOpenMatch(match)}>Review</button><button type="button" className="saved-job-primary" disabled={disabled} onClick={() => { void apply(match.id); }}>Link this application</button></div>
+        </div>)}</div>}
+        {showSearch && !candidates.length && <p role="status">No applications match your search.</p>}
+        {showSearch && searchResults.length > 10 && <p className="saved-job-secondary">Showing 10 of {searchResults.length} applications. Refine your search to find another application.</p>}
+        <p className="saved-job-secondary">Linking uses the existing application and its original applied date. It does not create another pipeline card.</p>
+      </>}
+      <label>Application date for a new application<input type="date" required value={date} disabled={disabled} onChange={event => setDate(event.target.value)} /></label>
+      {matches.length > 0 && <label className="saved-job-separate-confirm"><input type="checkbox" checked={separateConfirmed} disabled={disabled} onChange={event => setSeparateConfirmed(event.target.checked)} /><span>This is a separate application, even if a similar one exists.</span></label>}
       {error && <p role="alert" className="saved-job-error">{error}</p>}
-      <footer><button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type={matches.length ? 'button' : 'submit'} className="saved-job-primary" disabled={busy || !date} onClick={matches.length ? () => { void apply(undefined, true); } : undefined}><Check size={15} />{busy ? 'Updating…' : matches.length ? 'Create separately' : 'Add to Applied'}</button></footer>
+      <footer><button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className={matches.length ? undefined : 'saved-job-primary'} disabled={disabled || !date || matches.length > 0 && !separateConfirmed}><Check size={15} />{busy ? 'Updating…' : matches.length ? 'Create a separate application' : 'Add to Applied'}</button></footer>
     </form>
   </div></div>;
 }
@@ -122,6 +177,6 @@ export function SavedJobsPage({ user, onSignIn, onApplied, onOpenApplication, sh
         </article>;
       })}</div>}
     {editor && <SavedJobEditor key={`${user.id}:${editor.job?.id || 'new'}`} job={editor.job} initial={editor.initial} onClose={() => setEditor(null)} onSaved={() => { setEditor(null); setNotice('Job saved to your wishlist.'); void reload(); }} onOpenMatch={openMatch} />}
-    {applying && <ApplySavedJob key={`${user.id}:${applying.id}`} job={applying} onClose={() => setApplying(null)} onApplied={() => { setApplying(null); setNotice('Job linked to your application pipeline.'); void reload(); onApplied(); }} onOpenMatch={openMatch} />}
+    {applying && <ApplySavedJob key={`${user.id}:${applying.id}`} job={applying} onClose={() => setApplying(null)} onApplied={() => { setApplying(null); setTab('applied'); setNotice('Job linked to your application pipeline.'); void reload(); onApplied(); }} onOpenMatch={openMatch} />}
   </section>;
 }

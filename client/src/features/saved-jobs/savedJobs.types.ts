@@ -2,7 +2,7 @@ import type { PriorityLevel } from '../applications/types/application.types.js';
 
 export interface SavedJobMatch {
   id: string; kind: 'saved' | 'application'; companyName: string; roleTitle: string;
-  reason: 'url' | 'company-role'; fromGmail?: boolean;
+  reason: 'url' | 'company-role' | 'company'; fromGmail?: boolean; appliedDate?: string;
 }
 export interface SavedJobSummary {
   id: string; companyName: string; roleTitle: string; jobUrl: string | null; location: string | null;
@@ -20,7 +20,8 @@ export function isSavedJobMatch(value: unknown): value is SavedJobMatch {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
   return typeof item.id === 'string' && typeof item.companyName === 'string' && typeof item.roleTitle === 'string'
-    && (item.kind === 'saved' || item.kind === 'application') && (item.reason === 'url' || item.reason === 'company-role');
+    && (item.kind === 'saved' || item.kind === 'application') && (item.reason === 'url' || item.reason === 'company-role' || item.reason === 'company')
+    && (item.appliedDate === undefined || typeof item.appliedDate === 'string' && Number.isFinite(Date.parse(item.appliedDate)));
 }
 export function safeSavedJobUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null;

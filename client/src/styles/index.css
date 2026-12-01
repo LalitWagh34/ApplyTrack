@@ -395,6 +395,10 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1
 .saved-job-dialog footer { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 16px 0; border-top: 1px solid var(--border-color); background: var(--bg-surface); }
 .saved-job-apply-dialog { max-width: 500px; }
 .saved-job-apply-dialog form > p { margin-bottom: 12px; font-size: .8rem; }
+.saved-job-apply-dialog .saved-job-application-search { margin-top: 12px; }
+.saved-job-apply-dialog .saved-job-separate-confirm { display: flex; align-items: flex-start; gap: 9px; line-height: 1.5; }
+.saved-job-apply-dialog .saved-job-separate-confirm input { flex: 0 0 auto; width: 16px; height: 16px; padding: 0; margin-top: 2px; }
+.saved-job-apply-dialog .saved-job-matches > div > span { overflow-wrap: anywhere; }
 .saved-job-icon-button { flex-shrink: 0; }
 .saved-job-matches { display: grid; gap: 7px; margin: 14px 0; padding: 12px; border: 1px solid var(--accent-border); border-radius: 10px; background: var(--accent-subtle); font-size: .75rem; }
 .saved-job-matches > button { display: flex; flex-direction: column; align-items: flex-start; text-align: left; overflow-wrap: anywhere; }

@@ -35,7 +35,7 @@ export const savedJobsCache = {
     const summaries = jobs.map(job => ({ id: job.id, companyName: job.companyName, roleTitle: job.roleTitle, jobUrl: job.jobUrl,
       location: job.location, salaryRange: job.salaryRange, priority: job.priority, deadline: job.deadline,
       applicationId: job.applicationId, appliedAt: job.appliedAt, createdAt: job.createdAt, updatedAt: job.updatedAt,
-      matches: job.matches?.map(match => ({ id: match.id, kind: match.kind, companyName: match.companyName, roleTitle: match.roleTitle, reason: match.reason, fromGmail: match.fromGmail })) }));
+      matches: job.matches?.map(match => ({ id: match.id, kind: match.kind, companyName: match.companyName, roleTitle: match.roleTitle, reason: match.reason, fromGmail: match.fromGmail, appliedDate: match.appliedDate })) }));
     try { localStorage.setItem(prefix + snapshot.session.userId, JSON.stringify({ userId: snapshot.session.userId, expiresAt: Date.now() + ttl, jobs: summaries })); } catch { /* Storage failure must not fail a successful save. */ }
   },
   invalidate(broadcast = true): void {
