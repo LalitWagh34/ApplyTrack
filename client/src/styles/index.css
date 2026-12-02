@@ -477,6 +477,7 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1
 .pipeline-empty-icon { display: grid; place-items: center; width: 62px; height: 62px; margin-bottom: 3px; border: 1px solid var(--border-color); border-radius: 20px; background: var(--bg-subtle); color: var(--accent); }
 .pipeline-empty h2 { font-size: 1.1rem; font-weight: 600; letter-spacing: -.025em; }
 .pipeline-empty p { max-width: 350px; color: var(--text-secondary); font-size: .8rem; line-height: 1.7; }
+.workspace-empty-illustration { display: block; width: clamp(132px, 24vw, 176px); height: auto; aspect-ratio: 1; object-fit: contain; margin: 0 auto 4px; pointer-events: none; user-select: none; }
 .pipeline-toolbar button:focus-visible, .pipeline-empty button:focus-visible, .pipeline-card-menu summary:focus-visible, .pipeline-card-actions button:focus-visible, .pipeline-card-actions select:focus-visible, .pipeline-stage-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (min-width: 769px) and (max-width: 1180px) { .workspace-profile-name, .workspace-sync-label { display: none !important; } .workspace-context > span:not(.workspace-context-current) { display: none; } }
 @media (prefers-reduced-motion: reduce) { .pipeline-card { transition: none; } .pipeline-card:hover { transform: none; } }

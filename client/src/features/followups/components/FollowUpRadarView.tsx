@@ -65,7 +65,7 @@ export const FollowUpRadarView: React.FC<FollowUpRadarViewProps> = ({
           <span className="followups-sort">Oldest due first</span>
         </div>}
         {pendingFollowUps.length === 0 ? <section className="followups-empty">
-          <CheckCircle size={32} aria-hidden="true" /><h2>No follow-ups due</h2><p>No scheduled follow-up reminders are due right now. Future reminders will appear when their date arrives.</p>
+          <img className="workspace-empty-illustration" src="/empty-states/followups-calendar-envelope.png" width={176} height={176} alt="" aria-hidden="true" decoding="async" /><h2>No follow-ups due</h2><p>No scheduled follow-up reminders are due right now. Future reminders will appear when their date arrives.</p>
           {onNavigateToBoard && <button type="button" className="followups-button" onClick={onNavigateToBoard}>Open pipeline<ArrowRight size={15} /></button>}
         </section>
           : rows.length === 0 ? <section className="followups-empty"><Search size={28} aria-hidden="true" /><h2>No matching follow-ups</h2><p>Try another company or role.</p><button type="button" className="followups-button" onClick={() => onSearch('')}>Clear search</button></section>
