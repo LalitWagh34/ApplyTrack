@@ -444,6 +444,10 @@ Insights reports current application stages for applications submitted in the se
 
 Metric and stage clicks open the application List with the same date cohort and status or reply filter, shown as a removable Insights filter. Insights focuses on metrics, application trends and stage breakdowns; task management remains in Board, List and the dedicated Follow-ups page. Insights distinguishes loading, errors, empty periods and browser-cache fallback, and displays server-data freshness separately from the last Gmail sync. It uses existing application data, with no extra endpoints, background polling, Redis commands or AI calls.
 
+### Public landing page
+
+Signed-out visitors at the home URL see the hand-drawn ApplyTrack landing page. Its sign-in actions use the existing login dialog, and its Board/List preview uses explicitly illustrative data. Signed-in sessions, OAuth callbacks, incoming shared jobs, profile routes and legal pages retain their existing flows. The page supports both themes and mobile layouts; Gmail authorization and Manual Sync behavior are unchanged.
+
 ### Saved Jobs / Wishlist
 
 Saved Jobs keeps opportunities separate from submitted applications. Save company and role, with an optional job link, description, notes, location, salary, priority and application deadline. Search, filter, sort, export CSV, or archive saved jobs. Marking a job as applied creates and links one application transactionally; retries reuse the same result. Existing applications, including Gmail imports, can be linked explicitly when their URL or company and role match. Suggestions never merge records automatically.

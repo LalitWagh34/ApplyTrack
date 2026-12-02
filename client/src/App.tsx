@@ -35,6 +35,8 @@ import { LoginModal } from './features/auth/components/LoginModal.js';
 import { ProfilePopover } from './features/profile/components/ProfilePopover.js';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage.js';
 import { TermsOfServicePage } from './pages/TermsOfServicePage.js';
+import { LandingPage } from './pages/LandingPage.js';
+import { shouldShowLanding } from './features/landing/landingRouting.js';
 
 import { applicationsApi } from './features/applications/api/applicationsApi.js';
 import { followupsApi } from './features/followups/api/followupsApi.js';
@@ -598,6 +600,16 @@ export function AppContent() {
         <LoginModal isOpen={isLoginModalOpen} onClose={() => setIsLoginModalOpen(false)} />
       </>
     );
+  }
+
+  if (shouldShowLanding({ pathname: window.location.pathname, search: window.location.search, hash: window.location.hash,
+    hasUser: Boolean(user), hasSession: Boolean(localStorage.getItem('applytrack_token')), authExchanging,
+    isSharing: Boolean(isShareChoiceOpen || shareInitialData || sharedSavedJob) })) {
+    return <>
+      {accountDeletedMessage && <div className="workspace-sync-notice" role="status">{accountDeletedMessage}</div>}
+      <LandingPage onStartTracking={() => setIsLoginModalOpen(true)} />
+      <LoginModal isOpen={isLoginModalOpen} onClose={() => setIsLoginModalOpen(false)} />
+    </>;
   }
 
   return (
