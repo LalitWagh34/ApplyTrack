@@ -68,7 +68,7 @@ export const FollowUpRadarView: React.FC<FollowUpRadarViewProps> = ({
           <img className="workspace-empty-illustration" src="/empty-states/followups-calendar-envelope.png" width={176} height={176} alt="" aria-hidden="true" decoding="async" /><h2>No follow-ups due</h2><p>No scheduled follow-up reminders are due right now. Future reminders will appear when their date arrives.</p>
           {onNavigateToBoard && <button type="button" className="followups-button" onClick={onNavigateToBoard}>Open pipeline<ArrowRight size={15} /></button>}
         </section>
-          : rows.length === 0 ? <section className="followups-empty"><Search size={28} aria-hidden="true" /><h2>No matching follow-ups</h2><p>Try another company or role.</p><button type="button" className="followups-button" onClick={() => onSearch('')}>Clear search</button></section>
+          : rows.length === 0 ? <section className="followups-empty"><img className="workspace-empty-illustration" src="/empty-states/no-search-results.png" width={176} height={176} alt="" aria-hidden="true" decoding="async" /><h2>No matching follow-ups</h2><p>Try another company or role.</p><button type="button" className="followups-button" onClick={() => onSearch('')}>Clear search</button></section>
           : <ul className="followups-list" aria-label="Due follow-ups">{rows.map(item => <li key={item.applicationId} className="followups-row" aria-busy={busyId === item.applicationId}>
             <div className="followups-identity"><CompanyLogo companyName={item.companyName} size={34} /><div><h2>{item.companyName}</h2><p>{item.roleTitle}</p></div></div>
             <div className="followups-details">

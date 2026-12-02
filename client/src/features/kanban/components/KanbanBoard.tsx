@@ -5,7 +5,7 @@
 import React, { useState } from 'react';
 import { Application, ApplicationStatus } from '../../applications/types/application.types.js';
 import { KanbanColumn } from './KanbanColumn.js';
-import { Briefcase, Plus, SearchX } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { PIPELINE_STAGES, sortPipelineApplications, PipelineSort } from '../pipelinePresentation.js';
 
 interface KanbanBoardProps {
@@ -144,7 +144,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         }}
       >
         {applications.length === 0 ? <div className="pipeline-empty">
-          <span className="pipeline-empty-icon">{hasFilters ? <SearchX size={26} /> : <Briefcase size={26} />}</span>
+          <img className="workspace-empty-illustration" src={hasFilters ? '/empty-states/no-search-results.png' : '/empty-states/application-board.png'} width={176} height={176} alt="" aria-hidden="true" decoding="async" />
           <h2>{hasFilters ? 'No matching applications' : 'Your next opportunity starts here'}</h2>
           <p>{hasFilters ? 'Try another search or clear your filters to see your pipeline.' : 'Add your first application, or connect Gmail from your profile to bring in recent applications.'}</p>
           {hasFilters && onClearFilters ? <button type="button" onClick={onClearFilters}>Clear filters</button>

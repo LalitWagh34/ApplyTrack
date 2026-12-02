@@ -84,6 +84,7 @@ export function GmailSyncStatus({
         fontSize: '0.78rem'
       }}
     >
+      {!user.hasGoogleLinked && !isSyncing && !error && <div className="gmail-connection-illustration"><img className="workspace-empty-illustration workspace-empty-illustration--compact" src="/empty-states/gmail-connect.png" width={128} height={128} alt="" aria-hidden="true" decoding="async" /></div>}
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
         {icon}
         <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{message}</span>

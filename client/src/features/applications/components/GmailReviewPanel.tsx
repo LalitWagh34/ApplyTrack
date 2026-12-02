@@ -84,6 +84,7 @@ export function GmailReviewPanel({ applications, onClose, onResolved }: { applic
         {notice && <p role="status" className="gmail-review-notice">{notice}</p>}
         {error && <div role="alert" className="gmail-review-error"><p>{error}</p><button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}>Retry review</button></div>}
         {loading ? <p role="status"><RefreshCw size={16} /> Loading email previews…</p> : page && <>
+          {!error && page.total === 0 && <div className="gmail-review-empty-illustration"><img className="workspace-empty-illustration workspace-empty-illustration--compact" src="/empty-states/gmail-review-complete.png" width={128} height={128} alt="" aria-hidden="true" decoding="async" /></div>}
           <p className="gmail-review-date">{page.total ? `${page.total} email(s) need review` : 'No emails need review.'}</p>
           {page.items.map(item => <EmailReview key={item.id} item={item} applications={applications} disabled={busy} onAction={resolve} />)}
           <nav className="gmail-review-pagination" aria-label="Review pages"><button type="button" disabled={busy || !offset} onClick={() => setOffset(Math.max(0, offset - 10))}>Previous</button><button type="button" disabled={busy || !page.hasMore} onClick={() => { if (page.items.length) setOffset(offset + page.items.length); else setRevision(value => value + 1); }}>{page.items.length ? 'Next' : 'Continue review'}</button></nav>

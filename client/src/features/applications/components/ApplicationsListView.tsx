@@ -5,7 +5,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { Application } from '../types/application.types.js';
-import { Clock, CheckCircle2, ChevronRight, AlertCircle, Building2, Trash2, CheckSquare } from 'lucide-react';
+import { Clock, CheckCircle2, ChevronRight, AlertCircle, Trash2, CheckSquare } from 'lucide-react';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
 import { applicationAge, formatApplicationDate, nextApplicationAction } from '../listPresentation.js';
 
@@ -51,7 +51,7 @@ export const ApplicationsListView: React.FC<ApplicationsListViewProps> = ({
           fontSize: '0.9rem'
         }}
       >
-        <Building2 size={36} style={{ margin: '0 auto 12px', opacity: 0.5 }} />
+        <img className="workspace-empty-illustration" src={hasFilters ? '/empty-states/no-search-results.png' : '/empty-states/application-list.png'} width={176} height={176} alt="" aria-hidden="true" decoding="async" />
         <p style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{hasFilters ? 'No matching applications' : 'No applications yet'}</p>
         <p style={{ fontSize: '0.8rem', marginTop: '4px' }}>
           {hasFilters ? 'Try another search or clear your filters.' : 'Add your first application or connect Gmail from your profile.'}
