@@ -23,8 +23,8 @@ self.addEventListener('push', (event) => {
     const title = payload.title || 'ApplyTrack Alert';
     const options = {
       body: payload.body || 'You have a new update on your job application.',
-      icon: '/icon.svg',
-      badge: '/icon.svg',
+      icon: '/branding/applytrack-192.png',
+      badge: '/branding/applytrack-badge-96.png',
       data: payload.data || {}
     };
     event.waitUntil(self.registration.showNotification(title, options));

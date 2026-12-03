@@ -14,7 +14,6 @@ import {
   LogOut, 
   LogIn, 
   CheckCircle2,
-  Briefcase,
   Bookmark
 } from 'lucide-react';
 import { User } from '../features/auth/types/auth.types.js';
@@ -108,15 +107,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               width: '32px',
               height: '32px',
               borderRadius: '8px',
-              backgroundColor: 'var(--bg-subtle)',
-              border: '1px solid var(--border-color)',
+              backgroundColor: 'transparent',
+              border: 'none',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               color: 'var(--accent)'
             }}
           >
-            <Briefcase size={18} />
+            <img src="/branding/applytrack-mark.svg" width={32} height={32} alt="" aria-hidden="true" />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             <span style={{ fontSize: '0.96rem', fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>

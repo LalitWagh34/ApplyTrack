@@ -24,7 +24,7 @@ function WorkspacePreview() {
   const [view, setView] = useState<'board' | 'list'>('board');
   return <div className="landing-workspace" aria-label="Illustrative application workspace">
     <div className="landing-workspace-top">
-      <span className="landing-workspace-brand"><img src="/icon.svg" width={24} height={24} alt="" />ApplyTrack</span>
+      <span className="landing-workspace-brand"><img src="/branding/applytrack-mark.svg" width={24} height={24} alt="" />ApplyTrack</span>
       <span className="landing-example-label">Example workspace</span>
     </div>
     <div className="landing-workspace-content">
@@ -51,7 +51,7 @@ export function LandingPage({ onStartTracking }: LandingPageProps) {
   return <div className="landing-page" id="top">
     <a className="landing-skip" href="#landing-main">Skip to content</a>
     <header className="landing-header">
-      <a className="landing-brand" href="#top" aria-label="ApplyTrack home"><img src="/icon.svg" width={34} height={34} alt="" /><span>ApplyTrack<span className="landing-brand-period">.</span></span></a>
+      <a className="landing-brand" href="#top" aria-label="ApplyTrack home"><img src="/branding/applytrack-mark.svg" width={34} height={34} alt="" /><span>ApplyTrack<span className="landing-brand-period">.</span></span></a>
       <nav className="landing-navigation" aria-label="Main navigation"><a href="#features">Features</a><a href="#how-it-works">How it works</a><a href="#questions">Questions</a></nav>
       <div className="landing-header-actions"><button className="landing-theme" type="button" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>{theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}</button><button className="landing-sign-in" type="button" onClick={onStartTracking}>Sign in</button><button className="landing-button landing-button--small" type="button" onClick={onStartTracking}>Start tracking</button></div>
     </header>
@@ -90,6 +90,6 @@ export function LandingPage({ onStartTracking }: LandingPageProps) {
       <section className="landing-final-cta" aria-labelledby="landing-start-title"><span className="landing-hand-note">make a little room for what's next</span><h2 id="landing-start-title">Your next move<br />deserves a place.</h2><button className="landing-button" type="button" onClick={onStartTracking}>Start tracking with ApplyTrack</button><p>Saved opportunities. Clearer applications. One place to return to.</p></section>
     </main>
 
-    <footer className="landing-footer"><a className="landing-brand" href="#top"><img src="/icon.svg" width={27} height={27} alt="" /><span>ApplyTrack<span className="landing-brand-period">.</span></span></a><p>A little structure for a big next step.</p><nav aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><button type="button" onClick={onStartTracking}>Sign in</button></nav><span className="landing-copyright">© {new Date().getFullYear()} ApplyTrack</span></footer>
+    <footer className="landing-footer"><a className="landing-brand" href="#top"><img src="/branding/applytrack-mark.svg" width={27} height={27} alt="" /><span>ApplyTrack<span className="landing-brand-period">.</span></span></a><p>A little structure for a big next step.</p><nav aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><button type="button" onClick={onStartTracking}>Sign in</button></nav><span className="landing-copyright">© {new Date().getFullYear()} ApplyTrack</span></footer>
   </div>;
 }

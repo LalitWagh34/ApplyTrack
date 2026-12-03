@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="ApplyTrack A and checkmark">
+  <path d="M18 5.7C10.3 5.5 5.5 10.2 5.6 18.1L5.9 46.2C5.9 54.1 10.5 58.5 18.3 58.2L45.9 58.6C53.9 58.5 58.6 54 58.4 46L58.1 18C58.5 10.1 53.8 5.7 45.9 5.9Z" fill="#0f766e"/>
+  <path d="M17.1 46.7C20.9 35 25.4 23.3 30.5 15.3C31.2 14.2 32.3 14.3 32.9 15.4C38.1 24.3 42.8 36.2 47 46.8" fill="none" stroke="#f7f5f2" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M21.6 34.7C23.7 36.6 25.9 38.6 28.3 40.5C34.4 35.2 40.4 29.9 46.1 24.6" fill="none" stroke="#f7f5f2" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

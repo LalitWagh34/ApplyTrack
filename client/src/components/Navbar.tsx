@@ -12,7 +12,6 @@ import {
   Clock,
   Plus,
   RotateCw,
-  Briefcase,
   Sun,
   Moon,
   ChevronDown,
@@ -87,15 +86,15 @@ export const Navbar: React.FC<NavbarProps> = ({
             width: '28px',
             height: '28px',
             borderRadius: '7px',
-            backgroundColor: 'var(--bg-subtle)',
-            border: '1px solid var(--border-color)',
+            backgroundColor: 'transparent',
+            border: 'none',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             color: 'var(--accent)'
           }}
         >
-          <Briefcase size={15} />
+          <img src="/branding/applytrack-mark.svg" width={28} height={28} alt="" aria-hidden="true" />
         </div>
         <span style={{ fontSize: '0.96rem', fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
           ApplyTrack
