@@ -16,3 +16,10 @@ test('follow-up cadence affects future dates and invalid legacy preferences fall
   for (const value of [null, {}, { followUpCadenceDays: '14' }, { followUpCadenceDays: 0 }]) assert.equal(followUpCadenceDays(value), 7);
   assert.equal(base.toISOString(), '2026-11-30T10:00:00.000Z');
 });
+
+test('the welcome tour accepts only a completion marker and cannot reset another account preference', () => {
+  assert.deepEqual(profileUpdateSchema.parse({ onboardingCompleted: true }), { onboardingCompleted: true });
+  for (const value of [{ onboardingCompleted: false }, { onboardingCompleted: 'true' }, { onboardingCompleted: null }, { onboardingCompleted: true, userId: 'other' }]) {
+    assert.equal(profileUpdateSchema.safeParse(value).success, false);
+  }
+});

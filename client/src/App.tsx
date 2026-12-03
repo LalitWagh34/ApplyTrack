@@ -37,6 +37,8 @@ import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage.js';
 import { TermsOfServicePage } from './pages/TermsOfServicePage.js';
 import { LandingPage } from './pages/LandingPage.js';
 import { shouldShowLanding } from './features/landing/landingRouting.js';
+import { OnboardingGuide } from './features/onboarding/OnboardingGuide.js';
+import type { TourDestination } from './features/onboarding/onboardingState.js';
 
 import { applicationsApi } from './features/applications/api/applicationsApi.js';
 import { followupsApi } from './features/followups/api/followupsApi.js';
@@ -51,6 +53,8 @@ import { User, GmailConnectionResult } from './features/auth/types/auth.types.js
 export function AppContent() {
   const loginParams = new URLSearchParams(window.location.search);
   const returningFromLogin = loginParams.has('auth_code') || loginParams.has('token');
+  const introduceAfterLogin = useRef(returningFromLogin && !loginParams.has('account_action'));
+  const [tourOpenRequest, setTourOpenRequest] = useState(0);
   const [applications, setApplications] = useState<Application[]>(() => {
     return returningFromLogin ? [] : applicationsCache.read()?.applications ?? [];
   });
@@ -124,6 +128,15 @@ export function AppContent() {
     openProfile();
     setProfileInitialSection('connections');
   }, [openProfile]);
+
+  const completeIntroduction = useCallback((ownerId: string) => {
+    if (applicationsCache.getSession()?.userId !== ownerId) return;
+    setUser(previous => previous?.id === ownerId ? { ...previous, preferences: { ...previous.preferences, onboardingCompleted: true } } : previous);
+  }, []);
+  const navigateFromTour = (destination: TourDestination) => {
+    if (destination === 'connections') openConnections();
+    else { setSearchQuery(''); setSelectedPriority(null); setActiveView(destination); }
+  };
 
   const connectGmail = async () => {
     const session = applicationsCache.getSession();
@@ -671,6 +684,7 @@ export function AppContent() {
           setPendingFollowUps([]);
         }}
         onOpenProfile={openProfile}
+        onOpenHelp={() => setTourOpenRequest(previous => previous + 1)}
       />
 
       {/* 2. Main Workspace Layout */}
@@ -695,6 +709,7 @@ export function AppContent() {
           onReview={() => { if (user) setGmailReviewOwner(user.id); }}
           isSyncing={isSyncing}
           onOpenProfile={openProfile}
+          onOpenHelp={() => setTourOpenRequest(previous => previous + 1)}
         />
 
         {/* View Content */}
@@ -843,6 +858,11 @@ export function AppContent() {
       {isShareChoiceOpen && <ShareOpportunityChoice title={shareInitialData?.roleTitle} onChoose={chooseSharedOpportunity} onClose={() => setIsShareChoiceOpen(false)} />}
 
       {profileSettings}
+      {user && <OnboardingGuide key={user.id} user={user}
+        afterLogin={introduceAfterLogin.current} openRequest={tourOpenRequest}
+        ready={!showWorkspaceLoading && !workspaceError && !isProfileOpen && !isProfilePage && !isShareChoiceOpen && !sharedSavedJob && !shareInitialData && !isNewModalOpen && !selectedApp && !draftModalData.isOpen && gmailReviewOwner !== user.id && !user.deletionReady && !user.accountDeletionPending}
+        onAutomaticHandled={() => { introduceAfterLogin.current = false; }}
+        onCompleted={completeIntroduction} onNavigate={navigateFromTour} />}
     </div>
   );
 }

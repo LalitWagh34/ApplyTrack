@@ -36,6 +36,7 @@ interface NavbarProps {
   isSyncing?: boolean;
   onOpenProfile?: () => void;
   onReview?: () => void;
+  onOpenHelp?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -50,7 +51,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onConnectGmail,
   isSyncing = false,
   onOpenProfile,
-  onReview
+  onReview,
+  onOpenHelp
 }) => {
   const { theme, toggleTheme } = useTheme();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -297,6 +299,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 setIsDropdownOpen(false);
                 onLogout();
               }}
+              onOpenHelp={onOpenHelp}
             />
           </div>
         ) : (

@@ -14,7 +14,8 @@ export const profileUpdateSchema = z.object({
   topSkills: z.array(z.string().trim().min(1).max(100)).max(4).optional(),
   portfolioLink: webUrl.optional(), topProjects: z.array(z.string().trim().min(1).max(1000)).max(3).optional(),
   followUpCadenceDays: z.union([z.literal(4), z.literal(7), z.literal(10), z.literal(14)]).optional(),
-  notificationsEnabled: z.boolean().optional()
+  notificationsEnabled: z.boolean().optional(),
+  onboardingCompleted: z.literal(true).optional()
 }).strict();
 export const resumeSchema = z.object({
   fileBase64: z.string().min(1).max(7_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/),

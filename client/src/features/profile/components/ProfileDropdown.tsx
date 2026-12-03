@@ -5,7 +5,7 @@
  */
 import React, { useEffect, useRef } from 'react';
 import { User } from '../../auth/types/auth.types.js';
-import { UserCheck, LogOut, Sparkles } from 'lucide-react';
+import { UserCheck, LogOut, Sparkles, CircleHelp } from 'lucide-react';
 
 interface ProfileDropdownProps {
   isOpen: boolean;
@@ -13,6 +13,7 @@ interface ProfileDropdownProps {
   user: User;
   onEditProfile: () => void;
   onLogout: () => void;
+  onOpenHelp?: () => void;
 }
 
 export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
@@ -20,7 +21,8 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
   onClose,
   user,
   onEditProfile,
-  onLogout
+  onLogout,
+  onOpenHelp
 }) => {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -234,6 +236,11 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
           <UserCheck size={16} />
           <span>Edit Profile</span>
         </button>
+
+        {onOpenHelp && <button type="button" className="workspace-help-button" onClick={event => {
+          event.currentTarget.closest('.app-topbar')?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus();
+          onClose(); onOpenHelp();
+        }}><CircleHelp size={16} />Help &amp; quick tour</button>}
 
         {/* Secondary Light Red Button: Sign Out */}
         <button

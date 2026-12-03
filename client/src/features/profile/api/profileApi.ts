@@ -24,6 +24,7 @@ export interface ProfilePreferences {
   topProjects?: string[];
   followUpCadenceDays?: number;
   notificationsEnabled?: boolean;
+  onboardingCompleted?: boolean;
 }
 
 export interface UpdateProfilePayload {
@@ -35,6 +36,7 @@ export interface UpdateProfilePayload {
   topProjects?: string[];
   followUpCadenceDays?: number;
   notificationsEnabled?: boolean;
+  onboardingCompleted?: true;
 }
 
 async function requestProfile(path: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<unknown> {

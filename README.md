@@ -312,6 +312,14 @@ follow-up alerts live in Radar, and Gmail connection/tracking status lives in Pr
 section. Profile separates personal details, connections, draft context, notifications and CSV export;
 switching sections retains unsaved form fields. Manual Sync remains available in the top bar.
 
+After signing in, users see a short illustrated tour if Gmail is unconnected and they have
+not completed the introduction. It covers Saved Jobs, Pipeline, optional Gmail connection,
+and Follow-ups/Insights. Skip tour,
+Get started, or opening a feature completes the introduction. Completion is saved in profile
+preferences across devices, with an account-scoped browser fallback if saving is temporarily
+unavailable. Reopen it from **Help & quick tour** in the sidebar or the avatar menu. The tour
+does not start Google consent or Gmail sync; its Gmail action opens Profile's Connections.
+
 AI settings are under Profile → Draft context. Choose the shared Groq allowance, BYOK, or
 templates only. The default allowance is three AI requests per user per UTC day across drafts
 and resume parsing. `AI_DAILY_USER_LIMIT` changes that limit; `AI_DAILY_GLOBAL_TOKEN_BUDGET`

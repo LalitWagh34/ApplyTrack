@@ -75,7 +75,8 @@ export class ProfileService {
         portfolioLink: prefs.portfolioLink || '',
         topProjects: Array.isArray(prefs.topProjects) ? prefs.topProjects : [],
         followUpCadenceDays: typeof prefs.followUpCadenceDays === 'number' ? prefs.followUpCadenceDays : 7,
-        ...(typeof prefs.notificationsEnabled === 'boolean' && { notificationsEnabled: prefs.notificationsEnabled })
+        ...(typeof prefs.notificationsEnabled === 'boolean' && { notificationsEnabled: prefs.notificationsEnabled }),
+        ...(prefs.onboardingCompleted === true && { onboardingCompleted: true })
       }
     };
   }
@@ -159,7 +160,8 @@ Do not wrap with markdown code blocks or add conversational text. Return only va
       ...(data.portfolioLink !== undefined && { portfolioLink: data.portfolioLink }),
       ...(data.topProjects !== undefined && { topProjects: data.topProjects.slice(0, 3) }),
       ...(data.followUpCadenceDays !== undefined && { followUpCadenceDays: data.followUpCadenceDays }),
-      ...(data.notificationsEnabled !== undefined && { notificationsEnabled: data.notificationsEnabled })
+      ...(data.notificationsEnabled !== undefined && { notificationsEnabled: data.notificationsEnabled }),
+      ...(data.onboardingCompleted === true && { onboardingCompleted: true })
     };
 
     const updatedUser = await transaction.user.update({

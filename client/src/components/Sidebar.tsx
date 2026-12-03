@@ -14,7 +14,8 @@ import {
   LogOut, 
   LogIn, 
   CheckCircle2,
-  Bookmark
+  Bookmark,
+  CircleHelp
 } from 'lucide-react';
 import { User } from '../features/auth/types/auth.types.js';
 import { useTheme } from '../context/ThemeContext.js';
@@ -30,6 +31,7 @@ interface SidebarProps {
   onOpenLogin: () => void;
   onLogout: () => void;
   onOpenProfile?: () => void;
+  onOpenHelp?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -40,7 +42,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   user,
   onOpenLogin,
   onLogout,
-  onOpenProfile
+  onOpenProfile,
+  onOpenHelp
 }) => {
   const { theme, toggleTheme } = useTheme();
 
@@ -254,6 +257,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Toggle</span>
         </button>
+
+        {user && onOpenHelp && <button type="button" className="workspace-help-button" onClick={onOpenHelp}><CircleHelp size={15} />Help &amp; quick tour</button>}
 
         {/* User Auth Section */}
         {user ? (

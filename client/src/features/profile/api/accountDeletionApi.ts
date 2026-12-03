@@ -9,7 +9,7 @@ export function purgeDeletedAccountData(userId: string): void {
   savedJobsCache.clearAll();
   try { aiSettings.forget(); } catch { aiSettings.lock(); }
   for (const key of [`applytrack_ai_vault:v1:${encodeURIComponent(userId)}`, `applytrack_ai_mode:v1:${encodeURIComponent(userId)}`,
-    `applytrack_gmail_manual_sync_${userId}`, `applytrack_gmail_auto_after_${userId}`]) {
+    `applytrack_gmail_manual_sync_${userId}`, `applytrack_gmail_auto_after_${userId}`, `applytrack_onboarding_completed_${encodeURIComponent(userId)}`]) {
     try { localStorage.removeItem(key); } catch { /* Session invalidation below still fences old responses. */ }
   }
   applicationsCache.clear();

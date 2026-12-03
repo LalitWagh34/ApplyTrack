@@ -10,6 +10,7 @@ export interface UserPreferences {
   topProjects?: string[];
   followUpCadenceDays?: number;
   notificationsEnabled?: boolean;
+  onboardingCompleted?: boolean;
 }
 
 export interface ProfileResponse {
@@ -40,4 +41,5 @@ export interface UpdateProfileRequest {
   topProjects?: string[];
   followUpCadenceDays?: number;
   notificationsEnabled?: boolean;
+  onboardingCompleted?: true;
 }

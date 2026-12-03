@@ -505,3 +505,65 @@ Publishing:
   User requested committing and pushing this batch. Live deployment and
   production acceptance checks remain unverified.
   Earlier unrelated root PNGs remain untouched.
+
+13. ONE-TIME FEATURE INTRODUCTION: 2026-12-03
+
+Approved scope:
+  Add a short feature introduction after login with hand-drawn PNGs, clear
+  feature locations, optional Gmail access, Skip tour and Get started. Allow
+  replay through Help. User approved implementation and local checks/preview.
+
+Implemented locally:
+  - Four steps cover Saved Jobs, Pipeline and linking, Gmail / Manual Sync, and
+    Follow-ups / Insights. Each step names the relevant navigation location.
+  - Reuses the landing page's transparent hand-drawn PNGs with responsive sizes.
+    Gmail and Follow-ups share the calendar/envelope illustration and its cache.
+  - Gmail's tour action opens Profile -> Connections. It never starts OAuth,
+    requests permissions, syncs Gmail or sends an email on the user's behalf.
+  - Automatic display is limited to a genuine sign-in callback after workspace
+    loading. Connected/completed accounts and deletion verification are skipped.
+    Existing sessions do not receive an unexpected prompt on ordinary refresh.
+  - The guide waits while profile, application, draft, share or review dialogs
+    are active. Account changes fence late completion responses and navigation.
+  - Skip, Escape, Get started and opening a feature save onboardingCompleted=true
+    through the existing authenticated profile API and its user-row lock.
+    The schema accepts only true; later profile edits preserve completion along
+    with all existing settings and private Gmail retrieval state.
+  - An account-scoped browser marker prevents repeat prompts if saving fails.
+    The marker syncs once on a later login; cross-device completion depends on
+    that profile save succeeding. Account cleanup removes the local marker.
+  - Help & quick tour is available in the desktop sidebar and avatar dropdown.
+    Manual replay also works for accounts that already connected Gmail.
+  - The dialog has named steps, keyboard focus containment, Escape dismissal,
+    focus restoration, and desktop/mobile layouts in both themes.
+
+Files:
+  client/src/features/onboarding/onboardingState.ts
+  client/src/features/onboarding/OnboardingGuide.tsx
+  client/src/features/onboarding/OnboardingTour.tsx
+  client/src/features/onboarding/onboarding.css
+  client/src/App.tsx
+  client/src/components/Sidebar.tsx
+  client/src/components/Navbar.tsx
+  client/src/features/profile/components/ProfileDropdown.tsx
+  client/src/features/profile/api/profileApi.ts
+  client/src/features/profile/api/accountDeletionApi.ts
+  client/src/features/auth/types/auth.types.ts
+  server/src/modules/profile/profile.types.ts
+  server/src/modules/profile/profile.schemas.ts
+  server/src/modules/profile/profile.service.ts
+
+Verification:
+  20 client tests and 4 backend profile tests passed. Backend TypeScript and
+  production frontend build passed. Tests cover automatic suppression, offline
+  fallback, retry, Help replay, account switches, preference preservation and
+  optional Gmail navigation. Local browser preview covers desktop and phone
+  layouts, themes, four steps, repeat login, Help, keyboard focus and Connections.
+  Preview evidence: .cache/ui-review/onboarding-preview-report.json and PNGs.
+  No live Google/Gmail access or sending used for these checks.
+
+Publishing/configuration:
+  User requested committing and pushing this introduction. No new environment variables,
+  packages or database migrations. Backend must accept the profile marker before
+  the frontend is deployed; browser fallback handles a temporarily unavailable
+  save, and retries it on a later login.

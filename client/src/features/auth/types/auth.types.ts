@@ -24,6 +24,7 @@ export interface User {
     topProjects?: string[];
     followUpCadenceDays?: number;
     notificationsEnabled?: boolean;
+    onboardingCompleted?: boolean;
   };
 }
 
