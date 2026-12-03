@@ -204,7 +204,7 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
 
       {/* 2. Action Buttons (Matching Reference Image 2 Style) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        {/* Primary Solid Green Button: Edit Profile */}
+        {/* Primary theme action: Edit Profile */}
         <button
           type="button"
           onClick={() => {
@@ -219,17 +219,17 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
             width: '100%',
             padding: '11px 16px',
             borderRadius: '12px',
-            backgroundColor: '#16a34a',
-            color: '#ffffff',
+            backgroundColor: 'var(--action-bg)',
+            color: 'var(--action-text)',
             border: 'none',
             fontSize: '0.86rem',
             fontWeight: 700,
             cursor: 'pointer',
             transition: 'all 0.14s ease',
-            boxShadow: '0 2px 6px rgba(22, 163, 74, 0.25)'
+            boxShadow: 'var(--shadow-sm)'
           }}
-          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#15803d')}
-          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#16a34a')}
+          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--action-hover)')}
+          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--action-bg)')}
         >
           <UserCheck size={16} />
           <span>Edit Profile</span>
