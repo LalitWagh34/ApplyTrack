@@ -171,8 +171,10 @@ All protected endpoints require authorization header: `Authorization: Bearer <JW
 ### 1. Authentication (`/api/v1/auth`)
 | Method | Endpoint | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/google` | Public | Initiates Google OAuth consent flow (`access_type: offline`) |
-| `GET` | `/google/callback` | Public | Google OAuth redirect receiver, issues short-lived exchange code |
+| `GET` | `/google` | Public | Starts identity-only Google sign-in; no Gmail scope or offline consent |
+| `GET` | `/google/callback` | Public | Consumes single-use purpose/owner state; completes sign-in, Gmail connection, or deletion verification |
+| `POST` | `/gmail/connect` | Bearer JWT | Starts explicit Gmail metadata/offline consent bound to the current account |
+| `POST` | `/gmail/result` | Bearer JWT | Reads an owner-bound, single-use Gmail callback result without replacing the session |
 | `GET` | `/github` | Public | Initiates GitHub OAuth flow |
 | `GET` | `/github/callback` | Public | GitHub OAuth redirect receiver |
 | `POST` | `/exchange` | Public | Exchanges single-use auth code for standard Bearer JWT token |

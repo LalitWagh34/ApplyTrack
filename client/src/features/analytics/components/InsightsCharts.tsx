@@ -29,14 +29,17 @@ export function InsightsCharts({ data, onOpenList }: InsightsChartsProps) {
     <section className="insights-panel" aria-labelledby="insights-history-heading">
       <h2 id="insights-history-heading">Applications over time</h2><p className="insights-secondary">{data.cohort.label} · grouped by application date.</p>
       <ul className="insights-bars" aria-label="Application submissions by date range">{data.buckets.map(bucket => {
-        const label = new Date(bucket.from).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-        const end = new Date(bucket.through).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-        return <li key={bucket.from} aria-label={label + ' to ' + end + ': ' + bucket.count + ' applications'} title={label + ' to ' + end + ': ' + bucket.count}>
-          <div className="insights-bar-track"><span>{bucket.count}</span><div className="insights-bar" style={{ height: bucket.count ? Math.max(8, bucket.count / maximum * 112) + 'px' : '0px' }} /></div>
-          <span className="insights-bar-label">{label}</span>
+        const label = bucket.label + (bucket.partialLabel ? ' · ' + bucket.partialLabel : '');
+        return <li key={bucket.from}>
+          <button type="button" className="insights-bar-button" disabled={bucket.count === 0}
+            aria-label={'View ' + bucket.count + ' application' + (bucket.count === 1 ? '' : 's') + ': ' + label}
+            onClick={() => onOpenList('ALL', { from: bucket.from, through: bucket.through, label })}>
+            <div className="insights-bar-track" aria-hidden="true"><span>{bucket.count}</span><div className="insights-bar" style={{ height: bucket.count / maximum * 112 + 'px' }} /></div>
+            <span className="insights-bar-label">{bucket.label}{bucket.partialLabel && <span className="insights-bar-partial">{bucket.partialLabel}</span>}</span>
+          </button>
         </li>;
       })}</ul>
-      <p className="insights-chart-caption">{data.total} application{data.total === 1 ? '' : 's'} across the full selected period. Each label marks the start of a date range.</p>
+      <p className="insights-chart-caption">{data.total} application{data.total === 1 ? '' : 's'} across the full selected period. Select a nonempty bar to view its applications.</p>
     </section>
   </div>;
 }

@@ -8,13 +8,14 @@ test('deletion proofs are short-lived, owner-bound and single-use; wrong-provide
   const account = { id: 'owner', email: 'owner@example.test', googleId: 'owner-google', githubId: null, fullName: 'Owner', avatarUrl: null };
   for (const [specifier, exports] of [
     ['googleapis', { google: { auth: { OAuth2: class { async getToken() { return { tokens: { refresh_token: 'fixture-token' } }; } setCredentials() {} } },
-      oauth2: () => ({ userinfo: { get: async () => ({ data: { id: identity, email: 'changed@example.test', name: 'Provider Name', picture: 'https://provider.example/photo' } }) } }) } }],
+      oauth2: () => ({ userinfo: { get: async () => ({ data: { id: identity, email: 'changed@example.test', verified_email: true, name: 'Provider Name', picture: 'https://provider.example/photo' } }) } }) } }],
     ['@applytrack/database', { prisma: { user: {
-      findUnique: async () => account,
+      findUnique: async (args: { where: { id?: string; googleId?: string; email?: string } }) => args.where.id ? account : null,
+      findUniqueOrThrow: async () => account,
       update: async (args: { where: { id: string } }) => { assert.equal(args.where.id, 'owner'); updates++; return account; },
-      upsert: async (args: { update: Record<string, unknown>; create: Record<string, unknown> }) => {
-        assert.equal('fullName' in args.update, false); assert.equal('avatarUrl' in args.update, false);
-        assert.equal(args.create.fullName, 'Provider Name'); upserts++; return account;
+      create: async (args: { data: Record<string, unknown> }) => {
+        assert.equal(args.data.fullName, 'Provider Name');
+        assert.equal('encryptedGoogleToken' in args.data, false); upserts++; return account;
       }
     } } }],
     ['../../config/env.js', { env: {} }],
@@ -46,7 +47,7 @@ test('deletion proofs are short-lived, owner-bound and single-use; wrong-provide
   assert.equal(updates, 0); assert.equal(upserts, 0);
   identity = 'owner-google';
   assert.equal((await authService.handleGoogleCallback('fixture-code', 'owner')).userId, 'owner');
-  assert.equal(updates, 1); assert.equal(upserts, 0);
+  assert.equal(updates, 0); assert.equal(upserts, 0);
   await authService.handleGoogleCallback('fixture-code');
   assert.equal(upserts, 1);
 });

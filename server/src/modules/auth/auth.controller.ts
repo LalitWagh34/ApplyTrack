@@ -7,6 +7,7 @@ import { authService } from './auth.service.js';
 import { successResponse, errorResponse } from '../../utils/apiResponse.js';
 import { env } from '../../config/env.js';
 import { gmailService } from '../../services/gmail.service.js';
+import type { OAuthContext } from './auth.service.js';
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -23,6 +24,20 @@ function buildClientRedirectUrl(pathAndQuery: string): string {
 }
 
 export class AuthController {
+  public async gmailConnect(request: FastifyRequest, reply: FastifyReply) {
+    const state = await authService.createOAuthState(request.server.redis, 'google', { purpose: 'gmail-connect', userId: request.user.userId });
+    return reply.send(successResponse({ url: authService.getGoogleAuthUrl(state, 'gmail-connect') }));
+  }
+
+  public async gmailConnectionResult(request: FastifyRequest<{ Body: { code: string } }>, reply: FastifyReply) {
+    const result = await authService.consumeGmailConnectionResult(request.server.redis, request.body.code, request.user.userId);
+    return result ? reply.send(successResponse(result)) : reply.status(400).send(errorResponse('Gmail connection result expired or belongs to another account. Please retry from Connections.'));
+  }
+
+  private async finishGmailConnection(request: FastifyRequest, reply: FastifyReply, userId: string, connected: boolean, message: string) {
+    const result = await authService.createGmailConnectionResult(request.server.redis, { userId, connected, message });
+    return reply.redirect(buildClientRedirectUrl(`/profile?gmail_result=${encodeURIComponent(result)}`));
+  }
   /**
    * Redirects to Google OAuth consent screen
    */
@@ -42,27 +57,28 @@ export class AuthController {
   public async googleCallback(request: FastifyRequest<{ Querystring: { code?: string; state?: string; error?: string } }>, reply: FastifyReply) {
     const { code, state, error } = request.query;
 
-    if (error || !code) {
-      return reply.redirect(buildClientRedirectUrl(`/?error=${encodeURIComponent(error || 'Missing authorization code from Google')}`));
-    }
-
+    let context: OAuthContext | null = null;
     try {
-      const context = state ? await authService.consumeOAuthContext(request.server.redis, state, 'google') : null;
+      context = state ? await authService.consumeOAuthContext(request.server.redis, state, 'google') : null;
       if (!context) {
         return reply.redirect(buildClientRedirectUrl('/?error=Invalid%20or%20expired%20Google%20login%20state'));
       }
 
+      if (context.purpose === 'gmail-connect' && context.userId) {
+        if (error || !code) return this.finishGmailConnection(request, reply, context.userId, false,
+          'Gmail connection was cancelled or could not be authorized. You can keep using ApplyTrack and retry here.');
+        await authService.connectGmail(code, context.userId);
+        let message = 'Gmail connected. Manual Sync is ready.';
+        if (env.GMAIL_SYNC_MODE === 'push') {
+          try { await gmailService.setupWatch(context.userId); }
+          catch { message = 'Gmail connected. Automatic tracking could not be started; Manual Sync is available.'; }
+        }
+        return this.finishGmailConnection(request, reply, context.userId, true, message);
+      }
+      if (error || !code) return reply.redirect(buildClientRedirectUrl(`/?error=${encodeURIComponent(error || 'Missing authorization code from Google')}`));
+
       const userProfile = await authService.handleGoogleCallback(code, context.userId);
       if (context.userId && userProfile.userId !== context.userId) throw new Error('Reauthentication account mismatch.');
-      let watchSetupFailed = false;
-      if (env.GMAIL_SYNC_MODE === 'push' && context.purpose !== 'delete') try {
-        // Finish persisting watch status before the browser fetches its profile.
-        await gmailService.setupWatch(userProfile.userId);
-        request.log.info({ userId: userProfile.userId }, 'Gmail watch registered after Google OAuth.');
-      } catch (watchError: unknown) {
-        watchSetupFailed = true;
-        request.log.warn({ err: watchError, userId: userProfile.userId }, 'Gmail watch registration failed after Google OAuth.');
-      }
       const exchangeCode = await authService.createAuthExchangeCode(request.server.redis, {
         userId: userProfile.userId,
         email: userProfile.email,
@@ -74,9 +90,13 @@ export class AuthController {
         })
       });
 
-      return reply.redirect(buildClientRedirectUrl(`/?auth_code=${encodeURIComponent(exchangeCode)}${context.purpose === 'delete' ? '&account_action=delete' : ''}${watchSetupFailed ? '&gmail_watch=failed' : ''}`));
+      return reply.redirect(buildClientRedirectUrl(`/?auth_code=${encodeURIComponent(exchangeCode)}${context.purpose === 'delete' ? '&account_action=delete' : ''}`));
     } catch (error) {
       request.log.error({ errorType: error instanceof Error ? error.name : 'unknown' }, 'Google callback error:');
+      if (context?.purpose === 'gmail-connect' && context.userId) {
+        return this.finishGmailConnection(request, reply, context.userId, false,
+          'Gmail could not be connected. Use the Google account linked to this account (or the same verified email for a first connection), grant Gmail metadata access, and retry.');
+      }
       return reply.redirect(buildClientRedirectUrl(`/?error=${encodeURIComponent(getErrorMessage(error, 'Failed to authenticate with Google'))}`));
     }
   }
@@ -162,7 +182,7 @@ export class AuthController {
     if (provider !== 'google' && provider !== 'github') return reply.status(400).send(errorResponse('Choose a linked sign-in provider.'));
     if (!(await authService.canReauthenticate(request.user.userId, provider))) return reply.status(403).send(errorResponse('That sign-in provider is not linked to your account.'));
     const state = await authService.createOAuthState(request.server.redis, provider, { purpose: 'delete', userId: request.user.userId });
-    return reply.send(successResponse({ url: provider === 'google' ? authService.getGoogleAuthUrl(state) : authService.getGitHubAuthUrl(state) }));
+    return reply.send(successResponse({ url: provider === 'google' ? authService.getGoogleAuthUrl(state, 'delete') : authService.getGitHubAuthUrl(state) }));
   }
 
   /**

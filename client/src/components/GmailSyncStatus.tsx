@@ -9,6 +9,7 @@ export interface GmailSyncStatusProps {
   error: string | null;
   onConnect: () => void;
   onSync: () => void;
+  isConnecting?: boolean;
 }
 
 function hasActiveGmailWatch(user: User | null): boolean {
@@ -34,7 +35,8 @@ export function GmailSyncStatus({
   lastManualSyncAt,
   error,
   onConnect,
-  onSync
+  onSync,
+  isConnecting = false
 }: GmailSyncStatusProps) {
   if (!user) return null;
 
@@ -95,7 +97,7 @@ export function GmailSyncStatus({
       <button
         type="button"
         onClick={onAction}
-        disabled={isSyncing}
+        disabled={isSyncing || isConnecting}
         style={{
           padding: '5px 10px',
           borderRadius: '6px',
@@ -108,7 +110,7 @@ export function GmailSyncStatus({
           opacity: isSyncing ? 0.7 : 1
         }}
       >
-        {actionLabel}
+        {isConnecting ? 'Opening Google…' : actionLabel}
       </button>
     </div>
   );

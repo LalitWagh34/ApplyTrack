@@ -32,3 +32,9 @@ export interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
 }
+
+export interface GmailConnectionResult {
+  userId: string;
+  connected: boolean;
+  message: string;
+}

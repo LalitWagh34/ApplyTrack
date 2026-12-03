@@ -64,6 +64,30 @@ async function setup(t) {
   return { state, ...components, render: () => components.LandingPage({ onStartTracking: () => { state.starts++; } }) };
 }
 
+test('artwork has responsive PNG candidates, stable dimensions, a prioritized hero and lazy feature images', async t => {
+  const { render } = await setup(t);
+  const artwork = nodes(render()).filter(node => node.type === 'img' && node.props.src.startsWith('/landing/'));
+  assert.equal(artwork.length, 3);
+  assert.equal(artwork[0].props.fetchPriority, 'high');
+  assert.notEqual(artwork[0].props.loading, 'lazy');
+  for (const image of artwork) {
+    assert.ok(image.props.width > 0 && image.props.height > 0);
+    assert.ok(image.props.sizes.includes('max-width: 760px'));
+    const candidates = image.props.srcSet.split(', ');
+    assert.equal(candidates.length, 3);
+    for (const candidate of candidates) {
+      const [url, descriptor] = candidate.split(' ');
+      const bytes = readFileSync(new URL('../public' + url, import.meta.url));
+      assert.equal(bytes.readUInt32BE(16), parseInt(descriptor));
+      assert.equal(bytes[25], 6, 'PNG keeps an alpha channel');
+      const original = readFileSync(new URL('../public' + url.replace(/-\d+\.png$/, '.png'), import.meta.url));
+      assert.ok(bytes.length < original.length);
+      assert.equal(bytes.readUInt32BE(16) / bytes.readUInt32BE(20), original.readUInt32BE(16) / original.readUInt32BE(20));
+    }
+  }
+  assert.ok(artwork.slice(1).every(image => image.props.loading === 'lazy'));
+});
+
 test('all sign-in and start actions use the provided login handler; the theme toggle remains functional', async t => {
   const { state, render } = await setup(t);
   const tree = render();

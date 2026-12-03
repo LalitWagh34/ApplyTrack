@@ -1,0 +1,507 @@
+APPLYTRACK: FIRST-TIME EXPERIENCE AND GMAIL AUTHORIZATION PLAN
+Prepared: 2026-12-02
+Updated: 2026-12-03
+Status: Priority 1 code implemented locally on 2026-12-03; verification and
+deployment remain pending. See section 12 for implementation and check results.
+
+1. THE CURRENT PROBLEM
+
+Users report that Google login requires selecting Advanced and continuing through
+an unsafe/unverified-app warning before they can enter ApplyTrack.
+
+If the screen says "Google hasn't verified this app", it is an OAuth verification
+warning. Google has not verified the requested access for this application. The
+warning alone does not establish whether the application's connection or code is
+secure. A browser certificate/HTTPS warning would be a separate issue.
+
+Original code evidence (before Priority 1 implementation):
+  server/src/modules/auth/auth.service.ts
+  AuthService.getGoogleAuthUrl() requested identity scopes and gmail.metadata in
+  the same authorization request, with offline access and forced consent.
+
+Consequently, a user who only wants to sign in is also asked to grant Gmail
+access. gmail.metadata is a restricted Google API scope. Its presence is the
+likely reason for the warning; the actual project verification status still
+needs checking in Google Cloud Console.
+
+2. RECOMMENDED APPROACH
+
+Keep the existing authentication system and separate these two user actions:
+
+  A. Sign in with Google
+     Request only openid, userinfo.email and userinfo.profile.
+     Create an ApplyTrack session without requiring Gmail access.
+
+  B. Connect Gmail
+     An already signed-in user explicitly chooses this action in Connections.
+     Explain the metadata access, request gmail.metadata, and store valid Gmail
+     authorization for future Manual Sync requests.
+
+Saved Jobs, manual application tracking and Insights should remain usable when
+Gmail is not connected. A Google identity and an authorized Gmail connection
+must be represented as different capabilities.
+
+Firebase is optional for application login, but it does not replace Gmail OAuth.
+A Firebase ID token authorizes the application session; Gmail requires a Google
+API access token with the appropriate scopes. Firebase session refresh tokens
+are not Gmail refresh tokens. Migrating to Firebase would not remove Google's
+verification requirements for the Gmail connection.
+
+3. EXPECTED USER EXPERIENCE
+
+New user:
+  Sign in with Google -> basic identity consent -> ApplyTrack opens.
+  Gmail status remains Not connected until the user chooses Connect Gmail.
+
+Connect Gmail:
+  Profile -> Connections -> Connect Gmail -> explanation -> Google consent.
+  Success returns to Connections and shows Gmail as connected.
+  The user can then choose Manual Sync.
+
+Existing Gmail-connected user:
+  Basic sign-in preserves their existing, valid Gmail connection.
+  It must not erase the stored Gmail refresh token or create another user.
+
+Cancelled or failed Gmail consent:
+  Keep the ApplyTrack session active. Show an inline connection error and allow
+  retry. Cancelling Gmail access must not prevent normal application usage.
+
+Expired or revoked Gmail access:
+  Manual Sync explains that reconnection is required and offers Reconnect Gmail.
+  Application records and Saved Jobs remain available.
+
+4. BACKEND IMPLEMENTATION PLAN
+
+Phase 1: Separate authorization purposes
+
+Relevant files:
+  server/src/modules/auth/auth.service.ts
+  server/src/modules/auth/auth.controller.ts
+  server/src/modules/auth/auth.routes.ts
+  server/src/modules/auth/auth.schemas.ts
+
+  - Refactor Google URL generation to accept a strongly typed purpose such as
+    sign-in, gmail-connect or account-deletion reauthentication.
+  - Basic sign-in requests identity scopes only. Do not force fresh consent on
+    every ordinary login unless it is required for that specific action.
+  - Gmail connection requests gmail.metadata and offline access. Request renewed
+    consent when needed to obtain usable authorization, rather than treating a
+    missing refresh token as a successful new connection.
+  - Preserve the existing protected account-deletion reauthentication flow.
+    It must continue verifying identity without requiring new mailbox access.
+
+Phase 2: Bind Gmail connection to the active account
+
+  - Add an authenticated Gmail-connection initiation endpoint, preferably a POST
+    returning the authorization URL, following existing route conventions.
+  - Extend the existing single-use OAuth state/context with the purpose and
+    authenticated ApplyTrack user ID. Keep its expiration and replay protection.
+  - Resolve callback behavior from the consumed server-side context, never from
+    an untrusted user ID or purpose supplied in the callback query string.
+  - Use Google's stable account identifier to enforce the account-link policy.
+    Require the same Google account for existing Google-linked users. For an
+    account without a Google identity, define and enforce verified-email and
+    provider-conflict checks before linking. Do not silently merge accounts.
+
+Phase 3: Separate callback effects
+
+  - Sign-in callback: validate the Google identity, resolve/create the correct
+    ApplyTrack account, and retain the existing short-lived exchange-code flow
+    for establishing the application session.
+  - Gmail callback: validate identity and actual granted Gmail scopes before
+    updating the authenticated owner's Gmail credentials.
+  - Encrypt Google refresh tokens through the existing crypto service. Never
+    put provider tokens into browser redirect URLs, logs or application records.
+  - If Google returns no new refresh token, preserve an existing valid Gmail
+    token only after confirming it remains suitable for the Gmail scope. For a
+    first connection without usable authorization, return a reconnect result.
+  - A basic identity-only refresh token must never overwrite a Gmail token.
+  - Define connection success separately from application sign-in success, so a
+    denied Gmail scope cannot be displayed as a connected mailbox.
+
+Phase 4: Preserve sessions and existing behavior
+
+  - Keep current user IDs, applications, saved-job links and encrypted records.
+  - Keep GitHub sign-in, logout and account-deletion protections functioning.
+  - Preserve existing sync triggers and limits, particularly Manual Sync.
+    This change must not introduce polling, timers, queues or background sync.
+  - If legacy push mode remains supported, Gmail watch setup belongs to the
+    explicit Gmail connection path when that mode requires it.
+  - Use existing environment configuration where possible. Document any new
+    environment variable immediately in server/.env.example.
+  - Avoid a database migration unless persistent connection/grant status cannot
+    be represented safely with existing fields. Any migration must be additive.
+
+5. FRONTEND IMPLEMENTATION PLAN
+
+Relevant files and areas:
+  client/src/features/auth/api/authApi.ts
+  client/src/features/auth/types/auth.types.ts
+  client/src/features/profile/components/ProfilePopover.tsx
+  client/src/App.tsx
+  Existing Gmail connection controls/hooks used by the profile and navbar
+
+  - Keep the login action pointed at the identity-only authorization flow.
+  - Add a separate API method for starting an authenticated Gmail connection.
+  - Show Connect Gmail or Reconnect Gmail in Profile -> Connections.
+  - Distinguish Google sign-in identity from Gmail authorization in labels and
+    connection badges. Do not infer Gmail access from googleId alone.
+  - Explain that Gmail connection enables metadata-based Manual Sync.
+  - Show cancellation, insufficient permissions and reconnection errors inline.
+  - Return users to Connections after Gmail consent and refresh profile state.
+  - Prevent stale callbacks/responses from updating another account's state.
+  - Keep the existing Manual Sync action and saved-job linking popup intact.
+
+6. GOOGLE CLOUD CONFIGURATION AND VERIFICATION
+
+Separating scopes improves the login experience, but does not itself verify
+ApplyTrack's Gmail integration or guarantee a warning-free Google login.
+
+For the public Gmail connection flow:
+  - Inspect Google Auth Platform's Branding, Audience, Data Access and
+    Verification Center for the actual production Cloud project/client.
+  - Ensure the requested scopes match the declared scopes and are necessary.
+  - Configure accurate application branding, support contacts, homepage, privacy
+    policy, terms and authorized redirect URIs. Complete domain verification.
+  - Prepare a demonstration of Gmail consent and how metadata powers sync.
+  - Complete the applicable brand and restricted-scope verification process.
+    A security assessment may be required, depending on Google's requirements
+    and how restricted Gmail data is accessed, stored or transmitted.
+  - Switching the publishing status to Production alone does not remove an
+    unverified-app warning for unapproved restricted scopes.
+
+These are configuration/review tasks in Google Cloud. Code changes cannot mark
+the project verified. Do not treat verification as complete until Google reports
+the relevant approval and the actual public authorization flow is checked.
+
+7. TEST AND ACCEPTANCE PLAN
+
+Use mocked OAuth/Gmail responses for automated tests. Live Gmail and Google
+Cloud changes require separate explicit authorization.
+
+Backend coverage:
+  - Basic sign-in URL contains identity scopes and no Gmail scope.
+  - Gmail-connect URL requests the intended Gmail scope and offline access.
+  - Invalid, expired, replayed or wrong-purpose state is rejected.
+  - Connection is bound to the initiating authenticated user.
+  - A different Google account cannot replace an existing linked identity.
+  - Denied/missing Gmail permission does not create a connected state.
+  - Basic login preserves an existing Gmail refresh token.
+  - A first connection with no usable refresh authorization reports failure.
+  - GitHub login and protected account-deletion reauthentication still work.
+  - Manual Sync still requires valid Gmail authorization and retains its limits.
+
+Frontend coverage:
+  - A signed-in user without Gmail can use Saved Jobs and manual tracking.
+  - Connect Gmail and Reconnect Gmail launch the appropriate flow.
+  - Cancelling Gmail consent retains the ApplyTrack session and saved records.
+  - Connection badges reflect Gmail authorization, not just Google identity.
+  - Callback errors, account switching and retries remain correctly scoped.
+  - Saved Jobs linking and the existing Manual Sync behavior remain unchanged.
+
+Acceptance:
+  Basic application login works without requesting mailbox access. Gmail access
+  is an explicit user decision, valid existing connections remain usable, and
+  Manual Sync works after connection. The Gmail warning is considered resolved
+  only after Google's required approvals and a successful public-flow check.
+
+8. DELIVERY ORDER
+
+  1. Approve this implementation scope before editing authentication code.
+  2. Implement backend scope/state/callback separation with focused tests.
+  3. Update connection controls and callback feedback in the frontend.
+  4. Run approved local tests and frontend/backend TypeScript checks.
+  5. Review the diff and verify migration/configuration needs.
+  6. Deploy compatible frontend and backend changes under the user's direction.
+  7. Complete Google verification and validate the live connection experience.
+
+Rollback should restore the previous authorization routing without deleting user
+records, changing user IDs or discarding valid Gmail credentials.
+
+9. OFFICIAL REFERENCES
+
+Google unverified-app warnings:
+https://support.google.com/cloud/answer/7454865?hl=en
+
+Google restricted-scope verification:
+https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification
+
+Google OAuth app states and publishing/verification:
+https://developers.google.com/identity/protocols/oauth2/production-readiness/overview
+
+Gmail API scopes and their classifications:
+https://developers.google.com/workspace/gmail/api/auth/scopes
+
+Gmail server-side authorization and refresh tokens:
+https://developers.google.com/workspace/gmail/api/auth/web-server
+
+Firebase Google sign-in:
+https://firebase.google.com/docs/auth/web/google-signin
+
+Firebase session management:
+https://firebase.google.com/docs/auth/admin/manage-sessions
+
+10. NEXT PRIORITIES: FIRST-TIME USER EXPERIENCE
+
+The landing page and hand-drawn empty-state illustrations are implemented.
+The priorities below describe the original approved delivery plan. Current
+implementation and verification status is recorded in section 12. Live mailbox
+operations and deployment still require separate authorization.
+
+Recommended order:
+  1. Improve Google login and separate the Gmail connection.
+  2. Validate a complete real application journey.
+  3. Improve landing-page image loading on mobile.
+  4. Improve the Insights bar graph's accuracy and interaction.
+
+Priority 1: Improve Google login
+
+  Follow sections 1-8 of this document. Keep basic Google sign-in separate from
+  the restricted Gmail permission request, and expose Connect Gmail explicitly
+  in Connections. Preserve existing sessions, user IDs and valid Gmail tokens.
+
+  Keep Gmail access verification as a separate Google Cloud workstream. A code
+  change, Firebase migration or Production publishing status alone must not be
+  presented as removing the Gmail unverified-app warning.
+
+  Acceptance:
+    - Signed-out visitors see the landing page; signed-in users enter their
+      workspace. OAuth callbacks, legal pages and shared-job links still work.
+    - Basic sign-in requests identity permissions only.
+    - Gmail connection is an explicit action tied to the correct account.
+    - Cancelling Gmail consent leaves the application session usable.
+    - Existing users retain their records and valid Gmail connections.
+    - Manual Sync behavior and limits remain unchanged.
+
+Priority 2: Validate a complete real application journey
+
+  Use a dedicated test account and realistic application details. Automated
+  regression tests should use mocked data. Obtain explicit authorization for
+  live Gmail access; the user should send any test cold email or reply unless
+  sending has been separately authorized.
+
+  Journey to check:
+    - Save a job posting with company, role, URL and original job details.
+    - Apply to that opportunity by cold email.
+    - Run Manual Sync and verify the application is imported correctly.
+    - Open Mark as applied on the saved job and review suggested applications.
+    - Choose Link this application and verify one pipeline record is reused.
+    - Verify the saved card appears under Saved Jobs -> Applied and its Open
+      application action opens that same record.
+    - Receive a recruiter reply and run Manual Sync again.
+    - Verify reply tracking, stage changes and follow-up reminders are correct.
+    - Open the associated email and verify the intended thread and Gmail account.
+
+  Include these regression cases:
+    - Mark the saved job applied before syncing the cold email.
+    - A recruiter replies in a new thread or from a different company address.
+    - A short reply contains no obvious recruitment keywords.
+    - Several roles at the same company could match the message.
+    - Company names and role aliases differ between a posting and an email.
+    - Sync or link is repeated, interrupted or retried.
+    - More than one Google account is open in the browser.
+
+  Known areas to verify from the earlier code review:
+    - New-thread replies may update an application while its saved Gmail thread
+      remains the original thread.
+    - The draft editor's Gmail URL uses /u/0/, which may select another account.
+    - Generic short replies may be skipped by recruitment-keyword checks.
+    - Board cards currently display Replied as text without a direct reply link.
+
+  Acceptance:
+    One opportunity remains one application unless the user explicitly chooses
+    a separate application. Replies attach to the intended record. Email links
+    open the relevant conversation in the intended mailbox. Ambiguous matches
+    require review, and repeated operations do not create duplicate records.
+
+Priority 3: Improve landing-page loading on mobile
+
+  Relevant files:
+    client/public/landing/job-search-sketch.png
+    client/public/landing/saved-opportunities-sketch.png
+    client/public/landing/thoughtful-followup-sketch.png
+    client/src/pages/LandingPage.tsx
+    client/src/styles/landing.css
+
+  Implementation:
+    - Measure actual PNG transfer sizes and the initial mobile page load.
+    - Produce appropriately sized, optimized PNG variants for the rendered
+      desktop and mobile dimensions. Preserve the approved hand-drawn quality,
+      transparency and light/dark appearance.
+    - Add responsive image selection where it meaningfully reduces transfer.
+    - Keep the hero prioritized and below-the-fold artwork lazy-loaded.
+    - Retain explicit dimensions/aspect ratios to prevent layout shifts.
+    - Create optimized sibling assets first. Preserve original images unless
+      the user explicitly approves their removal or replacement.
+    - Use local browser measurements; no new analytics service is needed.
+
+  Acceptance:
+    Record before/after image bytes and loading measurements under the same
+    conditions. Initial mobile transfer is smaller, illustrations remain crisp,
+    images retain transparency, and the layout does not jump as images load.
+    Confirm desktop/mobile behavior in both themes and run the production build.
+
+Priority 4: Improve the Insights bar graph
+
+  Relevant files:
+    client/src/features/analytics/insightsPresentation.ts
+    client/src/features/analytics/components/InsightsCharts.tsx
+    client/src/features/analytics/components/AnalyticsView.tsx
+    client/src/App.tsx
+    client/tests/insights.test.mjs
+
+  Implementation:
+    - Make bar heights proportional to counts. The current 8px minimum makes
+      different small counts look identical when another bucket is much larger.
+      Keep small counts legible through labels or another treatment that does
+      not misrepresent their relative values.
+    - Show the complete start/end date range for grouped bars. Include the year
+      when necessary to distinguish periods in an all-time history.
+    - Clearly mark the latest bucket as incomplete, for example Today so far
+      for a daily bucket or Through today for a longer current period.
+    - Make nonempty bars keyboard-accessible controls that open the List using
+      exactly that bucket's from/through timestamps.
+    - Preserve the existing application-date cohort, stage inclusion, date
+      boundaries, timezone handling, invalid/future-date exclusion and totals.
+    - Keep the distinction between application submission dates and historical
+      stage-change activity clear.
+
+  Acceptance:
+    - Counts remain consistent across totals, stages, buckets and List results.
+    - Low-volume bars do not imply equal counts when the counts differ.
+    - Date ranges and the unfinished current period are understandable on a
+      phone without relying solely on a hover tooltip.
+    - Clicking or keyboard-activating a bar shows exactly its applications.
+    - Zero-count periods, long histories, midnight boundaries and daylight-saving
+      changes remain covered by focused regression tests.
+
+11. DELIVERY AND COMPLETION TRACKING FOR THESE PRIORITIES
+
+For each priority, record:
+  - Approved implementation scope and any Google Cloud configuration work.
+  - Files changed and the resulting user-visible behavior.
+  - Automated checks and live checks, clearly distinguished.
+  - Before/after evidence for performance and graph changes.
+  - Commit/deployment identifiers when publishing is requested.
+  - Remaining limitations or external verification steps.
+
+Complete the login code changes and test-account journey first. Image and
+Insights work can proceed independently while Google verification is pending.
+Do not mark live behavior verified solely because mocked tests pass. Confirm
+that the latest frontend/backend deployment is live before diagnosing behavior
+that may still be coming from an older deployed build.
+
+12. IMPLEMENTATION AND VERIFICATION RECORD: 2026-12-03
+
+Authorization:
+  User requested following the saved plan, approved read-only inspection,
+  mocked local checks, the production build and a localhost-only Edge preview.
+  A dedicated account was nominated privately for a later live journey.
+  No live mailbox access, sending, Google Cloud edits or deployment performed.
+
+Priority 1: Google sign-in / Gmail connection separation
+  Status: Implemented and verified locally; external acceptance remains open.
+  - Basic Google login requests identity scopes with online access and no forced
+    consent. Account-deletion verification also avoids requesting Gmail access.
+  - Authenticated POST /auth/gmail/connect creates single-use owner/purpose state.
+  - Gmail callback validates verified identity, provider conflicts, actual Gmail
+    metadata grants and usable refresh authorization before saving credentials.
+  - Existing Gmail tokens remain untouched by identity-only login. Sign-in uses
+    Google's stable identifier, including after a provider email change.
+  - An unlinked GitHub user must explicitly connect the same verified email.
+    Existing accounts are never silently merged into another provider identity.
+  - POST /auth/gmail/result consumes an opaque, owner-bound five-minute result.
+    Gmail consent never exchanges or replaces the current application session.
+  - Connections distinguishes Google sign-in from optional Gmail authorization.
+    Cancellation, errors and success return inline to Connections. Navbar's
+    Connect Gmail action opens Connections for an already signed-in account.
+  - Existing Manual Sync/activity triggers and limits were not changed. Legacy
+    push watch registration now belongs to explicit Gmail connection.
+  Files:
+    server/src/modules/auth/auth.service.ts
+    server/src/modules/auth/auth.controller.ts
+    server/src/modules/auth/auth.routes.ts
+    client/src/features/auth/api/authApi.ts
+    client/src/features/auth/types/auth.types.ts
+    client/src/features/auth/components/LoginModal.tsx
+    client/src/config/api.config.ts
+    client/src/components/GmailSyncStatus.tsx
+    client/src/components/Navbar.tsx
+    client/src/features/profile/components/ProfilePopover.tsx
+    client/src/App.tsx
+    README.md
+  Checks:
+    20 backend OAuth/controller/deletion tests passed with mocked providers.
+    Frontend connection, cancellation, stale-session and routing tests passed.
+    Frontend/backend TypeScript checks passed; production frontend build passed.
+  Configuration:
+    No database migration or new environment variables. Existing Google OAuth
+    client and callback URI remain in use. Both backend and frontend need to be
+    deployed together. Deploy the backend endpoint support before the frontend.
+    Google branding, domain and restricted-scope verification remain pending.
+
+Priority 2: Complete application journey
+  Status: Local regression review complete; live acceptance NOT complete.
+  Checks:
+    11 backend Saved Jobs, application identity and Gmail retrieval tests passed.
+    Client linking regressions passed, covering explicit link choice, duplicate
+    prevention, failed checks and stale responses from another account.
+  Still unresolved and confirmed by code review:
+    - DraftModal.tsx still uses /mail/u/0/ and can select another open mailbox.
+    - A new-thread reply can update a record while gmailThreadId keeps pointing
+      to the original thread. Reply timeline metadata does not retain that new
+      thread ID for an email link.
+    - General human replies without recruitment keywords can be skipped, even
+      after an application match, by processInboundStageProgression.
+    - The board's Replied indicator has no direct email action.
+  These are existing behavior, not fixed or certified by the OAuth/UI work.
+  Next work: address these specific email-link/reply gaps with focused regression
+  tests, deploy compatible builds, then run the section 10 live journey against
+  the nominated account with explicit live-access consent. User sends any test
+  cold email and reply unless separate sending authorization is provided.
+
+Priority 3: Landing-page image loading
+  Status: Implemented locally; original PNGs preserved.
+  - Hero PNG siblings: 480x320, 960x640 and 1440x960.
+  - Feature PNG siblings: 320x320, 640x640 and 960x960 for each illustration.
+  - LandingPage.tsx uses srcSet and sizes for the rendered dimensions; hero
+    stays high priority, feature artwork lazy loads, and aspect ratios remain.
+  - Export checks confirm PNG alpha channels and transparent pixels remain.
+  - At mobile 1x, hero bytes fall from 2,635,760 to 249,057 (90.6% smaller).
+    Hero plus both feature images fall from 6,571,587 to 532,591 bytes, when all
+    three illustrations are loaded. At mobile 2x the three total 2,053,005 bytes.
+  - Controlled localhost preview: cache/service worker bypassed, 80 ms latency,
+    400,000 bytes/sec download. The original-image baseline serves unchanged
+    source PNGs to the same page; optimized runs serve responsive siblings.
+    A mobile 1x sample's hero resource completion improves from 8.41s to 2.39s.
+    This is image resource timing, not a claim about production LCP. Mobile LCP
+    is dominated by the heading and did not demonstrate a consistent change.
+  - Mobile/desktop light and dark landing runs show no overflow or layout shifts.
+  - Responsive-asset tests and the production build passed with all nine assets.
+  Local evidence: .cache/ui-review/plan-preview-report.json and PNG screenshots.
+
+Priority 4: Insights bar graph
+  Status: Implemented locally.
+  - Heights use the exact count ratio without an 8px minimum. Counts remain
+    visible even when a small value produces a subpixel bar.
+  - Grouped bars display start/end dates, including years for older periods.
+  - Current buckets visibly say Today so far or Through today.
+  - Nonempty bars are native keyboard-accessible buttons opening List with
+    precisely that bucket's timestamps. Zero buckets stay disabled.
+  - Existing application-date cohorts, stages, totals and timezone boundaries
+    remain unchanged. No historical stage-activity interpretation was added.
+  Files:
+    client/src/features/analytics/insightsPresentation.ts
+    client/src/features/analytics/components/InsightsCharts.tsx
+    client/src/styles/index.css
+    client/tests/insights.test.mjs
+  Checks:
+    Proportional 1/2/1000 bars, full ranges, partial periods, exact List cohorts,
+    zero buckets, invalid/future dates, midnight and spring/autumn DST passed.
+    Native Enter activation opens exactly 1 of 106 mocked applications on
+    desktop/mobile in both themes, with no browser errors or horizontal overflow.
+
+Publishing:
+  User requested committing and pushing this batch. Live deployment and
+  production acceptance checks remain unverified.
+  Earlier unrelated root PNGs remain untouched.

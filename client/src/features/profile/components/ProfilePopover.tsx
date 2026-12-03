@@ -4,7 +4,7 @@
  */
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { User } from '../../auth/types/auth.types.js';
+import { User, GmailConnectionResult } from '../../auth/types/auth.types.js';
 import { profileApi } from '../api/profileApi.js';
 import { notificationsApi } from '../../notifications/api/notificationsApi.js';
 import { Application } from '../../applications/types/application.types.js';
@@ -49,6 +49,8 @@ interface ProfilePopoverProps {
   gmailSync: Omit<GmailSyncStatusProps, 'user'>;
   onAccountDeleted: (result: AccountDeletionResult) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  initialSection?: 'personal' | 'connections';
+  gmailConnectionResult?: GmailConnectionResult | null;
 }
 
 type ProfileSection = 'personal' | 'connections' | 'drafts' | 'notifications' | 'data';
@@ -70,13 +72,15 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
   presentation = 'modal',
   gmailSync,
   onAccountDeleted,
-  onDirtyChange
+  onDirtyChange,
+  initialSection = 'personal',
+  gmailConnectionResult
 }) => {
   const isPage = presentation === 'page';
   const headingRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [activeSection, setActiveSection] = useState<ProfileSection>('personal');
-  useEffect(() => { setActiveSection(user?.deletionReady || user?.accountDeletionPending ? 'data' : 'personal'); }, [user?.id, user?.deletionReady, user?.accountDeletionPending]);
+  useEffect(() => { setActiveSection(user?.deletionReady || user?.accountDeletionPending ? 'data' : initialSection); }, [user?.id, user?.deletionReady, user?.accountDeletionPending, initialSection, isOpen]);
   // Personal Profile state
   const [fullName, setFullName] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -529,11 +533,16 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
             <h3 id="profile-connections-title">Connected accounts</h3>
             <p className="profile-section-description">Manage Gmail sync and check your linked accounts.</p>
             <div className="profile-connection-row">
-              <div><strong>Google / Gmail</strong><p>{user.email}</p></div>
+              <div><strong>Google sign-in</strong><p>{user.email}</p></div>
+              <span className="profile-connection-badge" data-connected={Boolean(user.googleId)}>{user.googleId ? 'Linked' : 'Not linked'}</span>
+            </div>
+            <div className="profile-connection-row">
+              <div><strong>Gmail</strong><p>Optional metadata access for application tracking. Manual Sync checks your mailbox when you choose Sync now.</p></div>
               <span className="profile-connection-badge" data-connected={Boolean(user.hasGoogleLinked)}>{user.hasGoogleLinked ? 'Connected' : 'Not connected'}</span>
             </div>
+            {gmailConnectionResult && <p role={gmailConnectionResult.connected ? 'status' : 'alert'} className="profile-section-description">{gmailConnectionResult.message}</p>}
             <GmailSyncStatus user={user} {...gmailSync} />
-            {user.hasGoogleLinked && <button type="button" className="profile-page-back" style={{ marginTop: '12px', fontSize: '0.78rem' }} onClick={gmailSync.onConnect}>Reconnect Google</button>}
+            {user.hasGoogleLinked && <button type="button" disabled={gmailSync.isConnecting} className="profile-page-back" style={{ marginTop: '12px', fontSize: '0.78rem' }} onClick={gmailSync.onConnect}>Reconnect Gmail</button>}
             <div className="profile-connection-row">
               <div><strong>GitHub</strong><p>Sign-in provider; Gmail is used for email sync.</p></div>
               <span className="profile-connection-badge" data-connected={Boolean(user.hasGithubLinked)}>{user.hasGithubLinked ? 'Connected' : 'Not connected'}</span>

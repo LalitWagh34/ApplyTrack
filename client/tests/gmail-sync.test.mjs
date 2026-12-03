@@ -125,3 +125,15 @@ test('a signed-in account without a Gmail connection still offers Connect Gmail'
   action.props.onClick();
   assert.equal(connects, 1);
 });
+
+test('navbar sends a signed-in account without Gmail to Connections instead of login', () => {
+  let connections = 0;
+  const tree = Navbar({ activeView: 'board', setActiveView() {}, pendingFollowUpsCount: 0, totalApplicationsCount: 0,
+    onOpenNewModal() {}, user: { id: 'a', email: 'a@example.test', googleId: 'google-a', hasGoogleLinked: false },
+    onOpenLogin: () => assert.fail('Already signed in'), onLogout() {},
+    onConnectGmail: () => { connections++; }, onSyncGmail: () => assert.fail('Gmail is not connected') });
+  const button = elements(tree).find(element => element.type === 'button' && text(element).includes('Connect Gmail'));
+  assert.ok(button);
+  button.props.onClick();
+  assert.equal(connections, 1);
+});

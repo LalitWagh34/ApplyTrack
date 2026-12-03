@@ -1,7 +1,7 @@
 /**
  * Auth API Client
  */
-import { User } from '../types/auth.types.js';
+import { User, GmailConnectionResult } from '../types/auth.types.js';
 import { API_ENDPOINTS } from '../../../config/api.config.js';
 import { applicationsCache } from '../../applications/cache/applicationsCache.js';
 import { aiSettings } from '../../ai/aiSettings.js';
@@ -37,6 +37,32 @@ export const authApi = {
 
   getGitHubAuthUrl(): string {
     return API_ENDPOINTS.AUTH.GITHUB;
+  },
+
+  async startGmailConnection(): Promise<string> {
+    const session = applicationsCache.getSession();
+    if (!session) throw new Error('Sign in before connecting Gmail.');
+    const res = await fetch(API_ENDPOINTS.AUTH.GMAIL_CONNECT, { method: 'POST', headers: getAuthHeaders(), body: '{}' });
+    const json = await res.json() as { data?: { url?: string }; message?: string; error?: string };
+    if (!applicationsCache.isSameSession(session)) throw new Error('Your account changed. Open Connections and try again.');
+    if (!res.ok || !json.data?.url) throw new Error(json.message || json.error || 'Unable to start Gmail connection.');
+    const url = new URL(json.data.url);
+    if (url.origin !== 'https://accounts.google.com') throw new Error('Invalid Gmail authorization destination.');
+    return url.href;
+  },
+
+  async completeGmailConnection(code: string): Promise<GmailConnectionResult> {
+    const session = applicationsCache.getSession();
+    if (!session) throw new Error('Sign in to check your Gmail connection.');
+    const res = await fetch(API_ENDPOINTS.AUTH.GMAIL_RESULT, {
+      method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ code })
+    });
+    const json = await res.json() as { data?: GmailConnectionResult; message?: string; error?: string };
+    if (!applicationsCache.isSameSession(session)) throw new Error('Your account changed. Open Connections and try again.');
+    if (!res.ok || json.data?.userId !== session.userId || typeof json.data.connected !== 'boolean' || typeof json.data.message !== 'string') {
+      throw new Error(json.message || json.error || 'Gmail connection result expired or belongs to another account. Please retry.');
+    }
+    return json.data;
   },
 
   async exchangeCode(code: string): Promise<string> {

@@ -46,7 +46,7 @@ import { subscribeToActivitySync } from './features/applications/sync/activityGm
 
 import { Application, ApplicationStatus } from './features/applications/types/application.types.js';
 import { PendingFollowUp } from './features/followups/types/followup.types.js';
-import { User } from './features/auth/types/auth.types.js';
+import { User, GmailConnectionResult } from './features/auth/types/auth.types.js';
 
 export function AppContent() {
   const loginParams = new URLSearchParams(window.location.search);
@@ -79,6 +79,9 @@ export function AppContent() {
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [profileInitialSection, setProfileInitialSection] = useState<'personal' | 'connections'>('personal');
+  const [gmailConnectionResult, setGmailConnectionResult] = useState<GmailConnectionResult | null>(null);
+  const [connectingGmailOwner, setConnectingGmailOwner] = useState<string | null>(null);
   const [isProfilePage, setIsProfilePage] = useState(() =>
     window.location.pathname.toLowerCase().replace(/\/+$/, '') === '/profile'
   );
@@ -104,6 +107,7 @@ export function AppContent() {
   const loadSequence = useRef(0);
 
   const openProfile = useCallback(() => {
+    setProfileInitialSection('personal');
     if (window.matchMedia('(max-width: 768px)').matches) {
       const historyState = window.history.state as Record<string, unknown> | null;
       profileReturnScroll.current = window.scrollY;
@@ -115,6 +119,25 @@ export function AppContent() {
       setIsProfileOpen(true);
     }
   }, []);
+
+  const openConnections = useCallback(() => {
+    openProfile();
+    setProfileInitialSection('connections');
+  }, [openProfile]);
+
+  const connectGmail = async () => {
+    const session = applicationsCache.getSession();
+    if (!session || session.userId !== user?.id || connectingGmailOwner === session.userId) return;
+    setConnectingGmailOwner(session.userId);
+    setGmailConnectionResult(null);
+    try {
+      const url = await authApi.startGmailConnection();
+      if (applicationsCache.isSameSession(session)) window.location.assign(url);
+    } catch (error: unknown) {
+      if (applicationsCache.isSameSession(session)) setGmailConnectionResult({ userId: session.userId, connected: false,
+        message: error instanceof Error ? error.message : 'Unable to start Gmail connection. Please retry.' });
+    } finally { setConnectingGmailOwner(null); }
+  };
 
   const closeProfilePage = useCallback(() => {
     const historyState = window.history.state as { applyTrackProfile?: boolean } | null;
@@ -329,6 +352,22 @@ export function AppContent() {
     const token = params.get('token');
     const authCode = params.get('auth_code');
     const authError = params.get('error');
+    const gmailResult = params.get('gmail_result');
+    if (gmailResult) {
+      window.history.replaceState({}, document.title, '/profile');
+      setIsProfilePage(true);
+      setProfileInitialSection('connections');
+      const session = applicationsCache.getSession();
+      if (session) void authApi.completeGmailConnection(gmailResult).then(async result => {
+        if (!applicationsCache.isSameSession(session)) return;
+        setGmailConnectionResult(result);
+        setGmailSyncError(null);
+        await fetchData();
+      }).catch((error: unknown) => {
+        if (applicationsCache.isSameSession(session)) setGmailConnectionResult({ userId: session.userId, connected: false,
+          message: error instanceof Error ? error.message : 'Unable to check Gmail connection. Please retry.' });
+      });
+    }
     if (params.get('account_action') === 'delete') setIsProfilePage(true);
     if (params.get('gmail_watch') === 'failed') {
       setGmailWatchWarning('Gmail connected, but automatic tracking could not be started. You can still sync manually.');
@@ -563,11 +602,14 @@ export function AppContent() {
           : 'Your ApplyTrack account and stored data have been permanently deleted.');
       }}
       applications={applications}
+      initialSection={profileInitialSection}
+      gmailConnectionResult={gmailConnectionResult?.userId === user?.id ? gmailConnectionResult : null}
       gmailSync={{
         isSyncing,
         lastManualSyncAt,
         error: gmailSyncError || gmailWatchWarning,
-        onConnect: () => { window.location.href = authApi.getGoogleAuthUrl(); },
+        onConnect: () => { void connectGmail(); },
+        isConnecting: connectingGmailOwner === user?.id,
         onSync: () => { void handleSyncGmail('manual'); }
       }}
     />
@@ -649,6 +691,7 @@ export function AppContent() {
             setPendingFollowUps([]);
           }}
           onSyncGmail={() => { void handleSyncGmail('manual'); }}
+          onConnectGmail={openConnections}
           onReview={() => { if (user) setGmailReviewOwner(user.id); }}
           isSyncing={isSyncing}
           onOpenProfile={openProfile}

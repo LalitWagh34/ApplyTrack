@@ -37,6 +37,13 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
   );
 
   // Protected Routes
+  fastify.post('/gmail/connect', {
+    preHandler: [fastify.authenticate, oauthStartLimit]
+  }, authController.gmailConnect.bind(authController));
+  fastify.post<{ Body: { code: string } }>('/gmail/result', {
+    schema: authSchemas.exchangeCodeSchema,
+    preHandler: [fastify.authenticate, oauthCallbackLimit]
+  }, authController.gmailConnectionResult.bind(authController));
   fastify.post<{ Body: { provider?: string } }>('/reauth-delete', {
     config: { allowDuringAccountDeletion: true },
     preHandler: [fastify.authenticate, fastify.rateLimit({ keyPrefix: 'reauth-delete', max: 5, windowSeconds: 600 })]

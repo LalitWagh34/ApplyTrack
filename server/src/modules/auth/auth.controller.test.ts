@@ -5,15 +5,24 @@ import { setImmediate } from 'node:timers/promises';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 
-function setup(t: TestContext, watch: () => Promise<void>, validState = true, mode = 'push') {
+function setup(t: TestContext, watch: () => Promise<void>, validState = true, mode = 'push', purpose: 'gmail-connect' | 'sign-in' = 'gmail-connect', failConnection = false) {
   const events: string[] = [];
   let expiry: string | null = null;
   const stubs: Array<[string, unknown]> = [
     ['./auth.service.js', { authService: {
-      consumeOAuthContext: async () => validState ? { provider: 'google' } : null,
+      consumeOAuthContext: async () => validState ? { provider: 'google', ...(purpose === 'gmail-connect' ? { purpose, userId: 'account-a' } : {}) } : null,
       handleGoogleCallback: async () => {
-        events.push('save-google-connection');
+        events.push('identity-login');
         return { userId: 'account-a', email: 'a@example.test' };
+      },
+      connectGmail: async () => {
+        if (failConnection) throw new Error('Provider denied Gmail scope');
+        events.push('save-google-connection');
+      },
+      createGmailConnectionResult: async (_redis: unknown, result: { connected: boolean; message: string }) => {
+        events.push(result.connected ? 'connected-result' : 'failed-result');
+        if (result.message.includes('Automatic tracking')) events.push('watch-warning');
+        return 'fixture-result';
       },
       createAuthExchangeCode: async () => { events.push('exchange'); return 'fixture-code'; },
       getUserProfile: async () => ({ id: 'account-a', hasGoogleLinked: true, googleWatchExpiry: expiry })
@@ -59,7 +68,7 @@ function setup(t: TestContext, watch: () => Promise<void>, validState = true, mo
   return { app, events };
 }
 
-test('Google callback persists watch state before redirect and the next profile reflects it', async t => {
+test('explicit Gmail callback persists watch state before redirect without replacing the application session', async t => {
   let completeWatch = () => {};
   const pendingWatch = new Promise<void>(resolve => { completeWatch = resolve; });
   const { app, events } = setup(t, () => pendingWatch);
@@ -75,19 +84,19 @@ test('Google callback persists watch state before redirect and the next profile 
   completeWatch();
   const callback = await response;
   assert.equal(callback.statusCode, 302);
-  assert.equal(callback.headers.location, 'http://client.test/?auth_code=fixture-code');
-  assert.deepEqual(events, ['save-google-connection', 'watch-start', 'watch-persisted', 'exchange']);
+  assert.equal(callback.headers.location, 'http://client.test/profile?gmail_result=fixture-result');
+  assert.deepEqual(events, ['save-google-connection', 'watch-start', 'watch-persisted', 'connected-result']);
   const profile = (await app.inject({ url: '/me' })).json().data;
   assert.equal(profile.hasGoogleLinked, true);
   assert.equal(profile.googleWatchExpiry, '2030-01-01T00:00:00.000Z');
 });
 
-test('watch failure preserves login and reports a separate automatic-tracking warning', async t => {
+test('watch failure preserves Gmail connection and reports a separate automatic-tracking warning', async t => {
   const { app, events } = setup(t, async () => { throw new Error('Private provider error'); });
   const callback = await app.inject({ url: '/callback?code=fixture&state=valid' });
   assert.equal(callback.statusCode, 302);
-  assert.equal(callback.headers.location, 'http://client.test/?auth_code=fixture-code&gmail_watch=failed');
-  assert.deepEqual(events, ['save-google-connection', 'watch-start', 'exchange']);
+  assert.equal(callback.headers.location, 'http://client.test/profile?gmail_result=fixture-result');
+  assert.deepEqual(events, ['save-google-connection', 'watch-start', 'connected-result', 'watch-warning']);
   const profile = (await app.inject({ url: '/me' })).json().data;
   assert.equal(profile.hasGoogleLinked, true);
   assert.equal(profile.googleWatchExpiry, null);
@@ -100,9 +109,30 @@ test('invalid OAuth state never saves a connection or starts a watch', async t =
   assert.deepEqual(events, []);
 });
 
-test('activity-mode Google login never creates or renews a Gmail watch', async t => {
+test('activity-mode Gmail connection never creates or renews a Gmail watch', async t => {
   const { app, events } = setup(t, async () => assert.fail('Activity login must not start a watch'), true, 'activity');
   const callback = await app.inject({ url: '/callback?code=fixture&state=valid' });
-  assert.equal(callback.headers.location, 'http://client.test/?auth_code=fixture-code');
-  assert.deepEqual(events, ['save-google-connection', 'exchange']);
+  assert.equal(callback.headers.location, 'http://client.test/profile?gmail_result=fixture-result');
+  assert.deepEqual(events, ['save-google-connection', 'connected-result']);
+});
+
+test('basic sign-in does not save a Gmail connection or start a watch, even in push mode', async t => {
+  const { app, events } = setup(t, async () => assert.fail('Identity login must not start a watch'), true, 'push', 'sign-in');
+  const response = await app.inject({ url: '/callback?code=fixture&state=valid' });
+  assert.equal(response.headers.location, 'http://client.test/?auth_code=fixture-code');
+  assert.deepEqual(events, ['identity-login', 'exchange']);
+});
+
+test('cancelled Gmail consent consumes state and returns an inline result without creating a session', async t => {
+  const { app, events } = setup(t, async () => assert.fail('Cancelled consent must not start a watch'));
+  const response = await app.inject({ url: '/callback?error=access_denied&state=valid' });
+  assert.equal(response.headers.location, 'http://client.test/profile?gmail_result=fixture-result');
+  assert.deepEqual(events, ['failed-result']);
+});
+
+test('failed Gmail authorization produces connection feedback without a new session or watch', async t => {
+  const { app, events } = setup(t, async () => assert.fail('Failed connection must not start a watch'), true, 'push', 'gmail-connect', true);
+  const response = await app.inject({ url: '/callback?code=fixture&state=valid' });
+  assert.equal(response.headers.location, 'http://client.test/profile?gmail_result=fixture-result');
+  assert.deepEqual(events, ['failed-result']);
 });

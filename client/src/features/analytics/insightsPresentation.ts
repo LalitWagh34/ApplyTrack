@@ -5,10 +5,10 @@ import { nextApplicationAction } from '../applications/listPresentation.js';
 export type InsightsRange = '7' | '30' | 'all';
 export type InsightsMetric = ApplicationStatus | 'ALL' | 'REPLIED';
 export interface InsightsCohort { from: number | null; through: number; label: string }
-export interface InsightsBucket { from: number; through: number; label: string; count: number }
+export interface InsightsBucket { from: number; through: number; label: string; count: number; partialLabel: 'Today so far' | 'Through today' | null }
 const day = (value: number) => { const result = new Date(value); result.setHours(0, 0, 0, 0); return result; };
 const addDays = (value: Date, days: number) => { const result = new Date(value); result.setDate(result.getDate() + days); return result; };
-const dayLabel = (value: number) => new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const dayLabel = (value: number, includeYear: boolean) => new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(includeYear ? { year: 'numeric' as const } : {}) });
 const calendarDay = (value: Date) => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
 
 /** Statistics use an application-date cohort, including today and excluding future/invalid dates. */
@@ -27,7 +27,11 @@ export function getInsights(applications: Application[], range: InsightsRange, n
   const buckets: InsightsBucket[] = Array.from({ length: numberOfBuckets }, (_, index) => {
     const from = addDays(start, Math.floor(index * days / numberOfBuckets)).getTime();
     const through = Math.min(addDays(start, Math.floor((index + 1) * days / numberOfBuckets)).getTime() - 1, now);
-    return { from, through, label: dayLabel(from), count: rows.filter(application => { const value = Date.parse(application.appliedDate); return value >= from && value <= through; }).length };
+    const sameDay = day(from).getTime() === day(through).getTime();
+    const includeYear = new Date(from).getFullYear() !== new Date(now).getFullYear() || new Date(through).getFullYear() !== new Date(now).getFullYear();
+    const label = sameDay ? dayLabel(from, includeYear) : `${dayLabel(from, includeYear)} – ${dayLabel(through, includeYear)}`;
+    return { from, through, label, partialLabel: through === now ? sameDay ? 'Today so far' : 'Through today' : null,
+      count: rows.filter(application => { const value = Date.parse(application.appliedDate); return value >= from && value <= through; }).length };
   });
   return { cohort, rows, excludedDates, statuses, replies, interviews, offers, buckets, total: rows.length, replyRate: rows.length ? Math.round(replies / rows.length * 100) : null };
 }

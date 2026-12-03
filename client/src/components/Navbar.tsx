@@ -32,6 +32,7 @@ interface NavbarProps {
   onOpenLogin: () => void;
   onLogout: () => void;
   onSyncGmail?: () => void;
+  onConnectGmail?: () => void;
   isSyncing?: boolean;
   onOpenProfile?: () => void;
   onReview?: () => void;
@@ -46,6 +47,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenLogin,
   onLogout,
   onSyncGmail,
+  onConnectGmail,
   isSyncing = false,
   onOpenProfile,
   onReview
@@ -146,9 +148,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Sync Gmail Button */}
         <button
-          onClick={user?.hasGoogleLinked ? onSyncGmail : onOpenLogin}
+          onClick={user?.hasGoogleLinked ? onSyncGmail : user ? onConnectGmail : onOpenLogin}
           disabled={isSyncing}
-          title={automaticTrackingInactive ? 'Scan Gmail manually; automatic tracking is inactive' : user?.hasGoogleLinked ? 'Scan Gmail for new applications' : 'Connect Google account'}
+          title={automaticTrackingInactive ? 'Scan Gmail manually; automatic tracking is inactive' : user?.hasGoogleLinked ? 'Scan Gmail for new applications' : 'Connect Gmail in Connections'}
           style={{
             display: 'flex',
             alignItems: 'center',

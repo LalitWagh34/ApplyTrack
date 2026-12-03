@@ -56,7 +56,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
               Sign In to ApplyTrack
             </h3>
             <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-              Connect your account to auto-track applications and follow-ups.
+              Sign in to track your applications. You can connect Gmail separately in Connections.
             </p>
           </div>
 
@@ -151,7 +151,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <ShieldCheck size={14} style={{ color: 'var(--stage-offer)' }} />
-            <span>Zero email body storage. Metadata & encrypted tokens only.</span>
+            <span>Gmail access is optional. Email bodies are never stored.</span>
           </div>
           <div style={{ display: 'flex', gap: '10px', paddingLeft: '22px' }}>
             <a href="/privacy" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', textDecoration: 'none' }}>

@@ -13,7 +13,11 @@ import { AuthProvider, OAuthUserProfile, UserSessionPayload } from './auth.types
 
 const OAUTH_STATE_TTL_SECONDS = 10 * 60;
 const AUTH_EXCHANGE_TTL_SECONDS = 60;
-export interface OAuthContext { provider: AuthProvider; purpose?: 'delete'; userId?: string }
+export type GoogleAuthPurpose = 'sign-in' | 'gmail-connect' | 'delete';
+export interface OAuthContext { provider: AuthProvider; purpose?: 'delete' | 'gmail-connect'; userId?: string }
+export interface GmailConnectionResult { userId: string; connected: boolean; message: string }
+const GOOGLE_IDENTITY_SCOPES = ['openid', 'https://www.googleapis.com/auth/userinfo.email', 'https://www.googleapis.com/auth/userinfo.profile'];
+const GMAIL_METADATA_SCOPE = 'https://www.googleapis.com/auth/gmail.metadata';
 
 function hashSingleUseValue(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -45,21 +49,16 @@ export class AuthService {
   }
 
   /**
-   * Generates Google OAuth consent screen URL with offline refresh token access
+   * Requests mailbox access only for an explicit Gmail connection.
    */
-  public getGoogleAuthUrl(state: string): string {
+  public getGoogleAuthUrl(state: string, purpose: GoogleAuthPurpose = 'sign-in'): string {
     const oauth2Client = this.getGoogleOAuthClient();
 
     return oauth2Client.generateAuthUrl({
-      access_type: 'offline',
-      prompt: 'consent',
+      access_type: purpose === 'gmail-connect' ? 'offline' : 'online',
+      ...(purpose === 'gmail-connect' ? { prompt: 'consent' } : purpose === 'delete' ? { prompt: 'select_account' } : {}),
       state,
-      scope: [
-        'openid',
-        'https://www.googleapis.com/auth/userinfo.email',
-        'https://www.googleapis.com/auth/userinfo.profile',
-        'https://www.googleapis.com/auth/gmail.metadata'
-      ]
+      scope: purpose === 'gmail-connect' ? [...GOOGLE_IDENTITY_SCOPES, GMAIL_METADATA_SCOPE] : GOOGLE_IDENTITY_SCOPES
     });
   }
 
@@ -74,33 +73,35 @@ export class AuthService {
     const oauth2 = google.oauth2({ version: 'v2', auth: oauth2Client });
     const { data: profile } = await oauth2.userinfo.get();
 
-    if (!profile.email) {
-      throw new Error('Google OAuth failed: No email returned from profile');
+    if (!profile.id || !profile.email || !profile.verified_email) {
+      throw new Error('Google OAuth failed: A verified Google identity is required');
     }
 
     if (expectedUserId) {
       const target = await prisma.user.findUnique({ where: { id: expectedUserId }, select: { googleId: true } });
       if (!target?.googleId || target.googleId !== profile.id) throw new Error('Sign in with the Google account already linked to this ApplyTrack account.');
     }
-    const encryptedToken = tokens.refresh_token
-      ? cryptoService.encrypt(tokens.refresh_token)
-      : undefined;
-
-    // Upsert User in database
-    const user = expectedUserId ? await prisma.user.update({ where: { id: expectedUserId },
-      data: { ...(encryptedToken && { encryptedGoogleToken: encryptedToken }) } }) : await prisma.user.upsert({
-      where: { email: profile.email },
-      update: {
-        googleId: profile.id || undefined,
-        ...(encryptedToken && { encryptedGoogleToken: encryptedToken }),
-        isArchived: false
-      },
-      create: {
+    // Identity-only login and deletion verification must preserve mailbox credentials.
+    const identityOwner = await prisma.user.findUnique({ where: { googleId: profile.id } });
+    const emailOwner = await prisma.user.findUnique({ where: { email: profile.email } });
+    if ((emailOwner?.googleId && emailOwner.googleId !== profile.id)
+      || (identityOwner && emailOwner && identityOwner.id !== emailOwner.id)) {
+      throw new Error('This Google identity conflicts with an existing account.');
+    }
+    if (!expectedUserId && !identityOwner && emailOwner?.githubId) {
+      throw new Error('Sign in with your linked GitHub account, then connect Gmail in Connections.');
+    }
+    const user = expectedUserId
+      ? await prisma.user.findUniqueOrThrow({ where: { id: expectedUserId } })
+      : identityOwner ? await prisma.user.update({ where: { id: identityOwner.id }, data: { isArchived: false } })
+      : emailOwner ? await prisma.user.update({
+        where: { id: emailOwner.id, AND: [{ googleId: null, githubId: null }] },
+        data: { googleId: profile.id, isArchived: false }
+      }) : await prisma.user.create({ data: {
         email: profile.email,
         fullName: profile.name || null,
         avatarUrl: profile.picture || null,
-        googleId: profile.id || null,
-        encryptedGoogleToken: encryptedToken || null
+        googleId: profile.id
       }
     });
 
@@ -112,6 +113,61 @@ export class AuthService {
       fullName: user.fullName,
       avatarUrl: user.avatarUrl
     };
+  }
+
+  public async connectGmail(code: string, userId: string): Promise<void> {
+    const owner = await prisma.user.findUnique({ where: { id: userId, isArchived: false } });
+    if (!owner || owner.deletionRequestedAt) throw new Error('This account cannot connect Gmail right now.');
+    const client = this.getGoogleOAuthClient();
+    const { tokens } = await client.getToken(code);
+    client.setCredentials(tokens);
+    const { data: profile } = await google.oauth2({ version: 'v2', auth: client }).userinfo.get();
+    if (!profile.id || !profile.email || !profile.verified_email) throw new Error('A verified Google identity is required.');
+    if (owner.googleId ? owner.googleId !== profile.id : owner.email.toLowerCase() !== profile.email.toLowerCase()) {
+      throw new Error('Choose the Google account already linked to this account, or the same verified email for a first connection.');
+    }
+    const identityOwner = await prisma.user.findUnique({ where: { googleId: profile.id } });
+    if (identityOwner && identityOwner.id !== userId) throw new Error('This Google account is already linked to another ApplyTrack account.');
+    if (!tokens.access_token) throw new Error('Reconnect Gmail and grant the requested mailbox permission.');
+    const grant = await client.getTokenInfo(tokens.access_token);
+    if (!grant.scopes.includes(GMAIL_METADATA_SCOPE)) throw new Error('Gmail permission was not granted. Reconnect Gmail to enable sync.');
+
+    const refreshToken = tokens.refresh_token || (owner.encryptedGoogleToken ? cryptoService.decrypt(owner.encryptedGoogleToken) : null);
+    if (!refreshToken) throw new Error('Reconnect Gmail to allow access for future Manual Sync requests.');
+    // Validate the actual refresh credential, including legacy tokens, before claiming success.
+    const refreshClient = this.getGoogleOAuthClient();
+    refreshClient.setCredentials({ refresh_token: refreshToken });
+    const access = await refreshClient.getAccessToken();
+    if (!access.token) throw new Error('Reconnect Gmail: refresh authorization is unavailable.');
+    const refreshGrant = await refreshClient.getTokenInfo(access.token);
+    const refreshedProfile = await google.oauth2({ version: 'v2', auth: refreshClient }).userinfo.get();
+    if (!refreshGrant.scopes.includes(GMAIL_METADATA_SCOPE) || refreshedProfile.data.id !== profile.id) {
+      throw new Error('Reconnect Gmail: the saved authorization does not match this mailbox.');
+    }
+    await prisma.user.update({ where: { id: userId, isArchived: false, deletionRequestedAt: null, AND: [{ googleId: owner.googleId }] }, data: {
+      googleId: profile.id,
+      ...(tokens.refresh_token ? { encryptedGoogleToken: cryptoService.encrypt(tokens.refresh_token) } : {})
+    } });
+  }
+
+  public async createGmailConnectionResult(redis: Redis, result: GmailConnectionResult): Promise<string> {
+    const code = randomBytes(32).toString('base64url');
+    if (await redis.set(`auth:gmail-result:${hashSingleUseValue(code)}`, JSON.stringify(result), 'EX', 300, 'NX') !== 'OK') {
+      throw new Error('Unable to save Gmail connection result.');
+    }
+    return code;
+  }
+
+  public async consumeGmailConnectionResult(redis: Redis, code: string, userId: string): Promise<GmailConnectionResult | null> {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(code)) return null;
+    const serialized = await consumeRedisValue(redis, `auth:gmail-result:${hashSingleUseValue(code)}`);
+    try {
+      const result: unknown = JSON.parse(serialized || 'null');
+      if (!result || typeof result !== 'object') return null;
+      const value = result as Record<string, unknown>;
+      return value.userId === userId && typeof value.connected === 'boolean' && typeof value.message === 'string'
+        ? { userId, connected: value.connected, message: value.message } : null;
+    } catch { return null; }
   }
 
   /**
@@ -128,7 +184,8 @@ export class AuthService {
     return `https://github.com/login/oauth/authorize?${params.toString()}`;
   }
 
-  public async createOAuthState(redis: Redis, provider: AuthProvider, context?: { purpose: 'delete'; userId: string }): Promise<string> {
+  public async createOAuthState(redis: Redis, provider: AuthProvider, context?: { purpose: 'delete' | 'gmail-connect'; userId: string }): Promise<string> {
+    if (context?.purpose === 'gmail-connect' && provider !== 'google') throw new Error('Gmail requires Google authorization.');
     const state = randomBytes(32).toString('base64url');
     const key = `auth:oauth-state:${hashSingleUseValue(state)}`;
     const result = await redis.set(key, context ? JSON.stringify({ provider, ...context }) : provider, 'EX', OAUTH_STATE_TTL_SECONDS, 'NX');
@@ -150,8 +207,8 @@ export class AuthService {
     if (storedProvider === provider) return { provider };
     try {
       const value = JSON.parse(storedProvider || 'null') as Partial<OAuthContext> | null;
-      return value?.provider === provider && value.purpose === 'delete' && typeof value.userId === 'string'
-        ? { provider, purpose: 'delete', userId: value.userId } : null;
+      return value?.provider === provider && (value.purpose === 'delete' || value.purpose === 'gmail-connect' && provider === 'google') && typeof value.userId === 'string' && value.userId.length > 0
+        ? { provider, purpose: value.purpose, userId: value.userId } : null;
     } catch { return null; }
   }
 

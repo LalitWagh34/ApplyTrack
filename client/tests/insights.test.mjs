@@ -19,6 +19,7 @@ const { getInsights, getInsightsActions, actionTiming } = await import(presentat
 const { filterApplicationList } = await import(list);
 const imports = [["from 'react'", `from '${import.meta.resolve('react')}'`], ["from 'lucide-react'", `from '${import.meta.resolve('lucide-react')}'`]];
 const charts = moduleUrl('../src/features/analytics/components/InsightsCharts.tsx', [...imports, ["from '../insightsPresentation.js'", `from '${presentation}'`]]);
+const { InsightsCharts } = await import(charts);
 const actions = moduleUrl('../src/features/applications/components/ActionFirstDashboard.tsx', [...imports,
   ["from '../../analytics/insightsPresentation.js'", `from '${presentation}'`], ["from '../listPresentation.js'", `from '${list}'`],
   ["from '../../../components/ui/CompanyLogo.js'", "from 'data:text/javascript,export const CompanyLogo = () => null;'" ]]);
@@ -94,4 +95,73 @@ test('Insights loading, failure, cached and true-empty states never claim the pi
   assert.match(render({}), /Your insights start with an application/);
   const cached = render({ applications: [app('a')], readState: { source: 'cache', verifiedAt: null, failedRefresh: true } });
   assert.match(cached, /Showing saved browser data/); assert.match(cached, /Could not refresh Insights/); assert.doesNotMatch(cached, /Data checked|on schedule|Real-time/);
+});
+
+const elements = node => node === null || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(elements) : [node, ...elements(node.props?.children)];
+
+test('small bar heights stay proportional, numeric counts stay visible, and zero periods cannot be activated', () => {
+  const rows = Array.from({ length: 1000 }, (_, index) => app('large-' + index, { appliedDate: date(6) }));
+  rows.push(app('one', { appliedDate: date(5) }), app('two-a', { appliedDate: date(4) }), app('two-b', { appliedDate: date(4) }));
+  const data = getInsights(rows, '7', now);
+  const tree = InsightsCharts({ data, onOpenList() {} });
+  const nodes = elements(tree);
+  const heights = nodes.filter(node => node.props?.className === 'insights-bar').map(node => parseFloat(node.props.style.height));
+  assert.equal(heights[0], 112);
+  assert.equal(heights[1], .112);
+  assert.equal(heights[2], .224);
+  const buttons = nodes.filter(node => node.props?.className === 'insights-bar-button');
+  assert.equal(buttons.length, 7);
+  assert.equal(buttons[0].type, 'button');
+  assert.equal(buttons[0].props.type, 'button');
+  assert.equal(buttons[3].props.disabled, true);
+  assert.equal(buttons[1].props.disabled, false);
+  const html = renderToStaticMarkup(tree);
+  assert.match(html, /<span>1<\/span>/);
+  assert.match(html, /<span>2<\/span>/);
+});
+
+test('every bar drill-down returns exactly its applications, including midnight and current-time boundaries', () => {
+  const start = new Date(now); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 6);
+  const rows = [app('start', { appliedDate: start.toISOString() }), app('previous', { appliedDate: new Date(start.getTime() - 1).toISOString() }),
+    app('now', { appliedDate: new Date(now).toISOString() }), app('future', { appliedDate: new Date(now + 1).toISOString() }),
+    app('old', { appliedDate: date(500) }), app('invalid', { appliedDate: 'bad' }), app('rejected', { appliedDate: date(3), status: 'REJECTED' })];
+  for (const range of ['7', '30', 'all']) {
+    const data = getInsights(rows, range, now);
+    let total = 0;
+    const tree = InsightsCharts({ data, onOpenList: (metric, cohort) => {
+      assert.equal(metric, 'ALL');
+      const bucket = data.buckets.find(item => item.from === cohort.from);
+      assert.equal(cohort.through, bucket.through);
+      const listed = filterApplicationList(rows, { search: '', priority: null, status: metric, sort: 'newest', appliedFrom: cohort.from, appliedThrough: cohort.through });
+      assert.equal(listed.length, bucket.count);
+      total += listed.length;
+    } });
+    const buttons = elements(tree).filter(node => node.props?.className === 'insights-bar-button');
+    for (const button of buttons.filter(item => !item.props.disabled)) button.props.onClick();
+    assert.equal(total, data.total);
+  }
+});
+
+test('grouped bars show full date ranges and years; the unfinished period is visible without a tooltip', () => {
+  const data = getInsights([app('old', { appliedDate: new Date(2024, 0, 2).toISOString() }), app('now')], 'all', now);
+  const first = data.buckets[0];
+  assert.match(first.label, /2024/);
+  assert.ok(first.label.includes(' – '));
+  assert.equal(data.buckets.at(-1).partialLabel, 'Through today');
+  const html = renderToStaticMarkup(createElement(InsightsCharts, { data, onOpenList() {} }));
+  assert.ok(html.includes(first.label));
+  assert.match(html, /insights-bar-partial">Through today/);
+  const week = getInsights([app('today', { appliedDate: new Date(now).toISOString() })], '7', now);
+  assert.equal(week.buckets.at(-1).partialLabel, 'Today so far');
+  assert.ok(week.buckets.slice(0, -1).every(bucket => bucket.partialLabel === null));
+});
+
+test('spring daylight-saving buckets retain the exact calendar boundaries used by List drill-downs', () => {
+  const source = `const { getInsights } = await import(${JSON.stringify(presentation)});
+    const end = new Date(2026, 2, 11, 12);
+    const rows = Array.from({length:7},(_,index)=>{const date=new Date(end);date.setDate(date.getDate()-index);return {id:String(index),status:'APPLIED',hasReply:false,appliedDate:date.toISOString()};});
+    const data=getInsights(rows,'7',end.getTime());
+    if(data.total!==7 || !data.buckets.every(bucket=>bucket.count===1) || !data.buckets.some(bucket=>bucket.through-bucket.from+1===23*3600000)) throw new Error('Spring DST partition failed');`;
+  const result = spawnSync(process.execPath, ['--input-type=module'], { input: source, encoding: 'utf8', windowsHide: true, env: { ...process.env, TZ: 'America/New_York' } });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
 });
