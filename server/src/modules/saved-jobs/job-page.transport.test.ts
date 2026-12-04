@@ -4,7 +4,18 @@ import dns from 'node:dns/promises';
 import https from 'node:https';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage } from 'node:http';
-import { fetchJobPage, validateJobPageUrl } from './job-page.transport.js';
+import { fetchJobPage, validateJobPageUrl, isPublicJobPageAddress, JobPageError } from './job-page.transport.js';
+
+test('NAT64 accepts only the well-known prefix with a public embedded IPv4 target', () => {
+  for (const address of ['8.8.8.8', '64:ff9b::808:808', '64:ff9b::8.8.8.8', '0064:ff9b:0:0:0:0:d1b1:a941', '2606:4700:4700::1111']) {
+    assert.equal(isPublicJobPageAddress(address), true, address);
+  }
+  for (const address of ['127.0.0.1', '64:ff9b::127.0.0.1', '64:ff9b::a00:1', '64:ff9b::169.254.169.254',
+    '64:ff9b::192.168.1.1', '64:ff9b::192.0.2.1', '64:ff9b::198.18.0.1', '64:ff9b::1', '64:ff9b::',
+    '64:ff9b:1::808:808', '64:ff9b::1:808:808', '::ffff:8.8.8.8', 'fc00::1', 'fe80::1', 'not-an-address']) {
+    assert.equal(isPublicJobPageAddress(address), false, address);
+  }
+});
 
 test('job links reject private hosts, non-HTTPS schemes, embedded credentials and nonstandard ports before fetching', () => {
   for (const value of ['http://company.com/job', 'file:///etc/passwd', 'https://127.0.0.1/job', 'https://[::1]/job',
@@ -35,19 +46,32 @@ test('job transport pins public DNS, validates each redirect and bounds response
   await assert.rejects(fetchJobPage('https://company.example/job'), /public website/); assert.equal(calls, 0);
   addresses = [{ address: '8.8.8.8', family: 4 }, { address: '10.0.0.1', family: 4 }];
   await assert.rejects(fetchJobPage('https://company.example/job'), /public website/); assert.equal(calls, 0);
+  addresses = [{ address: '64:ff9b::a00:1', family: 6 }, { address: '8.8.8.8', family: 4 }];
+  await assert.rejects(fetchJobPage('https://company.example/job'), error => error instanceof JobPageError && error.reason === 'address'); assert.equal(calls, 0);
+  addresses = [{ address: '8.8.8.8', family: 6 }];
+  await assert.rejects(fetchJobPage('https://company.example/job'), /public website/); assert.equal(calls, 0);
+  addresses = [{ address: '64:ff9b::808:808', family: 6 }, { address: '8.8.8.8', family: 4 }];
+  responses = [{ status: 200, headers: { 'content-type': 'text/html' }, body: '<title>Workday job</title>' }];
+  assert.match(await fetchJobPage('https://company.example/job'), /Workday job/); assert.equal(calls, 1);
   addresses = [{ address: '8.8.8.8', family: 4 }];
   responses = [{ status: 302, headers: { location: 'https://127.0.0.1/private' } }];
-  await assert.rejects(fetchJobPage('https://company.example/job'), /public HTTPS/); assert.equal(calls, 1);
+  await assert.rejects(fetchJobPage('https://company.example/job'), /public HTTPS/); assert.equal(calls, 2);
   responses = [{ status: 302, headers: { location: '/real-job' } }, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: '<title>Developer</title>' }];
   const before = lookups; assert.match(await fetchJobPage('https://company.example/job'), /Developer/); assert.equal(lookups - before, 2);
   responses = [{ status: 200, headers: { 'content-type': 'text/html' }, body: 'x'.repeat(1_000_001) }];
   await assert.rejects(fetchJobPage('https://company.example/large'), /too large/);
   responses = [{ status: 403, headers: { 'content-type': 'text/html' }, body: 'blocked' }];
-  await assert.rejects(fetchJobPage('https://company.example/blocked'), /accessible/);
+  await assert.rejects(fetchJobPage('https://company.example/blocked'), error => error instanceof JobPageError && error.reason === 'blocked');
+  responses = [{ status: 429, headers: { 'content-type': 'text/html' } }];
+  await assert.rejects(fetchJobPage('https://company.example/limited'), error => error instanceof JobPageError && error.reason === 'rate-limit');
   responses = [{ status: 200, headers: { 'content-type': 'application/pdf' } }];
-  await assert.rejects(fetchJobPage('https://company.example/file'), /accessible/);
+  await assert.rejects(fetchJobPage('https://company.example/file'), error => error instanceof JobPageError && error.reason === 'format');
+  responses = [{ status: 404, headers: { 'content-type': 'text/html' } }];
+  await assert.rejects(fetchJobPage('https://company.example/closed'), error => error instanceof JobPageError && error.reason === 'unavailable');
+  responses = [{ status: 200, headers: { 'content-type': 'text/html', 'content-length': '1000001' } }];
+  await assert.rejects(fetchJobPage('https://company.example/large'), error => error instanceof JobPageError && error.reason === 'too-large');
   responses = [{ status: 200, headers: {}, timeout: true }];
-  await assert.rejects(fetchJobPage('https://company.example/slow'), /too long/); assert.ok(destroyed >= 2);
+  await assert.rejects(fetchJobPage('https://company.example/slow'), error => error instanceof JobPageError && error.reason === 'timeout'); assert.ok(destroyed >= 2);
   responses = [{ status: 302, headers: { location: '/loop' } }];
   await assert.rejects(fetchJobPage('https://company.example/loop'), /repeatedly/);
 });

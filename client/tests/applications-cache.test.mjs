@@ -8,9 +8,9 @@ import ts from 'typescript';
 // framework or writing generated test bundles into the source tree.
 function moduleUrl(relativePath, replacements = []) {
   let source = readFileSync(new URL(relativePath, import.meta.url), 'utf8');
-  for (const [from, to] of replacements) source = source.replace(from, to);
+  for (const [from, to] of replacements) source = source.replaceAll(from, to);
   const output = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext }
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React }
   }).outputText;
   return `data:text/javascript;base64,${Buffer.from(output).toString('base64')}`;
 }
@@ -149,13 +149,93 @@ test('job preview sends JSON once, supports cancellation and leaves saved-job an
   const applicationSession = applicationsCache.getSession(); const controller = new AbortController();
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, '/api/v1/saved-jobs/preview'); assert.equal(options.method, 'POST');
-    assert.equal(options.headers['Content-Type'], 'application/json'); assert.equal(options.signal, controller.signal);
+    assert.equal(options.headers['Content-Type'], 'application/json'); assert.equal(options.signal.aborted, false);
     assert.deepEqual(JSON.parse(options.body), { jobUrl: 'https://example.com/jobs/1' });
     return response({ status: 'unavailable', source: 'link', fields: { jobUrl: 'https://example.com/jobs/1' }, message: 'Keep the link' });
   });
   assert.equal((await savedJobsApi.preview('https://example.com/jobs/1', controller.signal)).status, 'unavailable');
   assert.equal(savedJobsCache.current(snapshot), true); assert.equal(applicationsCache.isCurrent(applicationSession), true);
   assert.equal(savedJobsCache.read()[0].id, 'one');
+});
+
+test('a stalled preview aborts after 20 seconds without changing either cache', async t => {
+  browser(t); savedJobsCache.clearAll(); const snapshot = savedJobsCache.capture(); savedJobsCache.write(snapshot, [savedJob('one')]);
+  const session = applicationsCache.getSession();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let lookupSignal;
+  t.mock.method(globalThis, 'fetch', (_url, options) => new Promise((_resolve, reject) => {
+    lookupSignal = options.signal;
+    lookupSignal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+  }));
+  const pending = savedJobsApi.preview('https://example.com/jobs/1');
+  const rejected = assert.rejects(pending, error => error.status === 408 && /took too long/.test(error.message));
+  t.mock.timers.tick(19_999); assert.equal(lookupSignal.aborted, false);
+  t.mock.timers.tick(1); await rejected; assert.equal(lookupSignal.aborted, true);
+  assert.equal(savedJobsCache.current(snapshot), true); assert.equal(applicationsCache.isCurrent(session), true);
+  assert.equal(savedJobsCache.read()[0].id, 'one');
+});
+
+test('changing a link cancels its lookup without reporting a timeout', async t => {
+  browser(t); const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', (_url, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+  }));
+  const pending = savedJobsApi.preview('https://example.com/jobs/1', controller.signal);
+  const rejected = assert.rejects(pending, { name: 'AbortError' });
+  controller.abort(); await rejected;
+});
+
+test('browser connection failures have a useful message without exposing raw diagnostics', async t => {
+  browser(t);
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('private transport detail'); });
+  await assert.rejects(savedJobsApi.preview('https://example.com/jobs/1'), error => error.status === 503
+    && /could not reach ApplyTrack/.test(error.message) && !/private transport detail|sign-in/.test(error.message));
+});
+
+test('the job editor shows the actual preview outcome, retains manual edits and recovers after a failed lookup', async t => {
+  browser(t); savedJobsCache.clearAll();
+  const fixture = { slots: [], cursor: 0, preview: async () => ({}) };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, '__jobEditorFixture');
+  Object.defineProperty(globalThis, '__jobEditorFixture', { configurable: true, value: fixture });
+  t.after(() => previous ? Object.defineProperty(globalThis, '__jobEditorFixture', previous) : Reflect.deleteProperty(globalThis, '__jobEditorFixture'));
+  const asModule = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+  const react = import.meta.resolve('react');
+  const hooks = asModule(`export * from '${react}';export {default} from '${react}';
+    export const useState=initial=>{const h=globalThis.__jobEditorFixture;const i=h.cursor++;if(!h.slots[i])h.slots[i]={value:typeof initial==='function'?initial():initial};return [h.slots[i].value,value=>{h.slots[i].value=typeof value==='function'?value(h.slots[i].value):value}];};
+    export const useRef=initial=>{const h=globalThis.__jobEditorFixture;const i=h.cursor++;if(!h.slots[i])h.slots[i]={current:initial};return h.slots[i];};
+    export const useEffect=()=>{};`);
+  const { SavedJobEditor } = await import(moduleUrl('../src/features/saved-jobs/SavedJobEditor.tsx', [
+    ["from 'react'", `from '${hooks}'`],
+    ["from 'lucide-react'", `from '${import.meta.resolve('lucide-react')}'`],
+    ["from '../../hooks/useDialogFocus.js'", `from '${asModule('export const useDialogFocus=()=>({current:null});')}'`],
+    ["from './savedJobsApi.js'", `from '${asModule('export class SavedJobsApiError extends Error{};export const savedJobsApi={preview:(...args)=>globalThis.__jobEditorFixture.preview(...args)};')}'`],
+    ["from './savedJobsCache.js'", `from '${savedCacheUrl}'`],
+    ["from './jobCapture.js'", `from '${jobCaptureUrl}'`],
+    ["from './savedJobs.types.js'", `from '${savedTypesUrl}'`]
+  ]));
+  const elements = node => !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(elements) : [node, ...elements(node.props?.children)];
+  const text = node => node == null || typeof node === 'boolean' ? '' : Array.isArray(node) ? node.map(text).join('') : typeof node === 'object' ? text(node.props?.children) : String(node);
+  const render = () => { fixture.cursor = 0; return SavedJobEditor({ job: null, initial: { companyName: 'Shared company', roleTitle: '', jobUrl: 'https://example.com/job', notes: 'Private notes', priority: 'HIGH' }, onClose() {}, onSaved() {}, onOpenMatch() {} }); };
+  let tree = render();
+  const company = elements(tree).find(node => node.type === 'input' && node.props.value === 'Shared company');
+  company.props.onChange({ target: { value: 'My edited company' } });
+  const gate = deferred(); fixture.preview = () => gate.promise;
+  tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.onClick();
+  tree = render(); assert.ok(text(tree).includes('Getting details'));
+  gate.resolve({ status: 'extracted', source: 'structured-data', message: 'Job details found. Review them before saving.', fields: { jobUrl: 'https://example.com/redirect', companyName: 'Imported company', roleTitle: 'Developer' } });
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  const status = elements(tree).find(node => node.props?.role === 'status');
+  assert.equal(text(status), 'Job details found. Review them before saving.');
+  assert.ok(elements(tree).some(node => node.type === 'input' && node.props.value === 'My edited company'));
+  assert.ok(elements(tree).some(node => node.type === 'input' && node.props.value === 'Developer'));
+  assert.ok(elements(tree).some(node => node.type === 'input' && node.props.value === 'https://example.com/job'));
+  assert.ok(elements(tree).some(node => node.type === 'textarea' && node.props.value === 'Private notes'));
+  assert.ok(elements(tree).some(node => node.type === 'select' && node.props.value === 'HIGH'));
+  fixture.preview = async () => { throw new Error('Getting job details took too long. Try again.'); };
+  elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.onClick();
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  assert.equal(elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.disabled, false);
+  assert.equal(text(elements(tree).find(node => node.props?.role === 'status')), 'Getting job details took too long. Try again.');
 });
 
 test('job preview rejects malformed responses and old-account results without modifying the new account', async t => {

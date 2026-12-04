@@ -31,9 +31,23 @@ async function mutate<T>(path: string, method: string, body?: unknown): Promise<
 }
 export const savedJobsApi = {
   async preview(jobUrl: string, signal?: AbortSignal): Promise<JobPreview> {
-    const result = await request<unknown>('/preview', 'POST', { jobUrl }, savedJobsCache.capture(), signal);
-    if (!isJobPreview(result)) throw new SavedJobsApiError('The job details could not be read. You can still save the link manually.', 502);
-    return result;
+    const snapshot = savedJobsCache.capture();
+    const abort = new AbortController();
+    let timedOut = false;
+    const cancel = () => abort.abort();
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener('abort', cancel, { once: true });
+    const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 20_000);
+    try {
+      const result = await request<unknown>('/preview', 'POST', { jobUrl }, snapshot, abort.signal);
+      if (!isJobPreview(result)) throw new SavedJobsApiError('The job details could not be read. You can still save the link manually.', 502);
+      return result;
+    } catch (error: unknown) {
+      if (signal?.aborted || !savedJobsCache.sameSession(snapshot)) throw error;
+      if (timedOut) throw new SavedJobsApiError('Getting job details took too long. Try again, or fill in the fields manually. Your link and edits are kept.', 408);
+      if (error instanceof SavedJobsApiError) throw error;
+      throw new SavedJobsApiError('The lookup could not reach ApplyTrack. Try again, or fill in the fields manually. Your link and edits are kept.', 503);
+    } finally { clearTimeout(timeout); signal?.removeEventListener('abort', cancel); }
   },
   list(): Promise<SavedJobSummary[]> {
     const snapshot = savedJobsCache.capture();

@@ -49,7 +49,7 @@ export function SavedJobEditor({ job, initial, onClose, onSaved, onOpenMatch }: 
         if (!dirty.current.has(key) && preview.fields[key]) importedFields.current[key] = preview.fields[key];
       }
       setFields(current => mergeJobPreview(current, preview, dirty.current));
-      setImportNotice(`${preview.message} Your edits are kept.`);
+      setImportNotice(preview.message);
     } catch (value) {
       if (sequence !== importSequence.current || !savedJobsCache.sameSession(snapshot) || abort.signal.aborted) return;
       setImportNotice(value instanceof Error ? value.message : 'Details could not be read. Keep the link and fill in the missing fields.');

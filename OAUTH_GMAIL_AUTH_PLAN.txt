@@ -567,3 +567,62 @@ Publishing/configuration:
   packages or database migrations. Backend must accept the profile marker before
   the frontend is deployed; browser fallback handles a temporarily unavailable
   save, and retries it on a later login.
+
+14. SAVED JOB LINK LOOKUP FIXES: 2026-12-05
+
+Approved scope:
+  Review the supplied NVIDIA Workday link, correct public NAT64/IPv4 target
+  handling, bound the browser lookup time, improve failure messages and add
+  focused local regressions. User approved the plan and local checks with Start.
+
+Findings:
+  - The NVIDIA HTML contains one JobPosting. The existing parser extracts its
+    title, Workday-supplied company name, location and description. Structured
+    salary and deadline fields are absent and remain unfilled.
+  - On the local test network, DNS returns a well-known NAT64 IPv6 address and a
+    public IPv4 address. The old all-address check rejected the NAT64 record.
+  - After that check was corrected, the live Node request still encountered a
+    website restriction. A final public Workday JSON request returned HTTP 429.
+    No further live retries were made. Successful production import is unverified.
+
+Implemented locally:
+  - Job-page address validation recognizes only the RFC 6052 well-known NAT64
+    prefix with a public embedded IPv4 target. It rejects private, loopback,
+    metadata-service, special-use and unsupported translation addresses.
+  - Every DNS result is still validated, including its IP family; a validated
+    IPv4 record is preferred when available. Connections remain DNS-pinned, and
+    redirects retain public-host validation, HTTPS and standard-port checks.
+  - Shared AI-provider address validation is unchanged.
+  - Transport failures carry an internal category; browser messages distinguish
+    timeout, request limiting, restricted access, moved/unavailable pages,
+    unsupported format, oversized content, redirects and connection problems.
+    Unknown error diagnostics are not shown to users. HTTP 429 asks users to
+    wait instead of suggesting that every failed lookup requires sign-in.
+  - Browser preview requests abort after 20 seconds, show a useful message and
+    release loading state. URL changes and closing still cancel immediately;
+    timers and abort listeners are removed after the request settles.
+  - The editor shows the response message once, without automatically appending
+    Your edits are kept to every outcome. Original links, typed fields, notes,
+    priority, existing job extraction and account fences remain intact.
+  - No provider bypass, headless scraper, proxy, additional automatic retries,
+    Redis usage, environment variables, dependencies or database changes added.
+
+Files:
+  server/src/modules/saved-jobs/job-page.transport.ts
+  server/src/modules/saved-jobs/job-preview.service.ts
+  server/src/modules/saved-jobs/job-page.transport.test.ts
+  server/src/modules/saved-jobs/job-preview.service.test.ts
+  client/src/features/saved-jobs/savedJobsApi.ts
+  client/src/features/saved-jobs/SavedJobEditor.tsx
+  client/tests/applications-cache.test.mjs
+
+Checks:
+  9 backend preview tests and 44 client cache/editor tests passed. Frontend and
+  backend TypeScript checks passed. Regressions cover public/private NAT64,
+  mixed DNS answers, DNS pinning, redirects, response limits, failure categories,
+  timeout, cancellation, manual edits, loading recovery and account switching.
+
+Publishing and limits:
+  User requested committing and pushing these fixes. The NVIDIA link may still require manual
+  entry while the website limits backend requests. Deployment of these changes
+  and a later live check are required before certifying production behavior.
