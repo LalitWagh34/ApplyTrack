@@ -133,10 +133,19 @@ model PushSubscription {
   userId    String
   user      User     @relation(fields: [userId], references: [id])
   endpoint  String   @unique
+  timeZone  String?
   keys      Json
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+model DeadlineDelivery {
+  id         String   @id
+  sentAt     DateTime?
+  leaseUntil DateTime?
+  leaseToken String?
+  createdAt  DateTime @default(now())
 }
 
 model FollowUpSetting {

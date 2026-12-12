@@ -65,7 +65,7 @@ export function AppContent() {
   const [followupsSearch, setFollowupsSearch] = useState('');
   const followupsRevision = useRef(0);
   const snoozingFollowUps = useRef(new Set<string>());
-  const [activeView, setActiveView] = useState<ActiveNavView>('board');
+  const [activeView, setActiveView] = useState<ActiveNavView>(() => new URLSearchParams(window.location.search).get('view') === 'saved' ? 'saved' : 'board');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPriority, setSelectedPriority] = useState<string | null>(null);
   const [pipelineSort, setPipelineSort] = useState<PipelineSort>('newest');

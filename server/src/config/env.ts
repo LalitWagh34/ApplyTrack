@@ -57,6 +57,7 @@ const envSchema = z.object({
 
   // Web Push (VAPID)
   VAPID_PUBLIC_KEY: z.string().optional().default(''),
+  DEADLINE_CRON_SECRET: z.preprocess(value => value === '' ? undefined : value, z.string().min(32).optional()),
   VAPID_PRIVATE_KEY: z.string().optional().default(''),
   VAPID_SUBJECT: z.string().default('mailto:lalitwagh2804@gmail.com')
 }).superRefine((value, context) => {

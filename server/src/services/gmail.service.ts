@@ -17,6 +17,7 @@ import { isGmailHistoryExpired, isUniqueConstraintViolation } from './gmail-cons
 import { withGmailDbSlot } from './gmail-db.service.js';
 import { wasGmailApplicationDismissed } from './gmail-dismissal.js';
 import { matchOpportunityApplications, jobPostingUrl } from './application-identity.js';
+import { gmailDeadline } from './gmail-deadline.js';
 export interface GmailMessageOutcome { created: boolean; updated: boolean; unmatchedStage?: boolean; linked?: boolean; stageChanged?: boolean; reviewReason?: 'possible_duplicate' | 'unknown_company'; applicationId?: string }
 export interface GmailSyncChange { applicationId: string; companyName: string; roleTitle: string; status: ApplicationStatus; kind: 'created' | 'status' | 'linked' | 'reply' }
 export interface MailboxSyncResult { syncedCount: number; scannedCount: number; failedCount: number; partial: boolean; hasMore: boolean; needsReview: boolean; unmatchedCount: number; failures: GmailFailure[]; message: string; createdCount?: number; statusChangedCount?: number; linkedCount?: number; replyCount?: number; skippedCount?: number; changes?: GmailSyncChange[] }
@@ -359,27 +360,13 @@ export class GmailService {
    * Deterministic heuristics to classify whether cold email is a job application
    */
   private evaluateJobApplicationSignals(subject: string): boolean {
-    const normalized = subject.toLowerCase();
-    const applicationKeywords = [
-      'application',
-      'applying for',
-      'resume',
-      'curriculum vitae',
-      'cv',
-      'job inquiry',
-      'software engineer',
-      'developer',
-      'sde',
-      'frontend',
-      'backend',
-      'full stack',
-      'internship',
-      'position',
-      'role',
-      'candidate'
-    ];
-
-    return applicationKeywords.some((keyword) => normalized.includes(keyword));
+    const title = subject.trim();
+    if (/^(?:re|fw|fwd):/i.test(title)) return false;
+    if (/\b(?:api (?:question|issue|error)|bug report|support (?:request|ticket)|troubleshoot|crash report|invoice|access request|permissions?)\b/i.test(title)) return false;
+    return /^(?:(?:job|employment|internship)\s+)?application\s+(?:for|to|as)\b/i.test(title)
+      || /^applying\s+(?:for|as)\b/i.test(title)
+      || /^(?:job (?:inquiry|enquiry)|(?:resume|cv|curriculum vitae)\s+(?:for|submission))\b/i.test(title)
+      || /\b(?:engineer|developer|designer|analyst|intern|sde|swe)\b.{0,60}\bapplication\s*$/i.test(title);
   }
 
   /**
@@ -643,38 +630,9 @@ export class GmailService {
    * Intelligently extracts assessment deadlines or scheduled interview dates from email text
    */
   public extractDueDateFromEmail(text: string, emailDate: Date): Date | null {
-    const content = text.toLowerCase();
-
-    // 1. Check relative durations: "within 48 hours", "next 48 hours", "within 3 days", "in 2 days"
-    const hourMatch = content.match(/(?:within|next|in)\s+(\d+)\s*(?:hours|hrs|hr)/i);
-    if (hourMatch && hourMatch[1]) {
-      const hours = parseInt(hourMatch[1], 10);
-      if (!isNaN(hours) && hours > 0 && hours <= 168) {
-        return new Date(emailDate.getTime() + hours * 60 * 60 * 1000);
-      }
-    }
-
-    const dayMatch = content.match(/(?:within|next|in)\s+(\d+)\s*(?:days|day)/i);
-    if (dayMatch && dayMatch[1]) {
-      const days = parseInt(dayMatch[1], 10);
-      if (!isNaN(days) && days > 0 && days <= 30) {
-        return new Date(emailDate.getTime() + days * 24 * 60 * 60 * 1000);
-      }
-    }
-
-    // 2. Check explicit date patterns: "deadline: Oct 28", "due by Oct 28", "complete by 28th Oct"
-    const explicitMatch = content.match(/(?:deadline|due\s+date|due\s+by|complete\s+by|submit\s+by|before|on\s+or\s+before|expires\s+on|scheduled\s+for|scheduled\s+on)\s*[:-]?\s*([A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?[A-Za-z]{3,9})/i);
-    if (explicitMatch && explicitMatch[1]) {
-      const cleanedDateStr = explicitMatch[1].replace(/(\d)(?:st|nd|rd|th)\b/gi, '$1');
-      const currentYear = emailDate.getFullYear();
-      const parsed = new Date(`${cleanedDateStr} ${currentYear}`);
-      if (!isNaN(parsed.getTime())) {
-        return parsed;
-      }
-    }
-
-    return null;
+    return gmailDeadline(text, emailDate);
   }
+
 
   /**
    * Processes inbound recruiter email for stage progression and reply tracking
@@ -723,6 +681,21 @@ export class GmailService {
       const terminal = fresh.status === 'OFFER' || fresh.status === 'REJECTED';
       const advance = Boolean(detected && !terminal && detected !== fresh.status && (detected === 'REJECTED' || ranks[detected] > ranks[fresh.status]));
       const data: Prisma.ApplicationUpdateInput = { hasReply: true, lastInboundDate: fresh.lastInboundDate && fresh.lastInboundDate > meta.date ? fresh.lastInboundDate : meta.date, nextFollowUpDate: null };
+      // Keep a check-in that the user deliberately scheduled after this email.
+      if (fresh.interviewCompletedAt && meta.date >= fresh.interviewCompletedAt && fresh.interviewFollowUpAt) {
+        const latestCheckIn = await transaction.timelineEvent.findFirst({
+          where: { applicationId: fresh.id, eventType: { in: ['INTERVIEW_COMPLETED', 'INTERVIEW_FOLLOW_UP_UPDATED'] } },
+          orderBy: { createdAt: 'desc' }, select: { createdAt: true }
+        });
+        if (!latestCheckIn || meta.date >= latestCheckIn.createdAt) data.interviewFollowUpAt = null;
+      }
+      const newInterviewInvitation = fresh.status === 'INTERVIEW' && fresh.interviewCompletedAt
+        && meta.date > fresh.interviewCompletedAt && detected === 'INTERVIEW'
+        && /\b(?:interview invitation|invited to|invite you to|schedule (?:your |an? |the )?interview|interview (?:is |has been )?(?:scheduled|confirmed)|next (?:interview|round)|(?:second|third|final) (?:interview|round)|reschedul(?:e|ed|ing))\b/i.test(meta.subject + ' ' + meta.snippet);
+      if (newInterviewInvitation) {
+        data.interviewCompletedAt = null;
+        data.stageDueDate = this.extractDueDateFromEmail(meta.subject + ' ' + meta.snippet, meta.date);
+      }
       if (!fresh.gmailThreadId && meta.threadId) data.gmailThreadId = meta.threadId;
       if (advance && detected) {
         data.status = detected;

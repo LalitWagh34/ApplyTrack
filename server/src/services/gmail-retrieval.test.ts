@@ -4,6 +4,20 @@ import test from 'node:test';
 import type { ExtractedEmailMetadata, PreparedApplication } from './gmail.service.js';
 import { gmailEventId, emailStage, transactionalEmail, applicationAcknowledgement, nonRecruitmentContent } from './gmail-rules.js';
 import { retrievalState, publicPreferences } from './gmail-retrieval-state.js';
+import { gmailDeadline } from './gmail-deadline.js';
+
+test('email deadlines retain explicit years and offsets and reject invalid or ambiguous clock times', () => {
+  const received = new Date('2026-12-28T12:00:00Z');
+  assert.equal(gmailDeadline('Within 48 hours', received)?.toISOString(), '2026-12-30T12:00:00.000Z');
+  assert.equal(gmailDeadline('Scheduled for January 3, 2027 at 2:30 PM +05:30', received)?.toISOString(), '2027-01-03T09:00:00.000Z');
+  assert.equal(gmailDeadline('Scheduled for 2027-01-03T14:30:00Z', received)?.toISOString(), '2027-01-03T14:30:00.000Z');
+  assert.equal(gmailDeadline('Scheduled for January 3, 2027 at 2 PM UTC', received)?.toISOString(), '2027-01-03T14:00:00.000Z');
+  assert.equal(gmailDeadline('Due by January 3', received)?.toISOString(), '2027-01-03T00:00:00.000Z');
+  assert.equal(gmailDeadline('Due by 3 January 2027', received)?.toISOString(), '2027-01-03T00:00:00.000Z');
+  for (const text of ['Due by February 30, 2027', 'Due by 2027-02-30', 'Scheduled for January 3, 2027 at 14:30',
+    'Scheduled for January 3, 2027 at 14:30 IST', 'Scheduled for January 3, 2027 at 25:30 UTC',
+    'Scheduled for January 3, 2027 at 2 PM PST', 'Due by 01/03/2027']) assert.equal(gmailDeadline(text, received), null, text);
+});
 
 test('Gmail rules distinguish recruitment from bank names, rescheduling and acknowledgements', () => {
   assert.equal(transactionalEmail('recruiter@bank.test', 'Bank interview invitation'), false);
@@ -153,13 +167,14 @@ test('bounded retrieval retries failures, resumes pages, checks archived mail an
 });
 
 test('fresh locked stages resist older messages, acknowledgements retain reminders, retries deduplicate and ambiguous roles stay unmatched', async t => {
-  const app = { id: 'app', userId: 'a', companyName: 'Acme', companyDomain: 'acme.test', roleTitle: 'Software Engineer', status: 'APPLIED', gmailThreadId: 'thread', appliedDate: new Date('2026-01-01'), lastInboundDate: null as Date | null, nextFollowUpDate: new Date('2026-02-01'), hasReply: false };
+  const app = { id: 'app', userId: 'a', companyName: 'Acme', companyDomain: 'acme.test', roleTitle: 'Software Engineer', status: 'APPLIED', gmailThreadId: 'thread', appliedDate: new Date('2026-01-01'), lastInboundDate: null as Date | null, nextFollowUpDate: new Date('2026-02-01'), hasReply: false,
+    interviewCompletedAt: null as Date | null, interviewFollowUpAt: null as Date | null, stageDueDate: null as Date | null };
   const events = new Map<string, { description: string; metadata: unknown; createdAt: Date; eventType: string }>();
   const transaction = {
     $queryRaw: async () => [{ id: 'app' }],
     application: { findFirst: async () => ({ ...app }), update: async (args: { data: Record<string, unknown> }) => Object.assign(app, args.data) },
     timelineEvent: {
-      findFirst: async () => [...events.values()].filter(event => ['STATUS_CHANGED', 'STAGE_CONFIRMED'].includes(event.eventType)).sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0] || null,
+      findFirst: async (args: { where: { eventType: { in: string[] } } }) => [...events.values()].filter(event => args.where.eventType.in.includes(event.eventType)).sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0] || null,
       findUnique: async (args: { where: { id: string } }) => events.get(args.where.id),
       create: async (args: { data: { id: string; description: string; metadata: unknown; createdAt: Date; eventType: string } }) => { events.set(args.data.id, args.data); return args.data; }
     }
@@ -230,4 +245,36 @@ test('fresh locked stages resist older messages, acknowledgements retain reminde
     created: false, updated: false, unmatchedStage: true, reviewReason: 'unknown_company'
   });
   assert.equal(service['inferCompanyFromRecipient'](outbound.to, 'Application for Software Engineer at Acme Labs').companyName, 'Acme Labs');
+  for (const subject of ['Developer API question', 'Application crash report', 'Role permissions request', 'Re: Application for Software Engineer']) {
+    assert.deepEqual(await service.processGmailMessage({ id: 'a', email: outbound.from, preferences: {} },
+      { ...outbound, subject, to: 'support@vendor.test' }, cached, new Set()), { created: false, updated: false }, subject);
+  }
+  assert.equal(service['evaluateJobApplicationSignals']('Application for Software Engineer at Acme'), true);
+  assert.equal(service['evaluateJobApplicationSignals']('Resume for Backend Engineer'), true);
+  assert.equal(service['evaluateJobApplicationSignals']('Application for Technical Support Engineer'), true);
+
+  app.status = 'INTERVIEW';
+  app.interviewCompletedAt = new Date('2026-02-01');
+  app.interviewFollowUpAt = new Date('2026-02-08');
+  events.set('new-check-in', { eventType: 'INTERVIEW_FOLLOW_UP_UPDATED', description: 'manual', metadata: {}, createdAt: new Date('2026-02-02T12:00:00Z') });
+  await service.processInboundStageProgression('a', 'me@example.test',
+    { ...shortReply, messageId: 'reply-before-completion', date: new Date('2026-01-31') }, cached);
+  assert.ok(app.interviewFollowUpAt);
+  await service.processInboundStageProgression('a', 'me@example.test',
+    { ...shortReply, messageId: 'post-interview-reply', date: new Date('2026-02-02') }, cached);
+  assert.ok(app.interviewFollowUpAt, 'a check-in scheduled after an email must survive processing that email');
+  await service.processInboundStageProgression('a', 'me@example.test',
+    { ...shortReply, messageId: 'reply-after-check-in', date: new Date('2026-02-02T18:00:00Z') }, cached);
+  assert.equal(app.interviewFollowUpAt, null);
+  assert.ok(app.interviewCompletedAt);
+
+  const nextRound = { ...message, messageId: 'next-interview', subject: 'Software Engineer interview invitation',
+    snippet: 'Your next round is scheduled for February 5, 2026 at 14:30 UTC.', date: new Date('2026-02-03') };
+  await service.processInboundStageProgression('a', 'me@example.test', nextRound, cached);
+  assert.equal(app.status, 'INTERVIEW');
+  assert.equal(app.interviewCompletedAt, null);
+  assert.equal(app.stageDueDate?.toISOString(), '2026-02-05T14:30:00.000Z');
+  app.interviewCompletedAt = new Date('2026-02-06');
+  await service.processInboundStageProgression('a', 'me@example.test', nextRound, cached);
+  assert.ok(app.interviewCompletedAt, 'replayed invitation must not reopen the interview');
 });

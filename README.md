@@ -294,6 +294,48 @@ Remaining Pub/Sub deliveries receive an acknowledgement without Redis rate limit
 checks or queue writes. Scheduled background reminders are unavailable; due Radar items remain
 available when the app opens. Manual sync still requires a linked Google account.
 
+Deadline push alerts use a separate authenticated scheduler endpoint,
+POST /api/v1/deadline-notifications/run. This endpoint works in activity mode.
+Apply the 20261213010000_deadline_delivery migration before deploying this backend.
+Configure VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT for Web Push, and set
+DEADLINE_CRON_SECRET to a random secret of at least 32 characters. Have the external
+scheduler POST to the endpoint every five minutes with the Authorization header
+Bearer followed by that secret. Store the secret in the scheduler's secret store.
+The endpoint returns 503 when delivery is unconfigured or a push attempt fails.
+
+GitHub Actions scheduler setup uses .github/workflows/deadline-notifications.yml.
+In the repository's Settings > Secrets and variables > Actions, add the secret
+DEADLINE_CRON_SECRET with the same value configured on the backend. Add the
+repository variable APPLYTRACK_API_URL with the deployed HTTPS backend base URL.
+After applying the migration and deploying the backend and client, use Actions >
+Deadline notifications > Run workflow to verify one scan. Then set repository
+variable DEADLINE_ALERTS_ENABLED to true to enable scheduled scans every five
+minutes. Removing or disabling that variable stops future scheduled dispatches.
+No source checkout or repository write permission is required by this workflow.
+GitHub scheduled runs can be delayed or dropped under load, and public-repository
+schedules are disabled after 60 days without repository activity. Monitor the
+Actions run history. A 9 AM reminder becomes eligible at 9 AM; receipt time depends
+on the next successful scan and device delivery.
+Reference: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows
+
+Enable notifications on each device, or revisit Profile > Notifications if the
+device was already enabled, to record its timezone. Assessment and interview
+deadlines receive a warning within the preceding 24 hours. Saved Jobs sends a
+warning at 9 AM the previous calendar day and an apply-by reminder at 9 AM on the
+deadline date in the device's timezone. A missed scan catches up a Saved Jobs
+due-date reminder for up to 24 hours. Actual delivery depends on scheduler timing,
+network availability, browser permission and operating-system push delivery.
+
+Each device has a PostgreSQL delivery receipt per opportunity, deadline and alert
+window. Successful push-service acceptance prevents repeat scans from resending.
+Failed attempts release their claim for retry. Claims expire after five minutes
+following a crashed process. A crash after the push service accepts a message but
+before its receipt is saved can cause a retry; stable notification tags group
+those messages on the device. Applied or archived saved jobs, completed
+assessments/interviews and opted-out or unavailable accounts are excluded.
+Legacy push-mode deadline scans use the same receipts. No additional Redis polling
+is introduced for this scheduler. Notification clicks open Saved Jobs or Pipeline.
+
 For a legacy rollback only, set `GMAIL_SYNC_MODE=push` and configure Pub/Sub. In that mode,
 `WORKERS_ENABLED` defaults off in development/test and on in production. Legacy push login waits
 for watch setup before redirecting, and reports setup failures without preventing manual sync.

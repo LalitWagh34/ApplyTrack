@@ -7,6 +7,7 @@ import { Worker } from 'bullmq';
 import { prisma, ApplicationStatus } from '@applytrack/database';
 import { QUEUE_NAMES, queueConnection, followUpQueue } from '../config/bullmq.js';
 import { startQueueWorker } from './worker-lifecycle.js';
+import { env } from '../config/env.js';
 
 export function initFollowUpCronWorker(): { close: () => Promise<void> } {
   return startQueueWorker(followUpQueue, createFollowUpCronWorker, 12 * 60 * 60 * 1000, error => {
@@ -44,62 +45,12 @@ function createFollowUpCronWorker(): Worker {
 
       console.log(`[Follow-Up Radar] Found ${pendingFollowUps.length} applications needing follow-up.`);
 
-      // 2. Scan for upcoming OA and Interview deadlines (within the next 24 hours)
-      const in24Hours = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-      const upcomingDeadlines = await prisma.application.findMany({
-        where: {
-          isArchived: false,
-          assessmentSubmittedAt: null,
-          interviewCompletedAt: null,
-          stageDueDate: {
-            gt: now,
-            lte: in24Hours
-          },
-          status: {
-            in: [ApplicationStatus.OA_TEST, ApplicationStatus.INTERVIEW]
-          }
-        },
-        select: {
-          id: true,
-          userId: true,
-          companyName: true,
-          roleTitle: true,
-          status: true,
-          stageDueDate: true
-        }
-      });
-
-      console.log(`[Deadline Radar] Found ${upcomingDeadlines.length} upcoming OA/Interview deadlines.`);
-
-      // Dispatch Web Push notification for each upcoming deadline
-      const { notificationsService } = await import('../modules/notifications/notifications.service.js');
-      const { cryptoService } = await import('../services/crypto.service.js');
-
-      for (const item of upcomingDeadlines) {
-        if (!item.stageDueDate) continue;
-
-        const company = cryptoService.safeDecrypt(item.companyName) || item.companyName;
-        const role = cryptoService.safeDecrypt(item.roleTitle) || item.roleTitle;
-        const hoursLeft = Math.max(1, Math.round((item.stageDueDate.getTime() - now.getTime()) / (1000 * 60 * 60)));
-
-        const isUrgent = hoursLeft <= 6;
-        const title = isUrgent
-          ? `🚨 Urgent: ${item.status === 'INTERVIEW' ? 'Interview' : 'OA'} in ${hoursLeft}h (${company})`
-          : `⏰ Reminder: ${item.status === 'INTERVIEW' ? 'Interview' : 'OA Due'} tomorrow (${company})`;
-
-        const body = `${role} at ${company} is scheduled / due in ${hoursLeft} hours. Click to view notes and preparation details.`;
-
-        await notificationsService.sendPushToUser(item.userId, {
-          title,
-          body,
-          url: '/',
-          tag: `deadline-${item.id}`
-        });
-      }
+      const { sendDeadlineNotifications } = await import('../services/deadline-notifications.js');
+      const delivery = env.DEADLINE_CRON_SECRET ? await sendDeadlineNotifications(now) : { sent: 0, failed: 0 };
 
       return {
         scannedFollowUps: pendingFollowUps.length,
-        scannedDeadlines: upcomingDeadlines.length
+        ...delivery
       };
     },
     {

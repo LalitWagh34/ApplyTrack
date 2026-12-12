@@ -6,6 +6,7 @@ import webpush from 'web-push';
 import { prisma, Prisma } from '@applytrack/database';
 import { env } from '../../config/env.js';
 import { isTrustedPushEndpoint, pushSubscriptionSchema, PushError } from './notifications.schemas.js';
+import { validTimeZone } from '../../services/deadline-time.js';
 
 export interface PushNotificationPayload {
   title: string;
@@ -51,7 +52,7 @@ export class NotificationsService {
     return this.publicKey;
   }
   public async isSubscribed(userId: string, endpoint: string): Promise<boolean> {
-    const subscription = await prisma.pushSubscription.findUnique({ where: { endpoint } });
+    const subscription = await prisma.pushSubscription.findUnique({ where: { endpoint }, select: { userId: true, keys: true } });
     return Boolean(subscription?.userId === userId && pushSubscriptionSchema.safeParse({ endpoint, keys: subscription.keys }).success);
   }
 
@@ -61,12 +62,13 @@ export class NotificationsService {
   public async saveSubscription(userId: string, subscription: webpush.PushSubscription) {
     subscription = pushSubscriptionSchema.parse(subscription);
     const existing = await prisma.pushSubscription.findUnique({
-      where: { endpoint: subscription.endpoint }
+      where: { endpoint: subscription.endpoint }, select: { userId: true, keys: true }
     });
 
     if (existing) {
       if (existing.userId !== userId) throw new PushError('This subscription belongs to another account. Reset notifications on this browser.', 409);
       return prisma.pushSubscription.update({
+        select: { id: true, userId: true, endpoint: true, keys: true },
         where: { endpoint: subscription.endpoint },
         data: {
           userId,
@@ -76,6 +78,7 @@ export class NotificationsService {
     }
 
     return prisma.pushSubscription.create({
+      select: { id: true, userId: true, endpoint: true, keys: true },
       data: {
         userId,
         endpoint: subscription.endpoint,
@@ -103,12 +106,12 @@ export class NotificationsService {
       return { sent: 0, failed: 0, total: 0, errorDetails: 'VAPID keys not configured' };
     }
 
-    const account = await prisma.user.findUnique({ where: { id: userId, isArchived: false }, select: { preferences: true } });
+    const account = await prisma.user.findUnique({ where: { id: userId, isArchived: false, deletionRequestedAt: null }, select: { preferences: true } });
     const preferences = account?.preferences as Record<string, unknown> | null;
     if (!account || preferences?.notificationsEnabled === false) return { sent: 0, failed: 0, total: 0, errorDetails: 'DISABLED' };
 
     const subscriptions = await prisma.pushSubscription.findMany({
-      where: { userId, ...(endpoint && { endpoint }) }
+      where: { userId, ...(endpoint && { endpoint }) }, select: { endpoint: true, keys: true }
     });
 
     if (subscriptions.length === 0) {
@@ -150,6 +153,12 @@ export class NotificationsService {
     }
 
     return { sent, failed, total: subscriptions.length, errorDetails: lastError || undefined };
+  }
+
+  public async saveTimeZone(userId: string, endpoint: string, timeZone: unknown): Promise<void> {
+    if (!env.DEADLINE_CRON_SECRET) return;
+    if (!validTimeZone(timeZone)) return;
+    await prisma.pushSubscription.updateMany({ where: { userId, endpoint }, data: { timeZone } });
   }
 }
 

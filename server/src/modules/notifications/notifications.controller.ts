@@ -5,10 +5,11 @@ import webpush from 'web-push';
 import { pushSubscriptionSchema, pushEndpointSchema, PushError } from './notifications.schemas.js';
 
 export class NotificationsController {
-  public async status(request: FastifyRequest<{ Body: { endpoint?: string } }>, reply: FastifyReply) {
+  public async status(request: FastifyRequest<{ Body: { endpoint?: string; timeZone?: string } }>, reply: FastifyReply) {
     const endpoint = pushEndpointSchema.safeParse(request.body?.endpoint);
     if (!endpoint.success) return reply.status(400).send(errorResponse('Invalid push subscription.'));
     reply.header('cache-control', 'no-store');
+    await notificationsService.saveTimeZone(request.user.userId, endpoint.data, request.body.timeZone);
     return reply.send(successResponse({ subscribed: await notificationsService.isSubscribed(request.user.userId, endpoint.data) }));
   }
   /**
@@ -23,7 +24,7 @@ export class NotificationsController {
    * Save client push subscription in database
    */
   public async subscribe(
-    request: FastifyRequest<{ Body: { subscription: webpush.PushSubscription } }>,
+    request: FastifyRequest<{ Body: { subscription: webpush.PushSubscription; timeZone?: string } }>,
     reply: FastifyReply
   ) {
     const userId = request.user.userId;
@@ -34,7 +35,10 @@ export class NotificationsController {
       return reply.status(400).send(errorResponse('Invalid push subscription payload'));
     }
 
-    try { await notificationsService.saveSubscription(userId, parsed.data); }
+    try {
+      await notificationsService.saveSubscription(userId, parsed.data);
+      await notificationsService.saveTimeZone(userId, parsed.data.endpoint, request.body.timeZone);
+    }
     catch (error) { if (error instanceof PushError) return reply.status(error.statusCode).send(errorResponse(error.message)); throw error; }
     return reply.send(successResponse(null, 'Web Push subscription saved successfully'));
   }

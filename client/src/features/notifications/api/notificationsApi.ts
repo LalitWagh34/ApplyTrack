@@ -54,7 +54,7 @@ export const notificationsApi = {
       const registration = await bounded(navigator.serviceWorker.getRegistration(), 3_000);
       const subscription = await registration?.pushManager.getSubscription();
       if (!subscription) return false;
-      const status = await request('/status', { method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint }) });
+      const status = await request('/status', { method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
       if (status.data?.subscribed === true) return true;
       // Do not retain another account's push channel on this shared browser.
       if (status.data?.subscribed === false) await subscription.unsubscribe();
@@ -79,7 +79,7 @@ export const notificationsApi = {
     const existing = await registration.pushManager.getSubscription();
     if (existing) await existing.unsubscribe();
     const subscription = await bounded(registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) as unknown as BufferSource }));
-    try { check(); await request('/subscribe', { method: 'POST', body: JSON.stringify({ subscription: subscription.toJSON() }) }); }
+    try { check(); await request('/subscribe', { method: 'POST', body: JSON.stringify({ subscription: subscription.toJSON(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }) }); }
     catch (error) { await subscription.unsubscribe().catch(() => false); throw error; }
     return true;
   },

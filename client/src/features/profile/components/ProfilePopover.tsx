@@ -954,7 +954,7 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
                 Notifications & Follow-Up Cadence
               </h3>
             </div>
-            {user.gmailSyncMode === 'activity' && <p className="profile-section-description">Scheduled background reminders are unavailable in this mode. Open Radar to review due follow-ups. Browser push setup alone does not enable scheduled reminders.</p>}
+            <p className="profile-section-description">Deadline alerts need a configured server scheduler. Enable this device to receive 24-hour warnings. Saved Jobs also alerts at 9 AM on the apply-by date in this device’s timezone.</p>
             <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', margin: '2px 0 14px' }}>
               Enable this device and send a test to check push delivery. Turning notifications off pauses account alerts across devices. Scheduled delivery depends on the server's reminder mode.
             </p>

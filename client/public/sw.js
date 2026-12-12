@@ -25,7 +25,8 @@ self.addEventListener('push', (event) => {
       body: payload.body || 'You have a new update on your job application.',
       icon: '/branding/applytrack-192.png',
       badge: '/branding/applytrack-badge-96.png',
-      data: payload.data || {}
+      tag: payload.tag || 'applytrack-alert',
+      data: { url: payload.url || '/' }
     };
     event.waitUntil(self.registration.showNotification(title, options));
   } catch (err) {
@@ -35,12 +36,18 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  let target = new URL('/', self.location.origin);
+  try {
+    const requested = new URL(event.notification.data?.url || '/', self.location.origin);
+    if (requested.origin === self.location.origin) target = requested;
+  } catch { /* Fall back to the workspace. */ }
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      if (clientList.length > 0) {
-        return clientList[0].focus();
+      const existing = clientList.find(client => client.url === target.href);
+      if (existing) {
+        return existing.focus();
       }
-      return self.clients.openWindow('/');
+      return self.clients.openWindow(target.href);
     })
   );
 });
