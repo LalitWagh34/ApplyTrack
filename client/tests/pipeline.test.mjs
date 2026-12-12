@@ -54,6 +54,22 @@ test('pipeline sorting handles missing dates and deadlines without mutating the 
   assert.deepEqual(apps.map(app => app.id), ['Zulu', 'alpha', 'beta']);
 });
 
+test('assessment completion uses a compact action outside metadata and shows status after submission', () => {
+  const app = application('Acme', { status: 'OA_TEST', companyDomain: 'acme.com', notes: 'Source: Careers Page', stageDueDate: '2026-12-15' });
+  let selected = null;
+  const props = { onClick() {}, onAssessmentSubmission(value) { selected = value; } };
+  const pending = KanbanCard({ ...props, application: app });
+  const meta = elements(pending).find(node => node.props?.className === 'pipeline-card-meta');
+  assert.equal(elements(meta).some(node => text(node) === 'Mark submitted'), false);
+  const action = elements(pending).find(node => node.type === 'button' && text(node) === 'Mark submitted');
+  assert.equal(action.props.className, 'application-progress-action');
+  action.props.onClick({ stopPropagation() {} });
+  assert.equal(selected.id, app.id);
+  const submitted = KanbanCard({ ...props, application: { ...app, assessmentSubmittedAt: '2026-12-12' } });
+  assert.match(text(submitted), /Submitted · Waiting for feedback/);
+  assert.doesNotMatch(text(submitted), /Undo submission|Mark submitted/);
+});
+
 test('mobile stage selection leaves every desktop stage available and sorts each column', () => {
   resetStage();
   const apps = [application('new', { appliedDate: '2026-11-20' }), application('old'), application('ghosted', { status: 'GHOSTED' })];

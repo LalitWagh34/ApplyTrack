@@ -187,16 +187,6 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
             <span style={{ fontSize: '0.62rem', opacity: 0.65, marginLeft: '2px' }}>📅+</span>
           </button>
         )}
-        {application.status === 'OA_TEST' && application.assessmentSubmittedAt && <span>Submitted · Waiting for feedback</span>}
-        {application.status === 'INTERVIEW' && application.interviewCompletedAt && <span>Completed · Waiting for feedback</span>}
-        {application.status === 'INTERVIEW' && <button type="button" className="pipeline-deadline"
-          onClick={event => { event.stopPropagation(); onClick(application); }}>
-          {application.interviewCompletedAt ? 'Manage interview' : 'Mark interview completed'}
-        </button>}
-        {application.status === 'OA_TEST' && onAssessmentSubmission && <button type="button" className="pipeline-deadline"
-          onClick={event => { event.stopPropagation(); onAssessmentSubmission(application); }}>
-          {application.assessmentSubmittedAt ? 'Undo submission' : 'Mark assessment submitted'}
-        </button>}
 
         {application.companyDomain && (
           <span
@@ -255,6 +245,17 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
           </span>
         )}
       </div>
+      {application.status === 'OA_TEST' && <div className="application-progress">
+        {application.assessmentSubmittedAt ? <span className="application-progress-status">Submitted · Waiting for feedback</span>
+          : onAssessmentSubmission && <button type="button" className="application-progress-action"
+            onClick={event => { event.stopPropagation(); onAssessmentSubmission(application); }}>Mark submitted</button>}
+      </div>}
+      {application.status === 'INTERVIEW' && <div className="application-progress">
+        {application.interviewCompletedAt && <span className="application-progress-status">Completed · Waiting for feedback</span>}
+        <button type="button" className="application-progress-action" onClick={event => { event.stopPropagation(); onClick(application); }}>
+          {application.interviewCompletedAt ? 'Manage interview' : 'Mark completed'}
+        </button>
+      </div>}
 
       {/* Footer Info: Applied Date & Follow-up countdown */}
       <div

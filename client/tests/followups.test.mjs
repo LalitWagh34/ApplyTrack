@@ -68,18 +68,17 @@ function setup(t, response) {
   return t.mock.method(globalThis, 'fetch', response);
 }
 
-test('Radar shows an assessment deadline until it is submitted and restores it after undo', () => {
+test('Radar leaves assessment deadlines and submission actions in the Assessment section', () => {
   const assessment = { id: 'assessment', companyName: 'Assessment Company', roleTitle: 'Engineer', status: 'OA_TEST', stageDueDate: '2026-01-01T16:00:00Z' };
-  const view = application => render({ assessments: [application], onAssessmentSubmission() {} });
-  assert.match(view(assessment), /Overdue/);
-  assert.match(view(assessment), /Mark assessment submitted/);
+  const view = application => render({ applications: [application] });
+  assert.doesNotMatch(view(assessment), /Assessment deadlines|Mark submitted|Assessment Company/);
   assert.doesNotMatch(view({ ...assessment, assessmentSubmittedAt: '2026-01-02T12:00:00Z' }), /Assessment Company/);
-  assert.match(view({ ...assessment, assessmentSubmittedAt: null }), /Mark assessment submitted/);
+  assert.doesNotMatch(view({ ...assessment, assessmentSubmittedAt: null }), /Mark submitted/);
 });
 
 test('Radar replaces a completed interview appointment with its optional check-in', () => {
   const interview = { id: 'interview', companyName: 'Acme', roleTitle: 'Engineer', status: 'INTERVIEW', stageDueDate: '2026-12-10T16:00:00Z' };
-  const view = application => render({ assessments: [application], onOpenInterview() {} });
+  const view = application => render({ applications: [application], onOpenInterview() {} });
   assert.match(view(interview), /Open interview/);
   const completed = { ...interview, interviewCompletedAt: '2026-12-10T17:00:00Z' };
   assert.doesNotMatch(view(completed), /Open interview|Manage check-in/);

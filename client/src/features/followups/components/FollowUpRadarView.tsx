@@ -12,9 +12,7 @@ import type { Application } from '../../applications/types/application.types.js'
 
 interface FollowUpRadarViewProps {
   pendingFollowUps: PendingFollowUp[];
-  assessments?: Application[];
-  onAssessmentSubmission?: (application: Application) => void;
-  assessmentError?: string | null;
+  applications?: Application[];
   onOpenInterview?: (application: Application) => void;
   loading?: boolean;
   error?: string | null;
@@ -28,18 +26,14 @@ interface FollowUpRadarViewProps {
 
 export const FollowUpRadarView: React.FC<FollowUpRadarViewProps> = ({
   pendingFollowUps, loading, error, search, onSearch, onRefresh,
-  onOpenDraft, onDismiss, onNavigateToBoard, assessments = [], onAssessmentSubmission, assessmentError, onOpenInterview
+  onOpenDraft, onDismiss, onNavigateToBoard, applications = [], onOpenInterview
 }) => {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const pending = useRef(false);
   const rows = filterFollowUps(pendingFollowUps, search);
-  const assessmentDeadlines = assessments.filter(application =>
-    application.status === 'OA_TEST' && !application.assessmentSubmittedAt && application.stageDueDate &&
-    Number.isFinite(Date.parse(application.stageDueDate)))
-    .sort((first, second) => Date.parse(first.stageDueDate!) - Date.parse(second.stageDueDate!));
-  const interviewActions = assessments.flatMap(application => {
+  const interviewActions = applications.flatMap(application => {
     if (application.status !== 'INTERVIEW') return [];
     const date = application.interviewCompletedAt ? application.interviewFollowUpAt : application.stageDueDate;
     if (!date || !Number.isFinite(Date.parse(date))) return [];
@@ -68,24 +62,12 @@ export const FollowUpRadarView: React.FC<FollowUpRadarViewProps> = ({
       <div><span className="pipeline-eyebrow">KEEP THE CONVERSATION GOING</span><h1>Follow-ups</h1><p>Due reminders for applications without a detected reply. Prepare a draft, then send it yourself.</p></div>
       <button type="button" className="followups-button" onClick={onRefresh} disabled={loading || busyId !== null}><RefreshCw size={15} className={loading ? 'followups-refreshing' : undefined} />{loading ? 'Refreshing…' : 'Refresh'}</button>
     </header>
-    {assessmentError && <p className="pipeline-feedback" role="alert">{assessmentError}</p>}
-    {assessmentDeadlines.length > 0 && <section aria-label="Assessment deadlines">
-      <h2>Assessment deadlines</h2>
-      <ul className="followups-list">{assessmentDeadlines.map(application => {
-        const due = new Date(application.stageDueDate!);
-        return <li key={application.id} className="followups-row">
-          <div className="followups-identity"><CompanyLogo companyName={application.companyName} size={34} /><div><h3>{application.companyName}</h3><p>{application.roleTitle}</p></div></div>
-          <span className="followups-due"><Clock size={13} />{due.getTime() < Date.now() ? 'Overdue · ' : 'Due '}{due.toLocaleString()}</span>
-          {onAssessmentSubmission && <button type="button" className="followups-button" onClick={() => onAssessmentSubmission(application)}>Mark assessment submitted</button>}
-        </li>;
-      })}</ul>
-    </section>}
-    {interviewActions.length > 0 && <section aria-label="Interviews and check-ins">
+    {interviewActions.length > 0 && <section className="followups-section" aria-label="Interviews and check-ins">
       <h2>Interviews and check-ins</h2>
       <ul className="followups-list">{interviewActions.map(({ application, date, followUp }) => <li key={application.id} className="followups-row">
         <div className="followups-identity"><CompanyLogo companyName={application.companyName} size={34} /><div><h3>{application.companyName}</h3><p>{application.roleTitle}</p></div></div>
         <span className="followups-due"><Clock size={13} />{followUp ? 'Follow up ' + date.toLocaleDateString() : 'Interview ' + date.toLocaleString()}</span>
-        {onOpenInterview && <button type="button" className="followups-button" onClick={() => onOpenInterview(application)}>{followUp ? 'Manage check-in' : 'Open interview'}</button>}
+        {onOpenInterview && <div className="followups-actions"><button type="button" className="followups-button" onClick={() => onOpenInterview(application)}>{followUp ? 'Manage check-in' : 'Open interview'}</button></div>}
       </li>)}</ul>
     </section>}
     {notice && <div className="followups-notice" role="status"><CheckCircle size={17} /><span>{notice}</span><button type="button" aria-label="Dismiss confirmation" onClick={() => setNotice(null)}><X size={16} /></button></div>}

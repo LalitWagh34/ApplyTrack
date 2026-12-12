@@ -260,20 +260,18 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
             </div>
           </div>
 
-          {application.status === 'OA_TEST' && status === application.status && onAssessmentSubmission && <div className="pipeline-feedback">
-            {application.assessmentSubmittedAt && <span>Submitted {new Date(application.assessmentSubmittedAt).toLocaleString()} · Waiting for feedback</span>}
-            <button type="button" onClick={() => onAssessmentSubmission(application)} disabled={isSaving || isArchiving || deadlineEdited}>
-              {application.assessmentSubmittedAt ? 'Undo submission' : 'Mark assessment submitted'}
-            </button>
+          {application.status === 'OA_TEST' && status === application.status && onAssessmentSubmission && <div className="application-progress application-progress--details">
+            {application.assessmentSubmittedAt ? <span className="application-progress-status">Submitted {new Date(application.assessmentSubmittedAt).toLocaleString()} · Waiting for feedback</span>
+              : <button type="button" className="application-progress-action" onClick={() => onAssessmentSubmission(application)} disabled={isSaving || isArchiving || deadlineEdited}>Mark submitted</button>}
           </div>}
-          {application.status === 'INTERVIEW' && status === application.status && onInterviewProgress && <section className="pipeline-feedback" aria-label="Interview progress">
+          {application.status === 'INTERVIEW' && status === application.status && onInterviewProgress && <section className="application-progress application-progress--details" aria-label="Interview progress">
             {application.interviewCompletedAt && <p>Completed {new Date(application.interviewCompletedAt).toLocaleString()} · Waiting for feedback</p>}
             <label>Follow-up date (optional) <input type="date" value={interviewFollowUp}
               onChange={event => setInterviewFollowUpDraft(event.target.value)} /></label>
             {application.interviewCompletedAt ? <>
-              <button type="button" disabled={isSaving || isArchiving || interviewFollowUp === savedInterviewFollowUp} onClick={() => changeInterview('follow-up')}>Save follow-up date</button>
-              <button type="button" disabled={isSaving || isArchiving} onClick={() => changeInterview('undo')}>Undo completion</button>
-            </> : <button type="button" disabled={isSaving || isArchiving || deadlineEdited} onClick={() => changeInterview('complete')}>Mark interview completed</button>}
+              <button type="button" className="application-progress-action" disabled={isSaving || isArchiving || interviewFollowUp === savedInterviewFollowUp} onClick={() => changeInterview('follow-up')}>Save follow-up date</button>
+              <button type="button" className="application-progress-action" disabled={isSaving || isArchiving} onClick={() => changeInterview('undo')}>Undo completion</button>
+            </> : <button type="button" className="application-progress-action" disabled={isSaving || isArchiving || deadlineEdited} onClick={() => changeInterview('complete')}>Mark completed</button>}
           </section>}
           {assessmentError && <p role="alert">{assessmentError}</p>}
           {/* Notes Editor */}

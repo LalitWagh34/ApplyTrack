@@ -512,7 +512,7 @@ export function AppContent() {
     pendingStageChanges.current.add(id);
     setAssessmentError(null);
     try {
-      const assessmentSubmission = application.assessmentSubmittedAt ? 'undo' : 'submit';
+      const assessmentSubmission = 'submit';
       const updated = await applicationsApi.update(id, interviewProgress ? { interviewProgress } : { assessmentSubmission });
       if (!applicationsCache.isSameSession(session)) return;
       setApplications(current => current.map(item => item.id === id ? updated : item));
@@ -818,9 +818,7 @@ export function AppContent() {
             <FollowUpRadarView
               key={user?.id || 'signed-out'}
               pendingFollowUps={pendingFollowUps}
-              assessments={applications}
-              onAssessmentSubmission={handleAssessmentSubmission}
-              assessmentError={assessmentError}
+              applications={applications}
               onOpenInterview={setSelectedApp}
               loading={authExchanging || followupsLoading}
               error={followupsError}
