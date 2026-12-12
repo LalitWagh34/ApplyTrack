@@ -17,6 +17,8 @@ export class FollowUpsService {
         userId,
         isArchived: false,
         hasReply: false,
+        assessmentSubmittedAt: null,
+        interviewCompletedAt: null,
         nextFollowUpDate: { lte: now },
         status: {
           notIn: [ApplicationStatus.OFFER, ApplicationStatus.REJECTED]
@@ -222,7 +224,7 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
         if (previous.applicationId !== applicationId) throw new AiError('This confirmation belongs to another follow-up. Reopen the draft.', 409);
         return application;
       }
-      if (application.hasReply || application.status === ApplicationStatus.OFFER || application.status === ApplicationStatus.REJECTED) {
+      if (application.assessmentSubmittedAt || application.interviewCompletedAt || application.hasReply || application.status === ApplicationStatus.OFFER || application.status === ApplicationStatus.REJECTED) {
         throw new AiError('This application no longer needs a follow-up. Refresh your applications.', 409);
       }
       const newCount = expectedFollowUpCount + 1;
@@ -232,7 +234,7 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
       // Compare-and-set serializes concurrent confirmations without a new table or Redis lock.
       const changed = await transaction.application.updateMany({
         where: { id: applicationId, userId, isArchived: false, followUpCount: expectedFollowUpCount,
-          hasReply: false, status: { notIn: [ApplicationStatus.OFFER, ApplicationStatus.REJECTED] } },
+          assessmentSubmittedAt: null, interviewCompletedAt: null, hasReply: false, status: { notIn: [ApplicationStatus.OFFER, ApplicationStatus.REJECTED] } },
         data: { followUpCount: newCount, lastOutboundDate: sentDate, nextFollowUpDate }
       });
       if (changed.count !== 1) {

@@ -12,6 +12,7 @@ interface KanbanBoardProps {
   applications: Application[];
   onCardClick: (app: Application) => void;
   onStatusChange: (id: string, newStatus: ApplicationStatus) => void;
+  onAssessmentSubmission?: (application: Application) => void;
   onArchive?: (id: string) => void;
   sortBy?: PipelineSort;
   hasFilters?: boolean;
@@ -27,6 +28,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   applications,
   onCardClick,
   onStatusChange,
+  onAssessmentSubmission,
   onArchive,
   sortBy = 'newest',
   hasFilters = false,
@@ -163,6 +165,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               onDrop={handleDrop}
               onArchive={onArchive}
               onStatusChange={onStatusChange}
+              onAssessmentSubmission={onAssessmentSubmission}
               mobileHidden={mobileSelectedStage === 'ALL' ? colApps.length === 0 : mobileSelectedStage !== col.id}
             />
           );

@@ -149,7 +149,7 @@ export const applicationsApi = {
     return json.data;
   },
 
-  async update(id: string, data: Partial<Application>): Promise<Application> {
+  async update(id: string, data: Partial<Application> & { assessmentSubmission?: 'submit' | 'undo'; interviewProgress?: import('../types/application.types.js').InterviewProgress }): Promise<Application> {
     const session = applicationsCache.getSession();
     const res = await fetch(`${API_BASE}/${id}`, {
       method: 'PATCH',

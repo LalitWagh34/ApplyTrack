@@ -4,6 +4,7 @@
 
 export type ApplicationStatus = 'APPLIED' | 'OA_TEST' | 'INTERVIEW' | 'OFFER' | 'REJECTED' | 'GHOSTED';
 export type PriorityLevel = 'LOW' | 'MEDIUM' | 'HIGH';
+export type InterviewProgress = { action: 'complete' | 'undo' | 'follow-up'; followUpAt?: string | null };
 
 export interface TimelineEvent {
   id: string;
@@ -26,6 +27,9 @@ export interface Application {
   priority: PriorityLevel;
   appliedDate: string;
   stageDueDate?: string | null;
+  assessmentSubmittedAt?: string | null;
+  interviewCompletedAt?: string | null;
+  interviewFollowUpAt?: string | null;
   nextFollowUpDate?: string | null;
   followUpCount: number;
   hasReply: boolean;

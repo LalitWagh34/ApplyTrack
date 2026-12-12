@@ -72,6 +72,9 @@ model Application {
   priority         PriorityLevel     @default(MEDIUM)
   appliedDate      DateTime          @default(now())
   stageDueDate     DateTime?
+  assessmentSubmittedAt DateTime?
+  interviewCompletedAt  DateTime?
+  interviewFollowUpAt   DateTime?
   
   gmailThreadId    String?
   lastOutboundDate DateTime?

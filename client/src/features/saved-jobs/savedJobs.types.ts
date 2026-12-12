@@ -8,6 +8,7 @@ export interface SavedJobSummary {
   id: string; companyName: string; roleTitle: string; jobUrl: string | null; location: string | null;
   salaryRange: string | null; priority: PriorityLevel; deadline: string | null;
   applicationId: string | null; appliedAt: string | null; createdAt: string; updatedAt: string;
+  applicationUnavailable?: boolean;
   matches?: SavedJobMatch[];
 }
 export interface SavedJob extends SavedJobSummary { jobDescription: string | null; notes: string | null }
@@ -34,6 +35,7 @@ export function isSavedJobSummary(value: unknown): value is SavedJobSummary {
     && ['LOW', 'MEDIUM', 'HIGH'].includes(String(job.priority))
     && ['jobUrl', 'location', 'salaryRange', 'deadline', 'applicationId', 'appliedAt'].every(key => job[key] === null || typeof job[key] === 'string')
     && (job.jobUrl === null || safeSavedJobUrl(job.jobUrl) !== null)
+    && (job.applicationUnavailable === undefined || typeof job.applicationUnavailable === 'boolean')
     && [job.createdAt, job.updatedAt, job.deadline, job.appliedAt].every(date => date === null || typeof date === 'string' && Number.isFinite(Date.parse(date)))
     && (job.matches === undefined || Array.isArray(job.matches) && job.matches.every(isSavedJobMatch));
 }

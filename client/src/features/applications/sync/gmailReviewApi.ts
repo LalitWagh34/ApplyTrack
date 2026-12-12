@@ -5,7 +5,7 @@ export interface GmailReviewItem {
   id: string; subject: string; from: string; snippet: string; receivedAt: string | null; expiresAt: string;
   detectedStage: string | null; companyName: string; roleTitle: string; suggestedApplicationId: string | null; error: string | null;
   recovery?: boolean;
-  reason?: 'status' | 'possible_duplicate';
+  reason?: 'status' | 'possible_duplicate' | 'unknown_company';
 }
 export interface GmailReviewPage { items: GmailReviewItem[]; total: number; offset: number; hasMore: boolean }
 export const GMAIL_REVIEW_STAGES = ['APPLIED', 'OA_TEST', 'INTERVIEW', 'OFFER', 'REJECTED'] as const;

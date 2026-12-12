@@ -94,6 +94,17 @@ export class ApplicationsController {
     reply: FastifyReply
   ) {
     const userId = request.user.userId;
+    if (request.body.assessmentSubmission || request.body.interviewProgress) {
+      const assessment = request.body.assessmentSubmission;
+      const result = assessment
+        ? await applicationsService.updateAssessmentSubmission(userId, request.params.id, assessment)
+        : await applicationsService.updateInterviewProgress(userId, request.params.id, request.body.interviewProgress!);
+      if (result.kind === 'missing') return reply.status(404).send(errorResponse('Application not found'));
+      if (result.kind === 'wrong-stage') return reply.status(409).send(errorResponse('The application stage changed. Refresh to see its current stage.'));
+      if (result.kind === 'not-completed') return reply.status(409).send(errorResponse('Mark the interview completed before scheduling a check-in.'));
+      if (result.kind === 'invalid-date') return reply.status(400).send(errorResponse('Choose a valid follow-up date.'));
+      return reply.send(successResponse(result.application, assessment ? 'Assessment updated' : 'Interview updated'));
+    }
     const updated = await applicationsService.updateApplication(
       userId,
       request.params.id,

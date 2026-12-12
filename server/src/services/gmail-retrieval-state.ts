@@ -9,7 +9,7 @@ export const gmailRetrievalSchema = z.object({
   deferredIds: z.array(z.string()).max(500).optional(),
   unmatchedIds: z.array(z.string()).max(500).optional(),
   unmatchedSeenAt: z.record(z.string().datetime()).refine(value => Object.keys(value).length <= 500).optional(),
-  unmatchedReasons: z.record(z.enum(['status', 'possible_duplicate'])).refine(value => Object.keys(value).length <= 500).optional(),
+  unmatchedReasons: z.record(z.enum(['status', 'possible_duplicate', 'unknown_company'])).refine(value => Object.keys(value).length <= 500).optional(),
   reviewResolutions: z.array(z.object({ id: z.string(), at: z.string().datetime(), action: z.enum(['ignore', 'link', 'create']), applicationId: z.string().optional(), statusRecoveryChecked: z.boolean().optional(), needsStatusReview: z.boolean().optional() })).max(1000).optional(),
   unmatchedRetryKey: z.string().optional(),
   unmatchedRetryIds: z.array(z.string()).max(500).optional(),

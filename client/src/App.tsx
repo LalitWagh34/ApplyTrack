@@ -46,7 +46,7 @@ import { authApi, getCachedSessionUser } from './features/auth/api/authApi.js';
 import { applicationsCache } from './features/applications/cache/applicationsCache.js';
 import { subscribeToActivitySync } from './features/applications/sync/activityGmailSync.js';
 
-import { Application, ApplicationStatus } from './features/applications/types/application.types.js';
+import { Application, ApplicationStatus, type InterviewProgress } from './features/applications/types/application.types.js';
 import { PendingFollowUp } from './features/followups/types/followup.types.js';
 import { User, GmailConnectionResult } from './features/auth/types/auth.types.js';
 
@@ -79,6 +79,7 @@ export function AppContent() {
   const [mobileBoardStage, setMobileBoardStage] = useState<ApplicationStatus | 'ALL'>('ALL');
   const [boardError, setBoardError] = useState<string | null>(null);
   const pendingStageChanges = useRef(new Set<string>());
+  const [assessmentError, setAssessmentError] = useState<string | null>(null);
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
@@ -504,6 +505,27 @@ export function AppContent() {
     }
   };
 
+  const handleAssessmentSubmission = async (application: Application, interviewProgress?: InterviewProgress) => {
+    const session = applicationsCache.getSession();
+    const id = application.id;
+    if (!session || session.userId !== user?.id || pendingStageChanges.current.has(id)) return;
+    pendingStageChanges.current.add(id);
+    setAssessmentError(null);
+    try {
+      const assessmentSubmission = application.assessmentSubmittedAt ? 'undo' : 'submit';
+      const updated = await applicationsApi.update(id, interviewProgress ? { interviewProgress } : { assessmentSubmission });
+      if (!applicationsCache.isSameSession(session)) return;
+      setApplications(current => current.map(item => item.id === id ? updated : item));
+      setSelectedApp(current => current?.id === id ? updated : current);
+      if (updated.assessmentSubmittedAt || updated.interviewCompletedAt) setPendingFollowUps(current => current.filter(item => item.applicationId !== id));
+      void fetchData();
+    } catch (error) {
+      if (applicationsCache.isSameSession(session)) setAssessmentError(error instanceof Error ? error.message : 'Unable to update the application.');
+    } finally {
+      pendingStageChanges.current.delete(id);
+    }
+  };
+
   const handleOpenDraft = (appId: string, company: string, role: string) => {
     const reminder = pendingFollowUps.find(item => item.applicationId === appId);
     setDraftModalData({
@@ -737,10 +759,12 @@ export function AppContent() {
 
               {/* Kanban Multi-Column Board */}
               {boardError && <div className="pipeline-feedback" role="alert"><span>{boardError}</span><button type="button" onClick={() => setBoardError(null)} aria-label="Dismiss stage update error">Dismiss</button></div>}
+              {assessmentError && <div className="pipeline-feedback" role="alert"><span>{assessmentError}</span><button type="button" onClick={() => setAssessmentError(null)}>Dismiss</button></div>}
               {showWorkspaceLoading && applications.length === 0 ? <WorkspaceLoading /> : workspaceError && applications.length === 0 ? <WorkspaceLoadError onRetry={() => { void fetchData(); }} /> : <KanbanBoard
                 applications={filteredApplications}
                 onCardClick={(app) => setSelectedApp(app)}
                 onStatusChange={handleStatusChange}
+                onAssessmentSubmission={handleAssessmentSubmission}
                 onArchive={handleArchiveApplication}
                 sortBy={pipelineSort}
                 mobileStage={mobileBoardStage}
@@ -794,6 +818,10 @@ export function AppContent() {
             <FollowUpRadarView
               key={user?.id || 'signed-out'}
               pendingFollowUps={pendingFollowUps}
+              assessments={applications}
+              onAssessmentSubmission={handleAssessmentSubmission}
+              assessmentError={assessmentError}
+              onOpenInterview={setSelectedApp}
               loading={authExchanging || followupsLoading}
               error={followupsError}
               search={followupsSearch} onSearch={setFollowupsSearch}
@@ -831,7 +859,10 @@ export function AppContent() {
       <ApplicationModal
         application={selectedApp}
         isOpen={Boolean(selectedApp)}
-        onClose={() => setSelectedApp(null)}
+        onClose={() => { setSelectedApp(null); setAssessmentError(null); }}
+        onAssessmentSubmission={handleAssessmentSubmission}
+        onInterviewProgress={handleAssessmentSubmission}
+        assessmentError={assessmentError}
         onUpdateSuccess={() => {
           void fetchData();
         }}

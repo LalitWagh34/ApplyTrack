@@ -3,9 +3,10 @@ import type { SharedOpportunity } from './shareCapture.js';
 import type { PriorityLevel } from '../applications/types/application.types.js';
 
 export interface JobFormFields { companyName: string; roleTitle: string; jobUrl: string; location: string; salaryRange: string; deadline: string; priority: PriorityLevel; jobDescription: string; notes: string }
+export type JobFieldSuggestions = Partial<Pick<JobFormFields, 'companyName' | 'roleTitle' | 'location' | 'salaryRange' | 'deadline' | 'jobDescription'>>;
 export interface JobPreview {
   status: 'extracted' | 'partial' | 'unavailable'; source: 'structured-data' | 'page-title' | 'link'; message: string;
-  fields: Partial<Pick<JobFormFields, 'companyName' | 'roleTitle' | 'location' | 'salaryRange' | 'deadline' | 'jobDescription'>> & { jobUrl: string };
+  fields: JobFieldSuggestions & { jobUrl: string };
 }
 export function isJobPreview(value: unknown): value is JobPreview {
   if (!value || typeof value !== 'object') return false;
@@ -15,7 +16,7 @@ export function isJobPreview(value: unknown): value is JobPreview {
     && Object.entries({ companyName: 200, roleTitle: 300, location: 300, salaryRange: 200, deadline: 10, jobDescription: 20000 }).every(([key, limit]) => fields?.[key] === undefined || typeof fields[key] === 'string' && fields[key].length <= limit);
 }
 /** Apply suggestions only to untouched fields; notes and priority are never imported. */
-export function mergeJobPreview(current: JobFormFields, preview: JobPreview, dirty: ReadonlySet<keyof JobFormFields>): JobFormFields {
+export function mergeJobPreview(current: JobFormFields, preview: { fields: JobFieldSuggestions }, dirty: ReadonlySet<keyof JobFormFields>): JobFormFields {
   const result = { ...current };
   for (const key of ['companyName', 'roleTitle', 'location', 'salaryRange', 'deadline', 'jobDescription'] as const) {
     const value = preview.fields[key]; if (!dirty.has(key) && value) result[key] = value;

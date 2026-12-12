@@ -4,8 +4,9 @@ import { useDialogFocus } from '../../hooks/useDialogFocus.js';
 import { savedJobsApi, SavedJobsApiError } from './savedJobsApi.js';
 import { savedJobsCache } from './savedJobsCache.js';
 import type { SavedJob, SavedJobInput, SavedJobMatch } from './savedJobs.types.js';
-import { clearImportedJobFields, JobFormFields, mergeJobPreview } from './jobCapture.js';
+import { clearImportedJobFields, JobFormFields, JobFieldSuggestions, mergeJobPreview } from './jobCapture.js';
 import { safeSavedJobUrl } from './savedJobs.types.js';
+import { detectJobProvider, parsePastedJobText } from './jobTextCapture.js';
 
 type Fields = JobFormFields;
 export function SavedJobMatches({ matches, onOpen, disabled = false }: { matches: SavedJobMatch[]; onOpen: (match: SavedJobMatch) => void; disabled?: boolean }) {
@@ -24,39 +25,54 @@ export function SavedJobEditor({ job, initial, onClose, onSaved, onOpenMatch }: 
   const [matches, setMatches] = useState<SavedJobMatch[]>([]);
   const [importing, setImporting] = useState(false);
   const [importNotice, setImportNotice] = useState('');
+  const [showPastedText, setShowPastedText] = useState(false);
+  const [pastedText, setPastedText] = useState('');
   const dirty = useRef(new Set<keyof Fields>());
   const importedFields = useRef<Partial<Fields>>(job ? {} : { companyName: fields.companyName, roleTitle: fields.roleTitle, location: fields.location, salaryRange: fields.salaryRange, deadline: fields.deadline, jobDescription: fields.jobDescription });
   const importSequence = useRef(0);
   const controller = useRef<AbortController | null>(null);
+  const editorSession = useRef(savedJobsCache.capture());
   useEffect(() => () => { importSequence.current++; controller.current?.abort(); }, []);
   const request = useRef<{ signature: string; id: string } | null>(null);
   const dialog = useDialogFocus(true, onClose, !busy);
   const readonly = Boolean(job?.appliedAt);
+  const provider = detectJobProvider(fields.jobUrl);
+  const applySuggestions = (preview: { fields: JobFieldSuggestions; message: string }) => {
+    for (const key of ['companyName', 'roleTitle', 'location', 'salaryRange', 'deadline', 'jobDescription'] as const) {
+      if (!dirty.current.has(key) && preview.fields[key]) importedFields.current[key] = preview.fields[key];
+    }
+    setFields(current => mergeJobPreview(current, preview, dirty.current));
+    setImportNotice(preview.message);
+  };
+  const importPastedText = () => {
+    if (busy || readonly || !pastedText.trim() || !savedJobsCache.sameSession(editorSession.current)) return;
+    importSequence.current++; controller.current?.abort(); setImporting(false);
+    setMatches([]); setError('');
+    applySuggestions(parsePastedJobText(pastedText));
+  };
   const change = <Key extends keyof Fields>(key: Key, value: Fields[Key]) => {
     const previousImport = importedFields.current;
     dirty.current.add(key); setFields(previous => ({ ...(key === 'jobUrl' ? clearImportedJobFields(previous, previousImport, dirty.current) : previous), [key]: value })); setMatches([]); setError('');
     if (key === 'jobUrl') { importedFields.current = {}; importSequence.current++; controller.current?.abort(); setImporting(false); setImportNotice(''); }
   };
   const importLink = async () => {
-    if (importing || busy || !safeSavedJobUrl(fields.jobUrl)) return;
+    if (importing || busy || !safeSavedJobUrl(fields.jobUrl) || !savedJobsCache.sameSession(editorSession.current)) return;
     const snapshot = savedJobsCache.capture(); const sequence = ++importSequence.current;
     controller.current?.abort(); const abort = new AbortController(); controller.current = abort;
     setImporting(true); setImportNotice('Reading the public job page…');
     try {
       const preview = await savedJobsApi.preview(fields.jobUrl.trim(), abort.signal);
       if (sequence !== importSequence.current || !savedJobsCache.sameSession(snapshot)) return;
-      for (const key of ['companyName', 'roleTitle', 'location', 'salaryRange', 'deadline', 'jobDescription'] as const) {
-        if (!dirty.current.has(key) && preview.fields[key]) importedFields.current[key] = preview.fields[key];
-      }
-      setFields(current => mergeJobPreview(current, preview, dirty.current));
-      setImportNotice(preview.message);
+      applySuggestions(preview);
+      if (preview.status !== 'extracted') setShowPastedText(true);
     } catch (value) {
       if (sequence !== importSequence.current || !savedJobsCache.sameSession(snapshot) || abort.signal.aborted) return;
       setImportNotice(value instanceof Error ? value.message : 'Details could not be read. Keep the link and fill in the missing fields.');
+      setShowPastedText(true);
     } finally { if (sequence === importSequence.current && savedJobsCache.sameSession(snapshot)) setImporting(false); }
   };
   const save = async (allowDuplicate = false) => {
-    if (busy || readonly || importing) return;
+    if (busy || readonly || importing || !savedJobsCache.sameSession(editorSession.current)) return;
     const snapshot = savedJobsCache.capture();
     const input: SavedJobInput = { ...fields, companyName: fields.companyName.trim(), roleTitle: fields.roleTitle.trim(), deadline: fields.deadline || null, allowDuplicate };
     if (!input.companyName || !input.roleTitle) { setError('Company and role are required.'); return; }
@@ -82,9 +98,16 @@ export function SavedJobEditor({ job, initial, onClose, onSaved, onOpenMatch }: 
     <form onSubmit={event => { event.preventDefault(); void save(); }} aria-busy={busy}>
       {!job && <section className="saved-job-link-capture" aria-label="Save from a job link">
         <label>Paste a job link<input type="url" inputMode="url" autoCapitalize="none" autoComplete="off" maxLength={2048} value={fields.jobUrl} disabled={busy} placeholder="https://company.com/careers/job" onChange={event => change('jobUrl', event.target.value)} /></label>
+        {provider && <p className="saved-job-provider"><span>{provider.name} link</span>Review imported details before saving.</p>}
         <button type="button" disabled={busy || importing || !safeSavedJobUrl(fields.jobUrl)} onClick={() => { void importLink(); }}>{importing ? <Loader2 size={16} className="job-import-spinner" /> : <Link2 size={16} />}{importing ? 'Getting details…' : 'Get job details'}</button>
+        <button type="button" disabled={busy} className="saved-job-paste-toggle" aria-expanded={showPastedText} aria-controls="saved-job-pasted-details" onClick={() => setShowPastedText(previous => !previous)}>{showPastedText ? 'Hide pasted details' : 'Paste job details instead'}</button>
         <p className="saved-job-secondary">Read available details from the public page, then review and save. You can also fill in the fields yourself.</p>
         {importNotice && <p className="saved-job-notice" role="status" aria-live="polite">{importNotice}</p>}
+        {showPastedText && <div id="saved-job-pasted-details" className="saved-job-pasted-details">
+          <label htmlFor="saved-job-pasted-text">Paste the job posting text<textarea id="saved-job-pasted-text" rows={6} maxLength={20000} value={pastedText} disabled={busy} onChange={event => setPastedText(event.target.value)} placeholder={'Copy the title, company, location and description from the job page.\n\nJob title: Software Engineer\nCompany: Example\nLocation: Remote'} /></label>
+          <p className="saved-job-secondary">Suggestions are extracted on this device. Your pasted text can fill the description; fields you edit are kept. Review the form below before saving.</p>
+          <div className="saved-job-paste-actions"><span>{pastedText.length.toLocaleString()} / 20,000 characters</span><button type="button" disabled={busy || !pastedText.trim()} onClick={importPastedText}>Use pasted details</button></div>
+        </div>}
       </section>}
       {readonly && <p className="saved-job-notice">This job is already linked to an application. Its original details are kept here for reference.</p>}
       <fieldset disabled={busy || readonly}>

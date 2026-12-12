@@ -17,7 +17,7 @@ import { isGmailHistoryExpired, isUniqueConstraintViolation } from './gmail-cons
 import { withGmailDbSlot } from './gmail-db.service.js';
 import { wasGmailApplicationDismissed } from './gmail-dismissal.js';
 import { matchOpportunityApplications, jobPostingUrl } from './application-identity.js';
-export interface GmailMessageOutcome { created: boolean; updated: boolean; unmatchedStage?: boolean; linked?: boolean; stageChanged?: boolean; reviewReason?: 'possible_duplicate'; applicationId?: string }
+export interface GmailMessageOutcome { created: boolean; updated: boolean; unmatchedStage?: boolean; linked?: boolean; stageChanged?: boolean; reviewReason?: 'possible_duplicate' | 'unknown_company'; applicationId?: string }
 export interface GmailSyncChange { applicationId: string; companyName: string; roleTitle: string; status: ApplicationStatus; kind: 'created' | 'status' | 'linked' | 'reply' }
 export interface MailboxSyncResult { syncedCount: number; scannedCount: number; failedCount: number; partial: boolean; hasMore: boolean; needsReview: boolean; unmatchedCount: number; failures: GmailFailure[]; message: string; createdCount?: number; statusChangedCount?: number; linkedCount?: number; replyCount?: number; skippedCount?: number; changes?: GmailSyncChange[] }
 export class GmailRetrievalError extends Error { constructor(message: string, public readonly statusCode: number) { super(message); } }
@@ -332,16 +332,14 @@ export class GmailService {
   }
 
   private inferCompanyFromRecipient(to: string, subject: string): { companyName: string; companyDomain?: string } {
-    const emailMatch = to.match(/<([^>]+)>/) || [null, to];
-    const email = emailMatch[1] ? emailMatch[1].trim() : to.trim();
-    const domainMatch = email.split('@')[1];
+    const domainMatch = emailAddress(to).split('@')[1];
 
     if (!domainMatch) {
       return { companyName: 'Company' };
     }
 
     const domain = domainMatch.toLowerCase();
-    const commonWebmails = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'proton.me'];
+    const commonWebmails = ['gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com', 'me.com', 'proton.me', 'protonmail.com', 'aol.com'];
 
     if (!commonWebmails.includes(domain)) {
       // E.g., swiggy.in -> Swiggy, stripe.com -> Stripe
@@ -350,12 +348,9 @@ export class GmailService {
       return { companyName: capitalized, companyDomain: domain };
     }
 
-    // If sent to a personal gmail (e.g. recruiter@gmail.com), check subject line for company name: "Application for [Company]"
-    const subjectMatch = subject.match(/(?:at|for|to)\s+([A-Za-z0-9_-]+)/i);
-    if (subjectMatch && subjectMatch[1]) {
-      const brand = subjectMatch[1];
-      return { companyName: brand.charAt(0).toUpperCase() + brand.slice(1) };
-    }
+    // Require an explicit company phrase when the recipient's domain cannot identify it.
+    const company = subject.match(/^(?:(?:re|fwd?):\s*)*(?:job )?(?:application|applying)\s+(?:(?:for|as)\s+.{1,160}?\s+at|to)\s+([\p{L}\p{N}][\p{L}\p{N} .&'’-]{0,99})$/iu)?.[1]?.trim();
+    if (company && !/^(?:your|the|a|an)\b/i.test(company)) return { companyName: company };
 
     return { companyName: 'Company' };
   }
@@ -694,7 +689,8 @@ export class GmailService {
     if (!app) return { updated: false, stageChanged: false };
     const detected = this.classifyEmailStage(meta.subject, meta.snippet);
     const acknowledgement = applicationAcknowledgement(meta.subject, meta.snippet);
-    if (meta.bulk || !detected && !acknowledgement && (meta.automated || !recruitmentMessage(meta.subject, meta.snippet))) {
+    const sameThread = app.gmailThreadId === meta.threadId;
+    if (meta.bulk || !detected && !acknowledgement && (meta.automated || !emailAddress(meta.from) || !sameThread && !recruitmentMessage(meta.subject, meta.snippet))) {
       return { updated: false, stageChanged: false, handled: true };
     }
     return withGmailDbSlot(() => prisma.$transaction(async transaction => ({ ...await this.applyReviewedStatus(transaction, userId, app.id, meta), applicationId: app.id })));
@@ -730,8 +726,12 @@ export class GmailService {
       if (!fresh.gmailThreadId && meta.threadId) data.gmailThreadId = meta.threadId;
       if (advance && detected) {
         data.status = detected;
+        data.assessmentSubmittedAt = null;
+        data.interviewCompletedAt = null;
+        data.interviewFollowUpAt = null;
         data.stageDueDate = detected === 'OA_TEST' || detected === 'INTERVIEW' ? this.extractDueDateFromEmail(`${meta.subject} ${meta.snippet}`, meta.date) : null;
-      } else if (!terminal && (!detected || detected === fresh.status) && (fresh.status === 'OA_TEST' || fresh.status === 'INTERVIEW')) {
+      } else if (!terminal && (!detected || detected === fresh.status) &&
+        (fresh.status === 'INTERVIEW' && !fresh.interviewCompletedAt || fresh.status === 'OA_TEST' && !fresh.assessmentSubmittedAt)) {
         const due = this.extractDueDateFromEmail(`${meta.subject} ${meta.snippet}`, meta.date);
         if (due) data.stageDueDate = due;
       }
@@ -798,7 +798,13 @@ export class GmailService {
     const parsed = outbound
       ? { isApplication: this.evaluateJobApplicationSignals(meta.subject), ...this.inferCompanyFromRecipient(meta.to, meta.subject), roleTitle: meta.subject }
       : portal!;
-    if (!parsed.isApplication || !parsed.companyName || parsed.companyName.toLowerCase() === 'company') return { created: false, updated: false };
+    if (!parsed.isApplication || !parsed.companyName) return { created: false, updated: false };
+    if (parsed.companyName.toLowerCase() === 'company') {
+      if (outbound && /^(?:job application|application (?:for|to)|applying (?:for|as))\b/i.test(meta.subject.trim())) {
+        return { created: false, updated: false, unmatchedStage: true, reviewReason: 'unknown_company' };
+      }
+      return { created: false, updated: false };
+    }
     const senderDomain = emailAddress(outbound ? meta.to : meta.from).split('@')[1] || '';
     const platforms = /(?:^|\.)(?:gmail\.com|yahoo\.com|outlook\.com|hotmail\.com|greenhouse\.io|lever\.co|workday\.com|myworkdayjobs\.com|myworkday\.com|ashbyhq\.com|smartrecruiters\.com|naukri\.com|linkedin\.com|indeed\.com)$/i;
     const domain = senderDomain && !platforms.test(senderDomain) ? senderDomain : null;

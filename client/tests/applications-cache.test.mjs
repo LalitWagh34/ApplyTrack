@@ -30,6 +30,8 @@ const { applicationsApi } = await import(moduleUrl('../src/features/applications
 const aiSettingsUrl = moduleUrl('../src/features/ai/aiSettings.ts', [["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`]]);
 const savedTypesUrl = moduleUrl('../src/features/saved-jobs/savedJobs.types.ts');
 const jobCaptureUrl = moduleUrl('../src/features/saved-jobs/jobCapture.ts', [["from './savedJobs.types.js'", `from '${savedTypesUrl}'`]]);
+const jobTextCaptureUrl = moduleUrl('../src/features/saved-jobs/jobTextCapture.ts', [["from './savedJobs.types.js'", `from '${savedTypesUrl}'`]]);
+const { detectJobProvider, parsePastedJobText } = await import(jobTextCaptureUrl);
 const savedCacheUrl = moduleUrl('../src/features/saved-jobs/savedJobsCache.ts', [
   ["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`],
   ["from './savedJobs.types.js'", `from '${savedTypesUrl}'`]
@@ -144,6 +146,66 @@ test('imported suggestions preserve typed fields, notes, priority and the origin
   assert.equal(changedLink.notes, fields.notes); assert.equal(changedLink.priority, fields.priority);
 });
 
+test('provider detection recognizes exact job-site hosts without treating lookalikes as supported providers', () => {
+  const cases = [
+    ['https://nvidia.wd5.myworkdayjobs.com/en-US/Careers/job/1', 'workday'],
+    ['https://job-boards.greenhouse.io/example/jobs/1', 'greenhouse'],
+    ['https://jobs.lever.co/example/1', 'lever'], ['https://jobs.eu.lever.co/example/1', 'lever'],
+    ['https://www.linkedin.com/jobs/view/1', 'linkedin'], ['https://www.indeed.com/viewjob?jk=1', 'indeed']
+  ];
+  for (const [url, id] of cases) assert.equal(detectJobProvider(url)?.id, id);
+  for (const url of ['https://myworkdayjobs.com.attacker.example/job', 'https://fakegreenhouse.io/job',
+    'https://jobs.lever.co.attacker.example/job', 'https://linkedin.com.attacker.example/job',
+    'https://name:password@nvidia.wd5.myworkdayjobs.com/job', 'javascript:alert(1)', '', 'https://company.example/jobs/1']) {
+    assert.equal(detectJobProvider(url), null, url);
+  }
+});
+
+test('pasted labels extract bounded suggestions and retain the original text as the description', () => {
+  const raw = 'Job title: Software Engineer\nCompany: Example\nLocation: Remote / Pune\nSalary: INR 1200000–1800000 YEAR\nApplication deadline: 2027-01-31\n\nDescription\nBuild useful tools.\nNotes: Do not import this as private notes\nPriority: LOW';
+  const preview = parsePastedJobText(raw);
+  assert.deepEqual(preview.fields, { companyName: 'Example', roleTitle: 'Software Engineer', location: 'Remote / Pune',
+    salaryRange: 'INR 1200000–1800000 YEAR', deadline: '2027-01-31', jobDescription: raw });
+  assert.equal('notes' in preview.fields, false); assert.equal('priority' in preview.fields, false); assert.equal('jobUrl' in preview.fields, false);
+  assert.match(preview.message, /Review the form/);
+});
+
+test('a Workday-style copied heading works without guessing employer, salary or a deadline', () => {
+  const raw = 'Technical Program Management Intern - Summer 2027\nApply\nlocations\nUS, CA, Santa Clara\ntime type\nFull time\nposted on\nPosted Today\njob requisition id\nJR2026667\nJob description\nOur work at NVIDIA helps engineers build useful tools.';
+  const fields = parsePastedJobText(raw).fields;
+  assert.equal(fields.roleTitle, 'Technical Program Management Intern - Summer 2027');
+  assert.equal(fields.location, 'US, CA, Santa Clara');
+  assert.equal(fields.companyName, undefined); assert.equal(fields.salaryRange, undefined); assert.equal(fields.deadline, undefined);
+  assert.equal(fields.jobDescription, raw);
+  assert.equal(parsePastedJobText('Frontend Engineer at Acme\nDescription\nBuild apps.').fields.companyName, 'Acme');
+  assert.equal(parsePastedJobText('Acme is hiring Backend Developer\nDescription\nBuild services.').fields.roleTitle, 'Backend Developer');
+});
+
+test('uncertain body prose, neighboring labels, ambiguous dates and multiple jobs never invent missing details', () => {
+  assert.equal(parsePastedJobText('Responsibilities\nLead a team of engineers and designers.').fields.roleTitle, undefined);
+  assert.equal(parsePastedJobText('Looking for a software engineer to build useful tools').fields.roleTitle, undefined);
+  assert.equal(parsePastedJobText('Lead a team of designers').fields.roleTitle, undefined);
+  assert.equal(parsePastedJobText('Company\nAcme Management\nDescription\nOur team is growing.').fields.roleTitle, undefined);
+  assert.equal(parsePastedJobText('Job title:\nCompany: Acme\nDescription\nBuild apps.').fields.roleTitle, undefined);
+  for (const value of ['2027-02-30', '01/02/2027', 'Tomorrow']) assert.equal(parsePastedJobText('Deadline: ' + value).fields.deadline, undefined);
+  assert.equal(parsePastedJobText('Closing date: 2028-02-29').fields.deadline, '2028-02-29');
+  assert.equal(parsePastedJobText('Salary: Competitive\nDate posted: 2027-01-01').fields.salaryRange, undefined);
+  const several = parsePastedJobText('Job title: Engineer\nCompany: One\nJob title: Designer\nCompany: Two');
+  assert.deepEqual(Object.keys(several.fields), ['jobDescription']); assert.match(several.message, /several jobs/);
+  assert.deepEqual(parsePastedJobText('  ').fields, {});
+  assert.ok(parsePastedJobText('x'.repeat(25000)).fields.jobDescription.length <= 20000);
+});
+
+test('text suggestions share manual-edit protection and cannot replace an original job link or priority', async () => {
+  const { mergeJobPreview } = await import(jobCaptureUrl);
+  const current = { companyName: 'My company', roleTitle: '', jobUrl: 'https://example.com/original', location: '', salaryRange: '', deadline: '',
+    jobDescription: 'My edited description', notes: 'Private notes', priority: 'HIGH' };
+  const result = mergeJobPreview(current, parsePastedJobText('Job title: Developer\nCompany: Imported company\nLocation: Remote'), new Set(['companyName', 'jobDescription']));
+  assert.equal(result.companyName, current.companyName); assert.equal(result.jobDescription, current.jobDescription);
+  assert.equal(result.roleTitle, 'Developer'); assert.equal(result.location, 'Remote');
+  assert.equal(result.jobUrl, current.jobUrl); assert.equal(result.priority, 'HIGH'); assert.equal(result.notes, 'Private notes');
+});
+
 test('job preview sends JSON once, supports cancellation and leaves saved-job and application caches unchanged', async t => {
   browser(t); savedJobsCache.clearAll(); const snapshot = savedJobsCache.capture(); savedJobsCache.write(snapshot, [savedJob('one')]);
   const applicationSession = applicationsCache.getSession(); const controller = new AbortController();
@@ -192,9 +254,10 @@ test('browser connection failures have a useful message without exposing raw dia
     && /could not reach ApplyTrack/.test(error.message) && !/private transport detail|sign-in/.test(error.message));
 });
 
-test('the job editor shows the actual preview outcome, retains manual edits and recovers after a failed lookup', async t => {
-  browser(t); savedJobsCache.clearAll();
-  const fixture = { slots: [], cursor: 0, preview: async () => ({}) };
+async function jobEditorHarness(t, initial = {}) {
+  const storage = browser(t); savedJobsCache.clearAll();
+  const fixture = { slots: [], cursor: 0, creates: [], saved: 0, preview: async () => ({}),
+    create: async (input, id) => { fixture.creates.push({ input, id }); return { id: 'saved-fixture' }; } };
   const previous = Object.getOwnPropertyDescriptor(globalThis, '__jobEditorFixture');
   Object.defineProperty(globalThis, '__jobEditorFixture', { configurable: true, value: fixture });
   t.after(() => previous ? Object.defineProperty(globalThis, '__jobEditorFixture', previous) : Reflect.deleteProperty(globalThis, '__jobEditorFixture'));
@@ -208,14 +271,20 @@ test('the job editor shows the actual preview outcome, retains manual edits and 
     ["from 'react'", `from '${hooks}'`],
     ["from 'lucide-react'", `from '${import.meta.resolve('lucide-react')}'`],
     ["from '../../hooks/useDialogFocus.js'", `from '${asModule('export const useDialogFocus=()=>({current:null});')}'`],
-    ["from './savedJobsApi.js'", `from '${asModule('export class SavedJobsApiError extends Error{};export const savedJobsApi={preview:(...args)=>globalThis.__jobEditorFixture.preview(...args)};')}'`],
+    ["from './savedJobsApi.js'", `from '${asModule('export class SavedJobsApiError extends Error{};export const savedJobsApi={preview:(...args)=>globalThis.__jobEditorFixture.preview(...args),create:(...args)=>globalThis.__jobEditorFixture.create(...args)};')}'`],
     ["from './savedJobsCache.js'", `from '${savedCacheUrl}'`],
     ["from './jobCapture.js'", `from '${jobCaptureUrl}'`],
+    ["from './jobTextCapture.js'", `from '${jobTextCaptureUrl}'`],
     ["from './savedJobs.types.js'", `from '${savedTypesUrl}'`]
   ]));
   const elements = node => !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(elements) : [node, ...elements(node.props?.children)];
   const text = node => node == null || typeof node === 'boolean' ? '' : Array.isArray(node) ? node.map(text).join('') : typeof node === 'object' ? text(node.props?.children) : String(node);
-  const render = () => { fixture.cursor = 0; return SavedJobEditor({ job: null, initial: { companyName: 'Shared company', roleTitle: '', jobUrl: 'https://example.com/job', notes: 'Private notes', priority: 'HIGH' }, onClose() {}, onSaved() {}, onOpenMatch() {} }); };
+  const render = () => { fixture.cursor = 0; return SavedJobEditor({ job: null, initial: { companyName: 'Shared company', roleTitle: '', jobUrl: 'https://example.com/job', notes: 'Private notes', priority: 'HIGH', ...initial }, onClose() {}, onSaved() { fixture.saved++; }, onOpenMatch() {} }); };
+  return { fixture, storage, render, elements, text };
+}
+
+test('the job editor shows the actual preview outcome, retains manual edits and recovers after a failed lookup', async t => {
+  const { fixture, render, elements, text } = await jobEditorHarness(t);
   let tree = render();
   const company = elements(tree).find(node => node.type === 'input' && node.props.value === 'Shared company');
   company.props.onChange({ target: { value: 'My edited company' } });
@@ -236,6 +305,57 @@ test('the job editor shows the actual preview outcome, retains manual edits and 
   await Promise.resolve(); await Promise.resolve(); tree = render();
   assert.equal(elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.disabled, false);
   assert.equal(text(elements(tree).find(node => node.props?.role === 'status')), 'Getting job details took too long. Try again.');
+});
+
+test('a blocked link exposes local paste capture, fences a late lookup and saves only after review', async t => {
+  const url = 'https://nvidia.wd5.myworkdayjobs.com/en-US/Careers/job/Intern_123';
+  const { fixture, render, elements, text } = await jobEditorHarness(t, { jobUrl: url });
+  let lookups = 0;
+  fixture.preview = async () => { lookups++; return { status: 'unavailable', fields: { jobUrl: url }, message: 'The website is limiting requests.' }; };
+  let tree = render();
+  assert.ok(text(tree).includes('Workday link'));
+  elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.onClick();
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  assert.ok(elements(tree).some(node => node.props?.id === 'saved-job-pasted-text'));
+  elements(tree).find(node => node.type === 'input' && node.props.value === 'Shared company').props.onChange({ target: { value: 'My employer edit' } });
+  const gate = deferred(); let lookupSignal;
+  fixture.preview = (_url, signal) => { lookups++; lookupSignal = signal; return gate.promise; };
+  tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.onClick();
+  const raw = 'Job title: Program Management Intern\nCompany: Imported employer\nLocation: Santa Clara\nDescription\nHelp the team build useful tools.';
+  tree = render(); elements(tree).find(node => node.props?.id === 'saved-job-pasted-text').props.onChange({ target: { value: raw } });
+  tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Use pasted details').props.onClick();
+  tree = render(); assert.equal(lookupSignal.aborted, true); assert.equal(lookups, 2); assert.equal(fixture.creates.length, 0);
+  assert.ok(elements(tree).some(node => node.type === 'input' && node.props.value === 'My employer edit'));
+  assert.ok(elements(tree).some(node => node.type === 'input' && node.props.value === 'Program Management Intern'));
+  assert.ok(elements(tree).some(node => node.type === 'textarea' && node.props.value === raw));
+  gate.resolve({ status: 'extracted', message: 'Late server result', fields: { jobUrl: url, roleTitle: 'Wrong late role', companyName: 'Wrong late company' } });
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  assert.ok(!text(tree).includes('Late server result'));
+  assert.ok(!elements(tree).some(node => node.props?.value === 'Wrong late role'));
+  elements(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(fixture.creates.length, 1); assert.equal(fixture.saved, 1);
+  assert.equal(fixture.creates[0].input.jobUrl, url);
+  assert.equal(fixture.creates[0].input.companyName, 'My employer edit');
+  assert.equal(fixture.creates[0].input.jobDescription, raw);
+  assert.equal(fixture.creates[0].input.notes, 'Private notes'); assert.equal(fixture.creates[0].input.priority, 'HIGH');
+});
+
+test('paste capture works without a URL and cannot apply an old account draft after switching accounts', async t => {
+  const { fixture, storage, render, elements, text } = await jobEditorHarness(t, { companyName: '', jobUrl: '' });
+  fixture.preview = async () => { assert.fail('Local paste capture must not fetch a website'); };
+  let tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Paste job details instead').props.onClick();
+  tree = render(); elements(tree).find(node => node.props?.id === 'saved-job-pasted-text').props.onChange({ target: { value: 'Company: Acme\nJob title: Designer\nDescription\nCreate useful designs.' } });
+  tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Use pasted details').props.onClick();
+  tree = render(); assert.ok(elements(tree).some(node => node.type === 'input' && node.props.value === 'Designer'));
+  assert.ok(elements(tree).some(node => node.type === 'input' && node.props.value === 'Acme'));
+  assert.equal(fixture.creates.length, 0);
+  elements(tree).find(node => node.props?.id === 'saved-job-pasted-text').props.onChange({ target: { value: 'Company: Old private employer\nJob title: Engineer' } });
+  storage.setItem('applytrack_token', token('account-b'));
+  tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Use pasted details').props.onClick();
+  tree = render(); assert.ok(!elements(tree).some(node => node.props?.value === 'Old private employer'));
+  elements(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  await Promise.resolve(); assert.equal(fixture.creates.length, 0);
 });
 
 test('job preview rejects malformed responses and old-account results without modifying the new account', async t => {

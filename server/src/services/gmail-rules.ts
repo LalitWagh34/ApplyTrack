@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ApplicationStatus } from '@applytrack/database';
+import { roleIdentity } from './application-identity.js';
 
 export function gmailEventId(userId: string, messageId: string): string {
   const hash = createHash('sha256').update(`gmail-event:${userId}:${messageId}`).digest('hex');
@@ -65,10 +66,11 @@ export function explicitApplicationRole(subject: string, snippet: string): strin
 export function roleConflictsWithEmail(role: string, company: string, explicitRole: string | null): boolean {
   if (!explicitRole) return false;
   const clean = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const known = clean(role);
+  const known = roleIdentity(role, company);
   let named = clean(explicitRole).replace(/^(?:your|the|our)\s+/, '');
   const firm = clean(company);
   if (firm && named.startsWith(firm + ' ')) named = named.slice(firm.length + 1);
+  named = roleIdentity(named, company);
   if (named === firm || /^(?:your|the|our|job|internship|career|application)$/.test(named)) return false;
   if (!named || !known || ['role not specified', 'role via linkedin', 'application via cold email'].includes(known)) return false;
   return !(` ${known} `).includes(` ${named} `) && !(` ${named} `).includes(` ${known} `);

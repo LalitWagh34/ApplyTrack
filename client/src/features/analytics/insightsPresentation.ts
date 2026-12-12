@@ -40,7 +40,7 @@ export function getInsightsActions(applications: Application[], now = Date.now()
   const end = addDays(day(now), 7).getTime();
   const actions = applications.flatMap(application => { const next = nextApplicationAction(application, now); return next && Date.parse(next.date) < end ? [{ application, ...next }] : []; })
     .sort((a, b) => Date.parse(a.date) - Date.parse(b.date) || a.application.companyName.localeCompare(b.application.companyName) || a.application.id.localeCompare(b.application.id));
-  const dueFollowUps = applications.filter(application => application.status !== 'OFFER' && application.status !== 'REJECTED' && !application.hasReply && application.nextFollowUpDate && Date.parse(application.nextFollowUpDate) <= now).length;
+  const dueFollowUps = applications.filter(application => application.status !== 'OFFER' && application.status !== 'REJECTED' && !application.hasReply && !application.assessmentSubmittedAt && !application.interviewCompletedAt && application.nextFollowUpDate && Date.parse(application.nextFollowUpDate) <= now).length;
   return { actions: actions.slice(0, 3), total: actions.length, dueFollowUps };
 }
 

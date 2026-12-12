@@ -73,8 +73,12 @@ export const savedJobsService = {
     const rows = await prisma.savedJob.findMany({ where: { userId, isArchived: false }, select: summarySelect, orderBy: { createdAt: 'desc' } });
     const jobs = rows.map(summary);
     // Match locally in this request, once per application set. No Gmail calls or polling.
-    const applications = jobs.some(job => !job.appliedAt) ? await prisma.application.findMany({ where: { userId, isArchived: false }, select: { id: true, companyName: true, roleTitle: true, jobUrl: true, gmailThreadId: true, appliedDate: true } }) : [];
-    return jobs.map(job => ({ ...job, matches: job.appliedAt ? [] : matchApplications(applications, job) }));
+    const applications = jobs.length ? await prisma.application.findMany({ where: { userId, isArchived: false }, select: { id: true, companyName: true, roleTitle: true, jobUrl: true, gmailThreadId: true, appliedDate: true } }) : [];
+    const activeIds = new Set(applications.map(application => application.id));
+    return jobs.map(job => {
+      const applicationUnavailable = Boolean(job.appliedAt && (!job.applicationId || !activeIds.has(job.applicationId)));
+      return { ...job, applicationUnavailable, matches: !job.appliedAt || applicationUnavailable ? matchApplications(applications, job) : [] };
+    });
   },
   async get(userId: string, id: string) {
     const row = await prisma.savedJob.findFirst({ where: { id, userId, isArchived: false } });
@@ -126,9 +130,14 @@ export const savedJobsService = {
       const job = await transaction.savedJob.findFirst({ where: { id, userId, isArchived: false } });
       if (!job) throw new SavedJobError('Saved job not found.', 404);
       if (job.appliedAt) {
-        if (!job.applicationId) throw new SavedJobError('The linked application is no longer available.', 409);
-        if (applicationId && applicationId !== job.applicationId) throw new SavedJobError('This job is already linked to another application.', 409);
-        return { applicationId: job.applicationId, alreadyApplied: true };
+        const activeLink = job.applicationId && await transaction.application.findFirst({
+          where: { id: job.applicationId, userId, isArchived: false }, select: { id: true }
+        });
+        if (activeLink) {
+          if (applicationId && applicationId !== activeLink.id) throw new SavedJobError('This job is already linked to another application.', 409);
+          return { applicationId: activeLink.id, alreadyApplied: true };
+        }
+        if (!applicationId) throw new SavedJobError('The linked application is no longer available. Choose an existing application to relink.', 409);
       }
       if (applicationId) {
         const application = await transaction.application.findFirst({ where: { id: applicationId, userId, isArchived: false }, select: { id: true, appliedDate: true } });

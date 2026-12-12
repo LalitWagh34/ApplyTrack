@@ -16,6 +16,7 @@ interface KanbanColumnProps {
   onDrop: (e: React.DragEvent, targetStatus: ApplicationStatus) => void;
   onArchive?: (id: string) => void;
   onStatusChange?: (id: string, status: ApplicationStatus) => void;
+  onAssessmentSubmission?: (application: Application) => void;
   mobileHidden?: boolean;
 }
 
@@ -29,6 +30,7 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
   onDrop,
   onArchive,
   onStatusChange,
+  onAssessmentSubmission,
   mobileHidden = false
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
@@ -135,6 +137,7 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
             onDragStart={onDragStart}
             onArchive={onArchive ? (id) => onArchive(id) : undefined}
             onStatusChange={onStatusChange}
+            onAssessmentSubmission={onAssessmentSubmission}
           />
         ))}
 

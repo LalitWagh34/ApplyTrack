@@ -25,6 +25,8 @@ function createFollowUpCronWorker(): Worker {
         where: {
           isArchived: false,
           hasReply: false,
+          assessmentSubmittedAt: null,
+          interviewCompletedAt: null,
           nextFollowUpDate: { lte: now },
           status: {
             notIn: [ApplicationStatus.OFFER, ApplicationStatus.REJECTED, ApplicationStatus.GHOSTED]
@@ -47,6 +49,8 @@ function createFollowUpCronWorker(): Worker {
       const upcomingDeadlines = await prisma.application.findMany({
         where: {
           isArchived: false,
+          assessmentSubmittedAt: null,
+          interviewCompletedAt: null,
           stageDueDate: {
             gt: now,
             lte: in24Hours

@@ -15,6 +15,7 @@ interface KanbanCardProps {
   onDragStart: (e: React.DragEvent, id: string) => void;
   onArchive?: (id: string, e: React.MouseEvent) => void;
   onStatusChange?: (id: string, status: ApplicationStatus) => void;
+  onAssessmentSubmission?: (application: Application) => void;
 }
 
 export const KanbanCard: React.FC<KanbanCardProps> = ({
@@ -22,13 +23,16 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
   onClick,
   onDragStart,
   onArchive,
-  onStatusChange
+  onStatusChange,
+  onAssessmentSubmission
 }) => {
   const [isCalendarPickerOpen, setIsCalendarPickerOpen] = useState(false);
   const isOverdue =
     application.nextFollowUpDate &&
     new Date(application.nextFollowUpDate) <= new Date() &&
     !application.hasReply &&
+    !application.assessmentSubmittedAt &&
+    !application.interviewCompletedAt &&
     application.status !== 'OFFER' &&
     application.status !== 'REJECTED';
 
@@ -151,7 +155,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
 
       {/* Meta Pills (Domain, Due Date, Source, Location, Salary) */}
       <div className="pipeline-card-meta" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px' }}>
-        {application.stageDueDate && (
+        {application.stageDueDate && !application.assessmentSubmittedAt && !application.interviewCompletedAt && (
           <button
             className="pipeline-deadline"
             data-overdue={(application.status === 'OA_TEST' || application.status === 'INTERVIEW') && Date.parse(application.stageDueDate) < Date.now()}
@@ -183,6 +187,16 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
             <span style={{ fontSize: '0.62rem', opacity: 0.65, marginLeft: '2px' }}>📅+</span>
           </button>
         )}
+        {application.status === 'OA_TEST' && application.assessmentSubmittedAt && <span>Submitted · Waiting for feedback</span>}
+        {application.status === 'INTERVIEW' && application.interviewCompletedAt && <span>Completed · Waiting for feedback</span>}
+        {application.status === 'INTERVIEW' && <button type="button" className="pipeline-deadline"
+          onClick={event => { event.stopPropagation(); onClick(application); }}>
+          {application.interviewCompletedAt ? 'Manage interview' : 'Mark interview completed'}
+        </button>}
+        {application.status === 'OA_TEST' && onAssessmentSubmission && <button type="button" className="pipeline-deadline"
+          onClick={event => { event.stopPropagation(); onAssessmentSubmission(application); }}>
+          {application.assessmentSubmittedAt ? 'Undo submission' : 'Mark assessment submitted'}
+        </button>}
 
         {application.companyDomain && (
           <span
@@ -271,7 +285,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
       </div>
 
       {/* Calendar Picker Modal */}
-      {application.stageDueDate && (
+      {application.stageDueDate && !application.assessmentSubmittedAt && !application.interviewCompletedAt && (
         <CalendarPickerModal
           isOpen={isCalendarPickerOpen}
           onClose={() => setIsCalendarPickerOpen(false)}

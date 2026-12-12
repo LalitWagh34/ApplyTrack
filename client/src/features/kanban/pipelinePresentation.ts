@@ -21,7 +21,10 @@ export function sortPipelineApplications(applications: Application[], sort: Pipe
     const newest = timestamp(b.appliedDate, -Infinity) - timestamp(a.appliedDate, -Infinity);
     if (sort === 'company') return company || newest || a.id.localeCompare(b.id);
     if (sort === 'oldest') return timestamp(a.appliedDate, Infinity) - timestamp(b.appliedDate, Infinity) || company || a.id.localeCompare(b.id);
-    if (sort === 'deadline') return timestamp(a.stageDueDate, Infinity) - timestamp(b.stageDueDate, Infinity) || newest || company || a.id.localeCompare(b.id);
+    if (sort === 'deadline') {
+      const deadline = (application: Application) => application.interviewCompletedAt ? application.interviewFollowUpAt : application.assessmentSubmittedAt ? null : application.stageDueDate;
+      return timestamp(deadline(a), Infinity) - timestamp(deadline(b), Infinity) || newest || company || a.id.localeCompare(b.id);
+    }
     return newest || company || a.id.localeCompare(b.id);
   });
 }

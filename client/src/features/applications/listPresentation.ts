@@ -13,6 +13,11 @@ export function applicationAge(value: string, now = Date.now()): string {
 }
 export function nextApplicationAction(application: Application, now = Date.now()): { label: string; date: string; overdue: boolean } | null {
   if (application.status === 'OFFER' || application.status === 'REJECTED') return null;
+  if (application.status === 'OA_TEST' && application.assessmentSubmittedAt) return null;
+  if (application.status === 'INTERVIEW' && application.interviewCompletedAt) {
+    const date = application.interviewFollowUpAt;
+    return date && Number.isFinite(Date.parse(date)) ? { label: 'Interview follow-up', date, overdue: Date.parse(date) <= now } : null;
+  }
   const dates: Array<{ label: string; date: string }> = [];
   if (application.stageDueDate && ['OA_TEST', 'INTERVIEW'].includes(application.status)) dates.push({ label: application.status === 'INTERVIEW' ? 'Interview' : 'Assessment', date: application.stageDueDate });
   if (application.nextFollowUpDate && !application.hasReply) dates.push({ label: 'Follow-up', date: application.nextFollowUpDate });

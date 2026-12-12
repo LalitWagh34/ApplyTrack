@@ -68,6 +68,26 @@ function setup(t, response) {
   return t.mock.method(globalThis, 'fetch', response);
 }
 
+test('Radar shows an assessment deadline until it is submitted and restores it after undo', () => {
+  const assessment = { id: 'assessment', companyName: 'Assessment Company', roleTitle: 'Engineer', status: 'OA_TEST', stageDueDate: '2026-01-01T16:00:00Z' };
+  const view = application => render({ assessments: [application], onAssessmentSubmission() {} });
+  assert.match(view(assessment), /Overdue/);
+  assert.match(view(assessment), /Mark assessment submitted/);
+  assert.doesNotMatch(view({ ...assessment, assessmentSubmittedAt: '2026-01-02T12:00:00Z' }), /Assessment Company/);
+  assert.match(view({ ...assessment, assessmentSubmittedAt: null }), /Mark assessment submitted/);
+});
+
+test('Radar replaces a completed interview appointment with its optional check-in', () => {
+  const interview = { id: 'interview', companyName: 'Acme', roleTitle: 'Engineer', status: 'INTERVIEW', stageDueDate: '2026-12-10T16:00:00Z' };
+  const view = application => render({ assessments: [application], onOpenInterview() {} });
+  assert.match(view(interview), /Open interview/);
+  const completed = { ...interview, interviewCompletedAt: '2026-12-10T17:00:00Z' };
+  assert.doesNotMatch(view(completed), /Open interview|Manage check-in/);
+  const scheduled = view({ ...completed, interviewFollowUpAt: '2026-12-17T00:00:00Z' });
+  assert.match(scheduled, /Manage check-in/);
+  assert.doesNotMatch(scheduled, /Open interview/);
+});
+
 test('pending API rejects failures and malformed payloads instead of returning an empty list', async t => {
   const fetch = setup(t, async () => new Response('{"error":"unavailable"}', { status: 503 }));
   await assert.rejects(followupsApi.getPending(), /Unable to load/);

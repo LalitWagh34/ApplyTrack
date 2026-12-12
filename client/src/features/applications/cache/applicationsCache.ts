@@ -27,7 +27,7 @@ function isApplication(value: unknown): value is Application {
     || typeof value.followUpCount !== 'number' || !Number.isFinite(value.followUpCount)
     || typeof value.hasReply !== 'boolean') return false;
 
-  for (const field of ['companyDomain', 'location', 'salaryRange', 'jobUrl', 'source', 'stageDueDate', 'nextFollowUpDate', 'notes']) {
+  for (const field of ['companyDomain', 'location', 'salaryRange', 'jobUrl', 'source', 'stageDueDate', 'assessmentSubmittedAt', 'interviewCompletedAt', 'interviewFollowUpAt', 'nextFollowUpDate', 'notes']) {
     if (value[field] !== undefined && value[field] !== null && typeof value[field] !== 'string') return false;
   }
   if (value.timeline !== undefined && (!Array.isArray(value.timeline) || !value.timeline.every(event =>

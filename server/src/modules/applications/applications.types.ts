@@ -26,7 +26,14 @@ export interface CreateApplicationDTO {
   source?: string;
 }
 
+export type InterviewProgress = {
+  action: 'complete' | 'undo' | 'follow-up';
+  followUpAt?: string | null;
+};
+
 export interface UpdateApplicationDTO {
+  assessmentSubmission?: 'submit' | 'undo';
+  interviewProgress?: InterviewProgress;
   companyName?: string;
   companyDomain?: string;
   roleTitle?: string;

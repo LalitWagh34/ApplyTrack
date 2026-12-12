@@ -21,6 +21,7 @@ function EmailReview({ item, applications, disabled, onAction }: { item: GmailRe
     {item.snippet && <p className="gmail-review-snippet">{item.snippet}</p>}
     {item.recovery && <p className="gmail-review-notice">This earlier review left the application as Applied. Confirm the email’s status for the existing card below.</p>}
     {item.reason === 'possible_duplicate' && <p className="gmail-review-notice">This confirmation may belong to an application already on your board. Link it to keep one card, or confirm that it represents a separate application.</p>}
+    {item.reason === 'unknown_company' && <p className="gmail-review-notice">Gmail did not identify the company. Link an existing application or enter the company before creating a card.</p>}
     {item.error && <p role="alert" className="gmail-review-error">{item.error}</p>}
     <fieldset disabled={disabled || Boolean(item.error)} className="gmail-review-fields">
       <legend className="pipeline-sr-only">Resolve {item.subject}</legend>

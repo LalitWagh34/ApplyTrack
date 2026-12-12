@@ -211,4 +211,23 @@ test('fresh locked stages resist older messages, acknowledgements retain reminde
   await service.processInboundStageProgression('a', 'me@example.test', { ...message, messageId: 'older-rejection', subject: 'Application unsuccessful', date: new Date('2026-01-24') }, cached);
   assert.equal(app.status, 'OA_TEST');
   assert.deepEqual(await service.processGmailMessage({ id: 'a', email: 'me@example.test', preferences: {} }, message, cached, new Set(['thread'])), { created: false, updated: false });
+  const shortReply = { ...message, messageId: 'short-reply', subject: 'Re: Hello', snippet: 'Thanks, Tuesday works.', automated: false, date: new Date('2026-01-26') };
+  app.hasReply = false;
+  app.nextFollowUpDate = new Date('2026-02-01');
+  assert.equal((await service.processInboundStageProgression('a', 'me@example.test', { ...shortReply, threadId: 'different' }, cached)).updated, false);
+  assert.equal((await service.processInboundStageProgression('a', 'me@example.test', { ...shortReply, automated: true }, cached)).updated, false);
+  assert.equal(app.hasReply, false);
+  assert.equal((await service.processInboundStageProgression('a', 'me@example.test', shortReply, cached)).updated, true);
+  assert.equal(app.status, 'OA_TEST');
+  assert.equal(app.hasReply, true);
+  assert.equal(app.nextFollowUpDate, null);
+  assert.equal((await service.processInboundStageProgression('a', 'me@example.test', shortReply, cached)).updated, false);
+  assert.equal((await service.findMatchingApplication('a', { ...shortReply, subject: 'Re: Application for SDE at Acme' }, cached))?.id, app.id);
+  assert.equal((await service.findMatchingApplication('a', { ...shortReply, subject: 'Re: Application for SWE at Acme' }, cached))?.id, app.id);
+  assert.equal(await service.findMatchingApplication('a', { ...shortReply, subject: 'Re: Application for Product Designer at Acme' }, cached), null);
+  const outbound = { ...message, labels: ['SENT'], from: 'me@example.test', to: 'Recruiter <recruiter@gmail.com>', subject: 'Application for Software Engineer' };
+  assert.deepEqual(await service.processGmailMessage({ id: 'a', email: outbound.from, preferences: {} }, outbound, cached, new Set()), {
+    created: false, updated: false, unmatchedStage: true, reviewReason: 'unknown_company'
+  });
+  assert.equal(service['inferCompanyFromRecipient'](outbound.to, 'Application for Software Engineer at Acme Labs').companyName, 'Acme Labs');
 });

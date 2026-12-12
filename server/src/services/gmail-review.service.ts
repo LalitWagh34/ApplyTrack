@@ -32,7 +32,7 @@ export interface GmailReviewItem {
   detectedStage: string | null; companyName: string; roleTitle: string;
   suggestedApplicationId: string | null; error: string | null;
   recovery?: boolean;
-  reason?: 'status' | 'possible_duplicate';
+  reason?: 'status' | 'possible_duplicate' | 'unknown_company';
 }
 export class GmailReviewError extends Error { constructor(message: string, public readonly statusCode = 400) { super(message); } }
 
@@ -83,8 +83,8 @@ export class GmailReviewService {
       const suggested = recovering ? prepared.find(app => app.id === recovering.applicationId) || null : possible.length === 1 ? prepared.find(app => app.id === possible[0].id) || null : meta ? await gmailService.findMatchingApplication(userId, meta, prepared) : null;
       items.push({ id, subject: meta?.subject.slice(0, 500) || 'Email unavailable', from: meta?.from.slice(0, 300) || '', snippet: meta?.snippet.slice(0, 1000) || '',
         receivedAt: meta?.date.toISOString() || null, expiresAt: new Date(Date.parse(state.unmatchedSeenAt![id]) + GMAIL_REVIEW_RETENTION_MS).toISOString(),
-        detectedStage: meta ? gmailService.classifyEmailStage(meta.subject, meta.snippet) || (reason === 'possible_duplicate' ? 'APPLIED' : null) : null,
-        companyName: recovering && suggested ? suggested.decryptedCompanyName : parsed?.companyName || suggested?.decryptedCompanyName || '',
+        detectedStage: meta ? reason === 'unknown_company' ? 'APPLIED' : gmailService.classifyEmailStage(meta.subject, meta.snippet) || (reason === 'possible_duplicate' ? 'APPLIED' : null) : null,
+        companyName: reason === 'unknown_company' ? '' : recovering && suggested ? suggested.decryptedCompanyName : parsed?.companyName || suggested?.decryptedCompanyName || '',
         roleTitle: recovering && suggested ? cryptoService.safeDecrypt(suggested.roleTitle) || suggested.roleTitle : parsed?.roleTitle || (suggested ? cryptoService.safeDecrypt(suggested.roleTitle) || suggested.roleTitle : ''), suggestedApplicationId: suggested?.id || null, recovery: Boolean(recovering), reason, error });
     }
     const total = noise.length ? await this.discardNoise(userId, noise) : state.unmatchedIds?.length || 0;

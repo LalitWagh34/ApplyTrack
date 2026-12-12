@@ -24,6 +24,13 @@ test('next action uses actual follow-up and stage dates rather than application 
   assert.equal(nextApplicationAction(interview, now).label, 'Follow-up');
   assert.equal(nextApplicationAction({ ...interview, hasReply: true }, now).label, 'Interview');
   assert.equal(nextApplicationAction(app('invalid', { nextFollowUpDate: 'invalid', stageDueDate: 'invalid' }), now), null);
+  const assessment = app('oa', { status: 'OA_TEST', stageDueDate: '2026-11-25T16:00:00Z', nextFollowUpDate: '2026-11-28' });
+  assert.equal(nextApplicationAction(assessment, now).label, 'Assessment');
+  assert.equal(nextApplicationAction({ ...assessment, assessmentSubmittedAt: '2026-11-26' }, now), null);
+  assert.equal(nextApplicationAction({ ...assessment, assessmentSubmittedAt: null }, now).label, 'Assessment');
+  const completed = { ...interview, interviewCompletedAt: '2026-11-28T16:00:00Z', hasReply: true };
+  assert.equal(nextApplicationAction(completed, now), null);
+  assert.equal(nextApplicationAction({ ...completed, interviewFollowUpAt: '2026-12-05' }, now).label, 'Interview follow-up');
 });
 test('list filters combine search, status and priority and sort upcoming actions without mutating source data', () => {
   const rows = [app('Zulu', { location: 'Pune', priority: 'HIGH', status: 'INTERVIEW', stageDueDate: '2026-12-03' }),

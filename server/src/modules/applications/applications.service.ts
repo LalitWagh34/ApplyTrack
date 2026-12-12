@@ -8,7 +8,8 @@ import { nextFollowUpDate } from '../../services/followup-cadence.js';
 import {
   CreateApplicationDTO,
   UpdateApplicationDTO,
-  ApplicationFilterQuery
+  ApplicationFilterQuery,
+  InterviewProgress
 } from './applications.types.js';
 
 export class ApplicationsService {
@@ -174,6 +175,7 @@ export class ApplicationsService {
       data: {
         status: targetStatus,
         nextFollowUpDate,
+        ...(targetStatus !== existing.status && { stageDueDate: null, assessmentSubmittedAt: null, interviewCompletedAt: null, interviewFollowUpAt: null }),
         timeline: {
           create: {
             eventType: 'STATUS_CHANGED',
@@ -218,11 +220,17 @@ export class ApplicationsService {
     if (data.jobUrl !== undefined) updateData.jobUrl = data.jobUrl ? cryptoService.encrypt(data.jobUrl) : null;
     if (data.status) updateData.status = data.status as ApplicationStatus;
     if (data.status && data.status !== existing.status) {
+      updateData.assessmentSubmittedAt = null;
+      updateData.interviewCompletedAt = null;
+      updateData.interviewFollowUpAt = null;
+      updateData.stageDueDate = null;
       updateData.timeline = { create: { eventType: 'STATUS_CHANGED', description: `Moved stage from ${existing.status} to ${data.status}`, metadata: { previousStatus: existing.status, newStatus: data.status, source: 'manual' } } };
       if (data.status === 'OFFER' || data.status === 'REJECTED') updateData.nextFollowUpDate = null;
     }
     if (data.priority) updateData.priority = data.priority as PriorityLevel;
-    if (data.stageDueDate !== undefined) updateData.stageDueDate = data.stageDueDate ? new Date(data.stageDueDate) : null;
+    if (data.stageDueDate !== undefined && (!(existing.assessmentSubmittedAt || existing.interviewCompletedAt) || data.status && data.status !== existing.status)) {
+      updateData.stageDueDate = data.stageDueDate ? new Date(data.stageDueDate) : null;
+    }
     if (data.notes !== undefined) updateData.notes = data.notes ? cryptoService.encrypt(data.notes) : null;
 
     const updated = await prisma.application.update({
@@ -231,6 +239,74 @@ export class ApplicationsService {
     });
 
     return this.decryptApplication(updated);
+  }
+
+  public async updateAssessmentSubmission(userId: string, applicationId: string, action: 'submit' | 'undo') {
+    return this.updateMilestone(userId, applicationId, { kind: 'assessment', action });
+  }
+
+  public async updateInterviewProgress(userId: string, applicationId: string, progress: InterviewProgress) {
+    return this.updateMilestone(userId, applicationId, { kind: 'interview', ...progress });
+  }
+
+  private async updateMilestone(userId: string, applicationId: string, change: { kind: 'assessment'; action: 'submit' | 'undo' } | { kind: 'interview' } & InterviewProgress) {
+    return prisma.$transaction(async transaction => {
+      const locked = await transaction.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Application"
+        WHERE "id" = ${applicationId} AND "userId" = ${userId} AND "isArchived" = false
+        FOR UPDATE`;
+      if (!locked.length) return { kind: 'missing' as const };
+
+      const include = { timeline: { take: 5, orderBy: { createdAt: 'desc' as const } } };
+      const application = await transaction.application.findUnique({ where: { id: applicationId }, include });
+      if (!application) return { kind: 'missing' as const };
+      const assessment = change.kind === 'assessment';
+      if (application.status !== (assessment ? ApplicationStatus.OA_TEST : ApplicationStatus.INTERVIEW)) return { kind: 'wrong-stage' as const };
+      const completedAt = assessment ? application.assessmentSubmittedAt : application.interviewCompletedAt;
+      const unchanged = () => ({ kind: 'updated' as const, application: this.decryptApplication(application) });
+      const data: Prisma.ApplicationUpdateInput = {};
+      let eventType: string;
+      let description: string;
+      if (change.kind === 'assessment') {
+        const submitting = change.action === 'submit';
+        if (submitting === Boolean(completedAt)) return unchanged();
+        data.assessmentSubmittedAt = submitting ? new Date() : null;
+        eventType = submitting ? 'ASSESSMENT_SUBMITTED' : 'ASSESSMENT_REOPENED';
+        description = submitting ? 'Assessment marked as submitted' : 'Assessment submission undone';
+      } else {
+        const followUpAt = change.followUpAt ? new Date(change.followUpAt) : null;
+        if (followUpAt && !Number.isFinite(followUpAt.getTime())) return { kind: 'invalid-date' as const };
+        if (change.action === 'follow-up' && !completedAt) return { kind: 'not-completed' as const };
+        if (change.action === 'complete' && completedAt || change.action === 'undo' && !completedAt) return unchanged();
+        if (change.action === 'follow-up' && (application.interviewFollowUpAt?.getTime() ?? null) === (followUpAt?.getTime() ?? null)) return unchanged();
+        if (change.action === 'complete') data.interviewCompletedAt = new Date();
+        if (change.action === 'undo') data.interviewCompletedAt = null;
+        data.interviewFollowUpAt = change.action === 'undo' ? null : followUpAt;
+        eventType = change.action === 'complete' ? 'INTERVIEW_COMPLETED' : change.action === 'undo' ? 'INTERVIEW_REOPENED' : 'INTERVIEW_FOLLOW_UP_UPDATED';
+        description = change.action === 'complete' ? 'Interview marked as completed' : change.action === 'undo' ? 'Interview completion undone'
+          : followUpAt ? 'Interview follow-up scheduled' : 'Interview follow-up cleared';
+      }
+
+      const updated = await transaction.application.update({
+        where: { id: applicationId },
+        data: {
+          ...data,
+          timeline: {
+            create: {
+              eventType,
+              description,
+              metadata: {
+                source: 'manual',
+                originalDeadline: application.stageDueDate?.toISOString() ?? null,
+                ...(change.kind === 'interview' && { followUpAt: data.interviewFollowUpAt instanceof Date ? data.interviewFollowUpAt.toISOString() : null })
+              }
+            }
+          }
+        },
+        include
+      });
+      return { kind: 'updated' as const, application: this.decryptApplication(updated) };
+    });
   }
 
   /**

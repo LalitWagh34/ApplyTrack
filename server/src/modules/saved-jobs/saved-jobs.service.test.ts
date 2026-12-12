@@ -114,5 +114,15 @@ test('wishlist writes encrypt data, scope ownership, detect duplicates and atomi
   const separatelyApplied = await service.apply('owner', separate.id, '2026-12-01', true);
   assert.notEqual(separatelyApplied.applicationId, 'cold-mail');
   assert.equal(applications.size, beforeOldMatch + 1, 'a user can still explicitly create a separate application');
+  applications.get('cold-mail')!.isArchived = true;
+  const unavailable = (await service.list('owner')).find(row => row.id === normalized.id)!;
+  assert.equal(unavailable.applicationUnavailable, true);
+  assert.ok(unavailable.matches.some(match => match.id === separatelyApplied.applicationId));
+  await assert.rejects(service.apply('owner', normalized.id, '2026-12-02'), /relink/);
+  await assert.rejects(service.apply('owner', normalized.id, '', false, 'other-owner-mail'), /not found/);
+  await service.apply('owner', normalized.id, '', false, separatelyApplied.applicationId);
+  assert.equal((await service.list('owner')).find(row => row.id === normalized.id)?.applicationUnavailable, false);
+  assert.equal(jobs.get(normalized.id)?.appliedAt?.toISOString().slice(0, 10), '2026-12-01');
+  assert.equal(applications.size, beforeOldMatch + 1);
   await assert.rejects(service.create('deleted', { ...input, createRequestId: 'blocked' }), /unavailable/);
 });

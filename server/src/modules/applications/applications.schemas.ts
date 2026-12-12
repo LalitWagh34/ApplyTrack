@@ -62,6 +62,15 @@ export const updateApplicationSchema = {
       status: { type: 'string', enum: ['APPLIED', 'OA_TEST', 'INTERVIEW', 'OFFER', 'REJECTED', 'GHOSTED'] },
       priority: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH'] },
       stageDueDate: { type: ['string', 'null'] },
+      assessmentSubmission: { type: 'string', enum: ['submit', 'undo'] },
+      interviewProgress: {
+        type: 'object',
+        required: ['action'],
+        properties: {
+          action: { type: 'string', enum: ['complete', 'undo', 'follow-up'] },
+          followUpAt: { type: ['string', 'null'], format: 'date-time' }
+        }
+      },
       notes: { type: 'string' }
     }
   }

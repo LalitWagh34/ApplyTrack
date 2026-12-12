@@ -344,6 +344,13 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1
 .saved-jobs-capture-hint { margin-top: 12px; color: var(--text-secondary); font-size: .74rem; line-height: 1.6; }
 .saved-job-link-capture { padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid var(--border-color); }
 .saved-job-link-capture > button { margin-bottom: 10px; }
+.saved-job-paste-toggle { margin-left: 8px; }
+.saved-job-provider { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; color: var(--text-muted); font-size: .72rem; }
+.saved-job-provider > span { padding: 3px 8px; border: 1px solid var(--accent-border); border-radius: 6px; background: var(--accent-subtle); color: var(--accent); font-weight: 600; }
+.saved-job-pasted-details { margin-top: 14px; padding: 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-subtle); }
+.saved-job-paste-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.saved-job-paste-actions > span { color: var(--text-muted); font-size: .7rem; }
+@media (max-width: 480px) { .saved-job-paste-toggle { margin-left: 0; } }
 .job-import-spinner { animation: job-import-spin 1s linear infinite; }
 @keyframes job-import-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .job-import-spinner { animation: none; } }

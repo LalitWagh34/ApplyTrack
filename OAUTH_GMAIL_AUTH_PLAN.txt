@@ -626,3 +626,39 @@ Publishing and limits:
   User requested committing and pushing these fixes. The NVIDIA link may still require manual
   entry while the website limits backend requests. Deployment of these changes
   and a later live check are required before certifying production behavior.
+
+15. SAVED JOB PASTED-TEXT FALLBACK: 2026-12-12
+
+Approved scope:
+  Add provider detection and a local pasted-job-text fallback after the earlier
+  Workday lookup continued to encounter website restrictions. Provider API
+  adapters and a browser extension remain future options.
+
+Implementation:
+  - New-job forms identify Workday, Greenhouse, Lever, LinkedIn and Indeed links
+    by hostname. Identification does not imply an available provider API.
+  - Paste job details instead is available directly and opens automatically
+    after an unsuccessful lookup. It also works without a URL.
+  - Use pasted details extracts suggestions in the browser from up to 20,000
+    characters. Explicit labels and recognizable job headings supply fields;
+    uncertain details stay blank. Only valid ISO calendar deadlines are used.
+    Multiple explicit job identities leave the text as the description for
+    manual review. No AI, extra website request or automatic save is involved.
+  - Shared merging preserves edited fields, notes, priority and the original
+    link. Applying pasted text cancels pending lookup results. Account changes
+    prevent an old draft from applying suggestions or saving in a new account.
+  - Users review the normal form and explicitly choose Save job to persist it.
+  - No backend, Redis, database, dependency or environment-variable changes.
+
+Verification:
+  51 client cache/editor tests passed. Production frontend build, including
+  TypeScript, passed. Local mocked browser previews passed at 1440, 390 and
+  320 pixels in light and dark themes, covering failed lookup, pasted review,
+  preserved edits and explicit saving. External browser requests were blocked.
+  Evidence: .cache/ui-review/saved-job-text-preview-report.json and 18 PNGs.
+
+Limits and publishing:
+  Automatic Workday access remains subject to website restrictions. This adds
+  a user-controlled capture route rather than resolving server-side blocking.
+  English labels and recognized headings are supported; users review all fields.
+  Implemented and verified locally; this batch has not been pushed.

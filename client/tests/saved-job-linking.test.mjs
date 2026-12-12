@@ -53,7 +53,7 @@ async function setup(t, options = {}) {
   const { ApplySavedJob } = await import(dataModule(ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React }
   }).outputText));
-  const props = { job, onClose: () => {}, onApplied: () => { h.applied++; }, onOpenMatch: () => {} };
+  const props = { job: options.selectedJob ?? job, onClose: () => {}, onApplied: () => { h.applied++; }, onOpenMatch: () => {} };
   const render = () => { h.index = 0; h.effectIndex = 0; return ApplySavedJob(props); };
   const settle = async () => {
     for (const effect of h.pendingEffects.splice(0)) effect.cleanup = effect.run();
@@ -150,4 +150,19 @@ test('failed links retain the decision and late checks cannot update another acc
   h.effects[0].deps = [];
   render(); await settle(); h.current = false; h.finish(); await settle();
   assert.equal(h.applied, 0); assert.equal(h.calls.length, 1);
+});
+
+test('an unavailable saved-job link can be repaired without creating another application', async t => {
+  const selectedJob = { ...job, appliedAt: '2025-09-01T00:00:00Z', applicationId: 'archived', applicationUnavailable: true };
+  const { h, render, settle } = await setup(t, { selectedJob, saved: [selectedJob] });
+  render();
+  const tree = await settle();
+  assert.match(text(tree), /Relink application/);
+  assert.equal(nodes(tree).some(node => node.type === 'button' && node.props.type === 'submit'), false);
+  await nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(h.calls, []);
+  button(tree, 'Link this application').props.onClick();
+  await settle();
+  assert.deepEqual(h.calls, [{ action: 'link', id: 'saved', applicationId: 'cold-mail' }]);
+  assert.equal(h.applied, 1);
 });
