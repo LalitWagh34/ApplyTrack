@@ -6,15 +6,15 @@ This document records the reviewed changes and proposed work. Saving it does not
 
 ## Implementation progress
 
-Stages 1 and 2 were approved and implemented locally on December 13, 2026. Production migration and deployment remain pending. Later stages have not started.
+Stages 1 and 2 were approved and implemented on December 13, 2026. The production application-version migration has been applied and recorded after separate approval. Deployment verification remains pending. Later stages have not started.
 
 - Application edits and completion actions now lock the current card, require its displayed version, and save the update and timeline entry together. Gmail, follow-up and archive updates advance the version too.
 - Repeating the same successful request returns the current card without adding another timeline event. Stale or unversioned edits receive an actionable conflict response.
 - The editor preserves unsaved changes during a conflict. Users can load the latest values or review their edits against the latest card before saving. Notes-only edits do not revert a newer stage or replace an appointment timestamp.
 - Account-switch checks fence mutation responses. Delayed responses cannot replace newer cached revisions, and locally archived cards cannot be restored by a delayed cached update.
 - Verification: 23 selected mocked backend tests and 107 browser-module/component tests passed; server and client TypeScript checks passed. Prisma Client generation and the production frontend build succeeded.
-- The additive migration `20261213020000_application_versions` adds `Application.version` with default `0`; it has not been applied to a database. Existing application data is retained.
-- Deployment prerequisite: review migration ordering before rollout. The earlier deferred `20261213010000_deadline_delivery` migration is still pending; a blanket migration deployment would include it too. Coordinate the version-column migration with the backend/client release. This work does not activate deadline notifications or access live Gmail.
+- The additive migration `20261213020000_application_versions` adds `Application.version` with default `0`. It was applied to the shared production database and recorded with Prisma on December 13, 2026, after separate user approval. Existing application data is retained. A verified-TLS localhost relay with a public DNS lookup was used because the machine's system DNS resolver refused the Neon hostname; no system network settings were changed.
+- The required version column is now present before the backend/client push. The earlier deferred `20261213010000_deadline_delivery` migration remains pending; a future blanket migration deployment would include it too. This work does not activate deadline notifications or access live Gmail.
 
 Stage 2 adds interview scheduling and date validation:
 
@@ -24,7 +24,7 @@ Stage 2 adds interview scheduling and date validation:
 - Newly entered date-only deadlines are due by 23:59:59.999 on the selected day in the browser's timezone. Existing deadlines remain unchanged unless explicitly edited. The creation form explains this policy.
 - Both application creation and editing validate timezone-qualified timestamps at the API and service boundaries, returning actionable date errors before writing invalid values.
 - Verification: 73 selected client tests and 10 mocked backend tests passed, including the 3 PM IST round trip, Google/Outlook/ICS export consistency, notes-only timestamp preservation, invalid-date rejection and daylight-saving boundaries. Both TypeScript checks and the production frontend build passed.
-- Stage 2 requires no additional database migration. The Stage 1 version-column migration and its rollout prerequisites above still apply. No database or live Gmail access was used.
+- Stage 2 requires no additional database migration. Its implementation and tests used no database or live Gmail access. The Stage 1 production version-column migration was subsequently applied with separate approval as recorded above; the notification migration remains deferred.
 
 Next planned stage: consistent reminder eligibility and reopening behavior across application stages.
 
