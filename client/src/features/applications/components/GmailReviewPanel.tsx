@@ -81,7 +81,7 @@ export function GmailReviewPanel({ applications, onClose, onResolved }: { applic
     <div ref={dialog} className="gmail-review-panel" role="dialog" aria-modal="true" aria-labelledby="gmail-review-title" aria-busy={busy || loading} tabIndex={-1}>
       <header className="gmail-review-header"><div><h2 id="gmail-review-title">Review Gmail emails</h2><p>Link status updates to the right application.</p></div><button type="button" aria-label="Close Gmail review" disabled={busy} onClick={close}><X size={20} /></button></header>
       <div className="gmail-review-body">
-        <p className="gmail-review-explanation">Email previews stay in this browser’s memory for up to five minutes. Unresolved message IDs expire after 90 days. Ignoring an email does not delete it from Gmail.</p>
+        <p className="gmail-review-explanation">Email Preview will be kept here for the 90 days. </p>
         {notice && <p role="status" className="gmail-review-notice">{notice}</p>}
         {error && <div role="alert" className="gmail-review-error"><p>{error}</p><button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}>Retry review</button></div>}
         {loading ? <p role="status"><RefreshCw size={16} /> Loading email previews…</p> : page && <>
