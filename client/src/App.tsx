@@ -683,7 +683,6 @@ export function AppContent() {
     hasUser: Boolean(user), hasSession: Boolean(localStorage.getItem('applytrack_token')), authExchanging,
     isSharing: Boolean(isShareChoiceOpen || shareInitialData || sharedSavedJob) })) {
     return <>
-      {accountDeletedMessage && <div className="workspace-sync-notice" role="status">{accountDeletedMessage}</div>}
       <LandingPage onStartTracking={() => setIsLoginModalOpen(true)} />
       <LoginModal isOpen={isLoginModalOpen} onClose={() => setIsLoginModalOpen(false)} />
     </>;
