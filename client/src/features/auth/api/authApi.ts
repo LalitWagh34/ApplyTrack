@@ -66,17 +66,25 @@ export const authApi = {
   },
 
   async exchangeCode(code: string): Promise<string> {
-    const res = await fetch(API_ENDPOINTS.AUTH.EXCHANGE, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code })
-    });
-    const json = await res.json() as { data?: { token?: string }; message?: string; error?: string };
-
-    if (!res.ok || !json.data?.token) {
-      throw new Error(json.message || json.error || 'Authentication code exchange failed');
+    let res: Response;
+    try {
+      res = await fetch(API_ENDPOINTS.AUTH.EXCHANGE, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code })
+      });
+    } catch {
+      throw new Error('Unable to reach the sign-in server. Check your connection and start a new sign-in.');
     }
-
+    const json = await res.json().catch(() => null) as { data?: { token?: unknown }; code?: string } | null;
+    if (res.status === 401) throw new Error('This sign-in code expired or was already used. Please start a new sign-in.');
+    if (res.status === 429) throw new Error('Too many sign-in attempts. Wait a few minutes, then start a new sign-in.');
+    if (res.status >= 500) throw new Error(json?.code === 'AUTH_DATABASE_UNAVAILABLE'
+      ? 'Sign-in could not reach the application database. Please try signing in again shortly.'
+      : 'The sign-in service is temporarily unavailable. Please try signing in again shortly.');
+    if (!res.ok || typeof json?.data?.token !== 'string' || !json.data.token) {
+      throw new Error('The sign-in server returned an invalid response. Please start a new sign-in.');
+    }
     return json.data.token;
   },
 

@@ -403,8 +403,8 @@ export function AppContent() {
           localStorage.setItem('applytrack_token', exchangedToken);
           return fetchData();
         })
-        .catch(() => {
-          alert('Authentication code expired or could not be verified. Please sign in again.');
+        .catch((error: unknown) => {
+          alert(error instanceof Error ? error.message : 'Unable to complete sign-in. Please start a new sign-in.');
         }).finally(() => setAuthExchanging(false));
     } else if (token) {
       // Transitional compatibility for callbacks from a previously deployed backend.

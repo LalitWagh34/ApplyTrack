@@ -154,13 +154,29 @@ export class AuthController {
     request: FastifyRequest<{ Body: { code: string } }>,
     reply: FastifyReply
   ) {
-    const sessionPayload = await authService.consumeAuthExchangeCode(request.server.redis, request.body.code);
-    if (!sessionPayload || !(await authService.sessionAccountExists(sessionPayload.userId))) {
-      return reply.status(401).send(errorResponse('Authentication code is invalid or expired'));
+    let phase: 'exchange' | 'database' | 'session' = 'exchange';
+    try {
+      const sessionPayload = await authService.consumeAuthExchangeCode(request.server.redis, request.body.code);
+      if (!sessionPayload) return reply.status(401).send({
+        ...errorResponse('This sign-in code expired or was already used. Please start a new sign-in.'),
+        code: 'AUTH_CODE_EXPIRED'
+      });
+      phase = 'database';
+      if (!(await authService.sessionAccountExists(sessionPayload.userId))) {
+        return reply.status(401).send({ ...errorResponse('Please start a new sign-in.'), code: 'AUTH_CODE_EXPIRED' });
+      }
+      phase = 'session';
+      const token = request.server.jwt.sign(sessionPayload);
+      return reply.send(successResponse({ token }, 'Authentication completed successfully'));
+    } catch (error) {
+      request.log.error({ phase, errorType: error instanceof Error ? error.name : 'unknown' }, 'Authentication exchange failed');
+      return reply.status(503).send({
+        ...errorResponse(phase === 'database'
+          ? 'Sign-in could not reach the application database. Please try signing in again shortly.'
+          : 'The sign-in service is temporarily unavailable. Please try signing in again shortly.'),
+        code: phase === 'database' ? 'AUTH_DATABASE_UNAVAILABLE' : 'AUTH_SERVICE_UNAVAILABLE'
+      });
     }
-
-    const token = request.server.jwt.sign(sessionPayload);
-    return reply.send(successResponse({ token }, 'Authentication completed successfully'));
   }
 
   /**

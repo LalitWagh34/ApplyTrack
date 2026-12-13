@@ -30,7 +30,10 @@ test('deletion proofs are short-lived, owner-bound and single-use; wrong-provide
   const { authService } = require('./auth.service.js') as typeof import('./auth.service.js');
   const values = new Map<string, string>();
   const redis = {
-    set: async (key: string, value: string, ...flags: unknown[]) => { if (key.startsWith('auth:delete-proof:')) assert.deepEqual(flags, ['EX',300,'NX']); values.set(key, value); return 'OK'; },
+    set: async (key: string, value: string, ...flags: unknown[]) => {
+      if (key.startsWith('auth:delete-proof:') || key.startsWith('auth:exchange:')) assert.deepEqual(flags, ['EX',300,'NX']);
+      values.set(key, value); return 'OK';
+    },
     eval: async (_script: string, _keys: number, key: string, owner?: string) => {
       const value = values.get(key);
       if (owner !== undefined) { if (value !== owner) return 0; values.delete(key); return 1; }
@@ -38,6 +41,9 @@ test('deletion proofs are short-lived, owner-bound and single-use; wrong-provide
     }
   } as unknown as Redis;
   const proof = await authService.createDeletionProof(redis, 'owner');
+  const exchangeCode = await authService.createAuthExchangeCode(redis, { userId: 'owner', email: account.email });
+  assert.equal((await authService.consumeAuthExchangeCode(redis, exchangeCode))?.userId, 'owner');
+  assert.equal(await authService.consumeAuthExchangeCode(redis, exchangeCode), null);
   assert.equal(await authService.consumeDeletionProof(redis, proof, 'someone-else'), false);
   assert.equal(await authService.consumeDeletionProof(redis, proof, 'owner'), true);
   assert.equal(await authService.consumeDeletionProof(redis, proof, 'owner'), false);

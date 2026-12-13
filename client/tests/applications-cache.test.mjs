@@ -104,6 +104,23 @@ function browser(t, userId = 'account-a') {
   return storage;
 }
 
+test('sign-in exchange separates expired codes from outages and malformed responses', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ code: 'AUTH_DATABASE_UNAVAILABLE' }), { status: 503 }));
+  await assert.rejects(authApi.exchangeCode('fixture'), /application database/);
+  fetch.mock.mockImplementation(async () => new Response('upstream proxy failure', { status: 502 }));
+  await assert.rejects(authApi.exchangeCode('fixture'), /temporarily unavailable/);
+  fetch.mock.mockImplementation(async () => new Response('{}', { status: 401 }));
+  await assert.rejects(authApi.exchangeCode('fixture'), /expired or was already used/);
+  fetch.mock.mockImplementation(async () => new Response('{}', { status: 429 }));
+  await assert.rejects(authApi.exchangeCode('fixture'), /Too many sign-in attempts/);
+  fetch.mock.mockImplementation(async () => { throw new Error('private network details'); });
+  await assert.rejects(authApi.exchangeCode('fixture'), /Unable to reach the sign-in server/);
+  fetch.mock.mockImplementation(async () => new Response(JSON.stringify({ data: { token: 42 } })));
+  await assert.rejects(authApi.exchangeCode('fixture'), /invalid response/);
+  fetch.mock.mockImplementation(async () => new Response(JSON.stringify({ data: { token: 'fixture-session' } })));
+  assert.equal(await authApi.exchangeCode('fixture'), 'fixture-session');
+});
+
 test('application read freshness distinguishes a server result from offline fallback and never crosses accounts', async t => {
   const storage = browser(t);
   assert.equal(applicationsApi.getListReadState(), null);

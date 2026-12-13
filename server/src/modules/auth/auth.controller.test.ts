@@ -7,6 +7,7 @@ import type { FastifyInstance } from 'fastify';
 
 function setup(t: TestContext, watch: () => Promise<void>, validState = true, mode = 'push', purpose: 'gmail-connect' | 'sign-in' = 'gmail-connect', failConnection = false) {
   const events: string[] = [];
+  const exchangeState = { failure: '', used: false };
   let expiry: string | null = null;
   const stubs: Array<[string, unknown]> = [
     ['./auth.service.js', { authService: {
@@ -25,6 +26,16 @@ function setup(t: TestContext, watch: () => Promise<void>, validState = true, mo
         return 'fixture-result';
       },
       createAuthExchangeCode: async () => { events.push('exchange'); return 'fixture-code'; },
+      consumeAuthExchangeCode: async () => {
+        if (exchangeState.failure === 'redis') throw new Error('private Redis credentials');
+        if (exchangeState.failure === 'expired' || exchangeState.used) return null;
+        exchangeState.used = true;
+        return { userId: 'account-a', email: 'a@example.test' };
+      },
+      sessionAccountExists: async () => {
+        if (exchangeState.failure === 'database') throw new Error('private database credentials');
+        return true;
+      },
       getUserProfile: async () => ({ id: 'account-a', hasGoogleLinked: true, googleWatchExpiry: expiry })
     } }],
     ['../../config/env.js', { env: { CLIENT_URL: 'http://client.test', GMAIL_SYNC_MODE: mode } }],
@@ -58,6 +69,8 @@ function setup(t: TestContext, watch: () => Promise<void>, validState = true, mo
   const { authController } = require('./auth.controller.js') as typeof import('./auth.controller.js');
   const app = Fastify({ logger: false });
   app.decorate('redis', {} as FastifyInstance['redis']);
+  app.decorate('jwt', { sign: () => 'fixture-session-token' } as unknown as FastifyInstance['jwt']);
+  app.post<{ Body: { code: string } }>('/exchange', authController.exchangeCode.bind(authController));
   app.get<{ Querystring: { code?: string; state?: string; error?: string } }>(
     '/callback', authController.googleCallback.bind(authController));
   app.get('/me', async (request, reply) => {
@@ -65,8 +78,32 @@ function setup(t: TestContext, watch: () => Promise<void>, validState = true, mo
     return authController.getMe(request, reply);
   });
   t.after(() => app.close());
-  return { app, events };
+  return { app, events, exchangeState };
 }
+
+test('exchange reports database/store outages separately from expiry and never accepts a replay', async t => {
+  const { app, exchangeState } = setup(t, async () => {});
+  const exchange = () => app.inject({ method: 'POST', url: '/exchange', payload: { code: 'fixture' } });
+  exchangeState.failure = 'redis';
+  let result = await exchange();
+  assert.equal(result.statusCode, 503);
+  assert.equal(result.json().code, 'AUTH_SERVICE_UNAVAILABLE');
+  assert.equal(result.body.includes('private'), false);
+  exchangeState.failure = 'database';
+  result = await exchange();
+  assert.equal(result.statusCode, 503);
+  assert.equal(result.json().code, 'AUTH_DATABASE_UNAVAILABLE');
+  assert.equal(result.body.includes('private'), false);
+  exchangeState.failure = '';
+  result = await exchange();
+  assert.equal(result.statusCode, 401);
+  assert.equal(result.json().code, 'AUTH_CODE_EXPIRED');
+  exchangeState.used = false;
+  result = await exchange();
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json().data.token, 'fixture-session-token');
+  assert.equal((await exchange()).statusCode, 401);
+});
 
 test('explicit Gmail callback persists watch state before redirect without replacing the application session', async t => {
   let completeWatch = () => {};

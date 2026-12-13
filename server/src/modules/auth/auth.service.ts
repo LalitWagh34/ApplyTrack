@@ -12,7 +12,7 @@ import { cryptoService } from '../../services/crypto.service.js';
 import { AuthProvider, OAuthUserProfile, UserSessionPayload } from './auth.types.js';
 
 const OAUTH_STATE_TTL_SECONDS = 10 * 60;
-const AUTH_EXCHANGE_TTL_SECONDS = 60;
+const AUTH_EXCHANGE_TTL_SECONDS = 5 * 60;
 export type GoogleAuthPurpose = 'sign-in' | 'gmail-connect' | 'delete';
 export interface OAuthContext { provider: AuthProvider; purpose?: 'delete' | 'gmail-connect'; userId?: string }
 export interface GmailConnectionResult { userId: string; connected: boolean; message: string }
