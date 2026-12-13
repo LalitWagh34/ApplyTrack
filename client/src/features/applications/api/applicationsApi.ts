@@ -45,6 +45,31 @@ export interface GmailSyncResult {
 }
 const pendingSyncs = new Map<string, Promise<GmailSyncResult>>();
 
+export class ApplicationConflictError extends Error {
+  constructor(readonly currentApplication: Application | null) {
+    super('This application changed while you were editing it. Review the latest values before saving again.');
+    this.name = 'ApplicationConflictError';
+  }
+}
+
+async function readMutation(res: Response, id: string, session: ReturnType<typeof applicationsCache.getSession>): Promise<Application> {
+  if (!applicationsCache.isSameSession(session)) throw new Error('Account changed while saving applications');
+  const json = await res.json() as { data: Application; message?: string; error?: string; code?: string };
+  if (!applicationsCache.isSameSession(session)) throw new Error('Account changed while saving applications');
+  if (!res.ok && res.status === 409 && json.code === 'APPLICATION_CONFLICT') {
+    const latest = await applicationsApi.getById(id);
+    if (!applicationsCache.isSameSession(session)) throw new Error('Account changed while saving applications');
+    if (latest) applicationsCache.upsert(session, latest);
+    const cached = applicationsCache.read(session)?.applications.find(application => application.id === id);
+    throw new ApplicationConflictError(latest && cached && (cached.version ?? -1) > (latest.version ?? -1) ? cached : latest);
+  }
+  if (!res.ok) throw new Error(json.message || json.error || 'Failed to update application');
+  if (!applicationsCache.isSameSession(session)) throw new Error('Account changed while saving applications');
+  applicationsCache.upsert(session, json.data);
+  const cached = applicationsCache.read(session)?.applications.find(application => application.id === id);
+  return cached && (cached.version ?? -1) > (json.data.version ?? -1) ? cached : json.data;
+}
+
 export const applicationsApi = {
   getListReadState(): ApplicationListReadState | null {
     const session = applicationsCache.getSession();
@@ -102,10 +127,15 @@ export const applicationsApi = {
   },
 
   async getById(id: string): Promise<Application | null> {
+    const session = applicationsCache.getSession();
     const res = await fetch(`${API_BASE}/${id}`, {
-      headers: getAuthHeaders()
+      headers: getAuthHeaders(), cache: 'no-store'
     });
-    const json = await res.json();
+    if (!applicationsCache.isSameSession(session)) throw new Error('Account changed while loading applications');
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error('Unable to load the latest application');
+    const json = await res.json() as { data?: Application };
+    if (!applicationsCache.isSameSession(session)) throw new Error('Account changed while loading applications');
     return json.data || null;
   },
 
@@ -136,30 +166,24 @@ export const applicationsApi = {
     return json.data;
   },
 
-  async updateStatus(id: string, status: ApplicationStatus): Promise<Application> {
+  async updateStatus(id: string, status: ApplicationStatus, expectedVersion?: number): Promise<Application> {
     const session = applicationsCache.getSession();
     const res = await fetch(`${API_BASE}/${id}/status`, {
       method: 'PATCH',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ status })
+      body: JSON.stringify({ status, expectedVersion })
     });
-    const json = await res.json() as { data: Application; message?: string; error?: string };
-    if (!res.ok) throw new Error(json.message || json.error || 'Failed to update application status');
-    applicationsCache.upsert(session, json.data);
-    return json.data;
+    return readMutation(res, id, session);
   },
 
-  async update(id: string, data: Partial<Application> & { assessmentSubmission?: 'submit' | 'undo'; interviewProgress?: import('../types/application.types.js').InterviewProgress }): Promise<Application> {
+  async update(id: string, data: Partial<Application> & { expectedVersion?: number; assessmentSubmission?: 'submit' | 'undo'; interviewProgress?: import('../types/application.types.js').InterviewProgress }): Promise<Application> {
     const session = applicationsCache.getSession();
     const res = await fetch(`${API_BASE}/${id}`, {
       method: 'PATCH',
       headers: getAuthHeaders(),
       body: JSON.stringify(data)
     });
-    const json = await res.json() as { data: Application; message?: string; error?: string };
-    if (!res.ok) throw new Error(json.message || json.error || 'Failed to update application');
-    applicationsCache.upsert(session, json.data);
-    return json.data;
+    return readMutation(res, id, session);
   },
 
   async archive(id: string): Promise<void> {

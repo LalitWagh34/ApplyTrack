@@ -40,7 +40,7 @@ import { shouldShowLanding } from './features/landing/landingRouting.js';
 import { OnboardingGuide } from './features/onboarding/OnboardingGuide.js';
 import type { TourDestination } from './features/onboarding/onboardingState.js';
 
-import { applicationsApi } from './features/applications/api/applicationsApi.js';
+import { applicationsApi, ApplicationConflictError } from './features/applications/api/applicationsApi.js';
 import { followupsApi } from './features/followups/api/followupsApi.js';
 import { authApi, getCachedSessionUser } from './features/auth/api/authApi.js';
 import { applicationsCache } from './features/applications/cache/applicationsCache.js';
@@ -490,14 +490,19 @@ export function AppContent() {
     );
 
     try {
-      const updated = await applicationsApi.updateStatus(appId, newStatus);
+      const updated = await applicationsApi.updateStatus(appId, newStatus, previous.version);
       if (applicationsCache.isSameSession(session)) {
-        setApplications(prev => prev.map(application => application.id === appId ? updated : application));
+        setApplications(prev => prev.map(application => application.id === appId && (application.version ?? -1) <= (updated.version ?? -1) ? updated : application));
       }
-    } catch {
+    } catch (error) {
       if (applicationsCache.isSameSession(session)) {
-        setApplications(current => current.map(application => application.id === appId ? { ...application, status: previous.status } : application));
-        setBoardError(`Couldn't confirm the stage change for ${previous.companyName}. Please try again.`);
+        const latest = error instanceof ApplicationConflictError ? error.currentApplication : null;
+        setApplications(current => current.map(application => {
+          if (application.id !== appId) return application;
+          if (latest) return (application.version ?? -1) > (latest.version ?? -1) ? application : latest;
+          return application.version === previous.version ? { ...application, status: previous.status } : application;
+        }));
+        setBoardError(error instanceof ApplicationConflictError ? error.message : `Couldn't confirm the stage change for ${previous.companyName}. Please try again.`);
         void fetchData();
       }
     } finally {
@@ -513,14 +518,24 @@ export function AppContent() {
     setAssessmentError(null);
     try {
       const assessmentSubmission = 'submit';
-      const updated = await applicationsApi.update(id, interviewProgress ? { interviewProgress } : { assessmentSubmission });
+      const updated = await applicationsApi.update(id, { expectedVersion: application.version, ...(interviewProgress ? { interviewProgress } : { assessmentSubmission }) });
       if (!applicationsCache.isSameSession(session)) return;
-      setApplications(current => current.map(item => item.id === id ? updated : item));
-      setSelectedApp(current => current?.id === id ? updated : current);
+      setApplications(current => current.map(item => item.id === id && (item.version ?? -1) <= (updated.version ?? -1) ? updated : item));
+      setSelectedApp(current => current?.id === id && (current.version ?? -1) <= (updated.version ?? -1) ? updated : current);
       if (updated.assessmentSubmittedAt || updated.interviewCompletedAt) setPendingFollowUps(current => current.filter(item => item.applicationId !== id));
       void fetchData();
     } catch (error) {
-      if (applicationsCache.isSameSession(session)) setAssessmentError(error instanceof Error ? error.message : 'Unable to update the application.');
+      if (applicationsCache.isSameSession(session)) {
+        setAssessmentError(error instanceof Error ? error.message : 'Unable to update the application.');
+        if (error instanceof ApplicationConflictError) {
+          const latest = error.currentApplication;
+          if (latest) {
+            setApplications(current => current.map(item => item.id === id ? latest : item));
+            setSelectedApp(current => current?.id === id ? latest : current);
+          }
+          void fetchData();
+        }
+      }
     } finally {
       pendingStageChanges.current.delete(id);
     }

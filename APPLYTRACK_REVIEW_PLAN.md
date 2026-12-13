@@ -1,0 +1,234 @@
+# ApplyTrack review and improvement plan
+
+Recorded on December 13, 2026.
+
+This document records the reviewed changes and proposed work. Saving it does not authorize implementation, production database changes, deployment, or live account access. The review made no code changes. All 159 selected mocked regression checks passed. The gaps below need additional regression coverage and live verification where specified.
+
+## Implementation progress
+
+Stages 1 and 2 were approved and implemented locally on December 13, 2026. Production migration and deployment remain pending. Later stages have not started.
+
+- Application edits and completion actions now lock the current card, require its displayed version, and save the update and timeline entry together. Gmail, follow-up and archive updates advance the version too.
+- Repeating the same successful request returns the current card without adding another timeline event. Stale or unversioned edits receive an actionable conflict response.
+- The editor preserves unsaved changes during a conflict. Users can load the latest values or review their edits against the latest card before saving. Notes-only edits do not revert a newer stage or replace an appointment timestamp.
+- Account-switch checks fence mutation responses. Delayed responses cannot replace newer cached revisions, and locally archived cards cannot be restored by a delayed cached update.
+- Verification: 23 selected mocked backend tests and 107 browser-module/component tests passed; server and client TypeScript checks passed. Prisma Client generation and the production frontend build succeeded.
+- The additive migration `20261213020000_application_versions` adds `Application.version` with default `0`; it has not been applied to a database. Existing application data is retained.
+- Deployment prerequisite: review migration ordering before rollout. The earlier deferred `20261213010000_deadline_delivery` migration is still pending; a blanket migration deployment would include it too. Coordinate the version-column migration with the backend/client release. This work does not activate deadline notifications or access live Gmail.
+
+Stage 2 adds interview scheduling and date validation:
+
+- Interview editing now has separate date and time controls, with the browser's timezone and the appointment's UTC offset displayed. Appointments remain stored as UTC instants and display in the current browser timezone; this stage does not add an employer-timezone selector or a separate stored timezone.
+- Saving notes or other unrelated fields retains the original appointment timestamp, including seconds and milliseconds. Conflict review retains edited dates and times together.
+- Missing interview times and invalid calendar dates produce inline errors. Daylight-saving gaps are rejected; repeated clock times require an explicit choice between their UTC offsets, including half-hour transitions.
+- Newly entered date-only deadlines are due by 23:59:59.999 on the selected day in the browser's timezone. Existing deadlines remain unchanged unless explicitly edited. The creation form explains this policy.
+- Both application creation and editing validate timezone-qualified timestamps at the API and service boundaries, returning actionable date errors before writing invalid values.
+- Verification: 73 selected client tests and 10 mocked backend tests passed, including the 3 PM IST round trip, Google/Outlook/ICS export consistency, notes-only timestamp preservation, invalid-date rejection and daylight-saving boundaries. Both TypeScript checks and the production frontend build passed.
+- Stage 2 requires no additional database migration. The Stage 1 version-column migration and its rollout prerequisites above still apply. No database or live Gmail access was used.
+
+Next planned stage: consistent reminder eligibility and reopening behavior across application stages.
+
+## High-priority fixes
+
+### 1. Protect simultaneous manual edits and Gmail updates
+
+Manual stage updates read a card before writing its new state. Gmail sync can change that card between those operations. For example, a manual move to Interview and an incoming Offer can overwrite one another.
+
+Use the latest saved state when accepting an update. Introduce concurrency protection through a transaction, conditional update, or version check. Give users a refresh or confirmation path when their edit conflicts with a newer change. Record timeline transitions using the actual previous state.
+
+Acceptance checks
+
+- A concurrent manual edit and Gmail update cannot silently overwrite a newer change.
+- Completion fields, reminders, and timeline entries agree with the final saved stage.
+- Retrying a successful operation does not create duplicate timeline events.
+
+Relevant code is in `server/src/modules/applications/applications.service.ts`.
+
+### 2. Support interview date, time, and timezone
+
+The application form currently uses a date-only input for interview scheduling. Editing an interview date can replace a precise appointment time with midnight. This affects reminders and calendar exports.
+
+Add date and time controls with a clearly displayed timezone. Preserve the existing timestamp when users save unrelated fields. Define date-only assessment deadline behavior separately. Validate incoming dates at the API and return helpful validation feedback.
+
+Acceptance checks
+
+- An interview at 3 PM IST retains that time through save, reload, and calendar export.
+- Saving notes preserves the appointment timestamp.
+- Invalid dates are rejected with a useful message.
+- Timezone conversion and daylight-saving boundaries behave consistently.
+
+Relevant code is in `client/src/features/applications/components/ApplicationModal.tsx` and `server/src/modules/applications/applications.schemas.ts`.
+
+### 3. Apply consistent reminder rules across stages
+
+Ghosted applications can still appear in Radar. Reopening a closed application can leave it without a fresh reminder because the earlier reminder was cleared. Stage changes need one explicit policy for starting, pausing, and stopping reminders.
+
+Define the policy for Applied, Assessment, Interview, Offer, Rejected, and Ghosted. Offer a new follow-up date when an application is reopened. Keep assessment deadlines, interview appointments, and recruiter check-ins distinct throughout the UI and backend.
+
+Acceptance checks
+
+- Radar, Pipeline, Insights, and background processing use the same eligibility rules.
+- Completed tasks and closed applications do not produce obsolete reminders.
+- Reopening a card offers an intentional next-action date.
+- Snooze and Mark as sent handle replies or stage changes that arrive during the action.
+
+Relevant code is in `server/src/modules/followups/followups.service.ts` and the application stage-update service.
+
+## Medium-priority fixes
+
+### 4. Improve reviewed email linking and conversation tracking
+
+An outgoing cold email linked through Review can be recorded as an acknowledgement without consistently updating outbound-email tracking. Review should retain the direction and date of the email.
+
+Applications currently store one Gmail thread ID. One application can have separate confirmation, recruiter, assessment, and interview conversations. Record additional thread relationships when they are explicitly linked so later replies can find the correct application.
+
+Acceptance checks
+
+- Reviewed outgoing messages record Email sent and update the latest outbound date correctly.
+- Incoming confirmations retain acknowledgement behavior.
+- Explicitly linked additional threads support later reply matching.
+- Thread ownership and ambiguous-role checks prevent incorrect cross-application links.
+
+Relevant code is in `server/src/services/gmail-review.service.ts`, `server/src/services/gmail.service.ts`, and the application data model.
+
+### 5. Confirm suggested company domains
+
+Typing a company name currently generates a domain such as `companyname.com`. The employer might use another domain or suffix. An incorrect domain can influence Gmail matching.
+
+Leave uncertain domains blank or present them as suggestions requiring confirmation. Keep verified or manually entered domains intact.
+
+Acceptance checks
+
+- Entering a company does not silently establish an unverified domain for email matching.
+- Confirmed domains survive subsequent form edits.
+- Companies using `.in`, `.io`, alternative brand names, or recruiting platforms are handled without invented domains.
+
+Relevant code is in `client/src/features/applications/components/AddApplicationModal.tsx`.
+
+### 6. Capture the original applied date
+
+Manual application creation currently uses today. Adding an older application therefore gives inaccurate application age, follow-up dates, and Insights.
+
+Offer an Applied on field defaulting to today. Allow a later correction with a timeline entry. Use the confirmed date consistently for initial reminder calculations and application-date reporting.
+
+Acceptance checks
+
+- An application submitted last month retains its original date after manual entry.
+- Follow-up calculations and Insights use the confirmed applied date.
+- Date corrections are recorded and validated.
+
+Relevant code is in `server/src/modules/applications/applications.service.ts` and the manual application form.
+
+### 7. Correct deployment examples
+
+The README contains the previous Vercel domain and a backend URL ending in `/api/v1`, while the client appends that path. Following those examples can recreate CORS problems or duplicate the API path.
+
+Update the documented frontend origin to `https://applytrack-app.vercel.app`. Document `https://applytrack-580j.onrender.com` as the backend base URL for the current client configuration. Explain the roles of Render's CLIENT_URL and Vercel's VITE_BACKEND_URL.
+
+Acceptance checks
+
+- The examples produce exactly one `/api/v1` path prefix.
+- Login redirects and CORS use the intended frontend origin.
+- Instructions reflect the sign-in configuration that the user confirmed working.
+
+Relevant files are `README.md` and `client/src/config/api.config.ts`.
+
+## Consistency and privacy fixes
+
+### 8. Apply Radar search to every card
+
+Radar filters ordinary follow-ups, but interview and check-in cards do not use the same search. Searching for Stripe should filter all relevant cards and show consistent counts and empty results.
+
+Acceptance checks
+
+- Company and role searches apply to follow-ups, interviews, and check-ins.
+- Empty results and counts describe the visible cards accurately.
+- Sorting remains consistent within each group.
+
+Relevant code is in `client/src/features/followups/components/FollowUpRadarView.tsx`.
+
+### 9. Encrypt sensitive manual timeline descriptions
+
+Gmail-generated timeline descriptions use encryption. Manual creation can write company and role names directly into a timeline description.
+
+Apply the same encryption convention to sensitive manual timeline descriptions. Plan a checked update for existing plaintext entries while preserving the ability to read existing records.
+
+Acceptance checks
+
+- Newly written sensitive descriptions use encryption.
+- Old and new timeline entries display correctly.
+- Any historical-data update is reviewed and authorized before execution.
+
+Relevant code is in `server/src/modules/applications/applications.service.ts`.
+
+## Deferred notification activation
+
+### 10. Activate the implemented deadline scheduler
+
+The notification code and GitHub Actions workflow are pushed. Production activation was deliberately deferred by the user.
+
+Remaining deployment work
+
+1. Apply `20261213010000_deadline_delivery` with approval for the target database.
+2. Configure matching DEADLINE_CRON_SECRET values in Render and GitHub Actions secrets.
+3. Configure the repository variable APPLYTRACK_API_URL with the HTTPS backend base URL.
+4. Deploy the backend and client, then manually run the workflow once.
+5. Set DEADLINE_ALERTS_ENABLED to true after verification.
+6. Enable notifications on each device, or revisit Profile > Notifications to record the timezone.
+
+Expected behavior
+
+- Assessment and interview warnings become eligible within the preceding 24 hours.
+- Saved Jobs reminders become eligible at 9 AM the previous calendar day and 9 AM on the apply-by date, in the device timezone.
+- Completed assessments/interviews and applied or archived saved jobs are excluded.
+- Delivery receipts prevent repeated successful dispatches during normal retries.
+- Actual arrival depends on the scheduler, browser permission, network, and operating-system delivery. GitHub scheduled runs can be delayed.
+
+Do not enable the scheduler before the migration and secrets are ready.
+
+## Live verification
+
+These checks establish real integration behavior. They require separate authorization for live accounts, sending, or external changes where applicable.
+
+### Gmail application journey
+
+Use a dedicated test account to save a job, send a cold email, run Manual Sync, confirm the Saved Jobs link, receive a reply, receive an assessment, receive an interview invitation and another round, and receive a final decision.
+
+Verify one application card, correct applied date, correct thread relationships, timeline events, stage progression, completion state, and reminders at each step. Include repeated sync, ambiguous same-company roles, an old email, and an archived application.
+
+### Push delivery
+
+Verify browser-closed delivery, mobile lock-screen delivery, the 24-hour warning, Saved Jobs at 9 AM, notification destinations, opt-out behavior, and cancellation after completion or application. Confirm retry behavior after a temporary delivery failure.
+
+### Calendar exports
+
+Verify that Google Calendar, Apple Calendar, and Outlook receive the intended appointment date, time, and timezone. Check date-only deadlines separately from interview appointments.
+
+### AI drafts and account controls
+
+Verify real provider success and failures, exhausted allowance, and template fallback. Use a dedicated test account to verify logout, data export, and account deletion. Confirm that one account's data and credentials cannot appear in another account.
+
+## Optional improvements
+
+### In-app notification bell
+
+Provide upcoming and overdue reminders inside ApplyTrack with an unread count and an action that opens the relevant application or saved job. Define read/dismiss behavior and avoid repeatedly interrupting the user with the same popup.
+
+### Archive recovery
+
+Provide a way to restore an accidentally archived application. Recheck its linked saved jobs, Gmail relationships, stage, and reminder eligibility when restoring it.
+
+### Historical Insights
+
+Add reporting for applications that reached Interview or Offer using recorded stage history. Keep that reporting distinct from the existing chart of cards' current stages. Preserve clear cohort and date-range definitions and avoid inventing stage history for legacy records.
+
+## Recommended implementation order
+
+1. Protect concurrent updates.
+2. Add precise interview scheduling and API date validation.
+3. Unify stage and reminder rules.
+4. Correct reviewed email tracking and additional-thread linking.
+5. Address domain suggestions, original applied dates, deployment examples, Radar search, and timeline encryption.
+6. Run the dedicated live application journey and other integration checks.
+7. Activate notifications when the user is ready.
+8. Consider the notification bell, archive recovery, and historical Insights after the core fixes are verified.

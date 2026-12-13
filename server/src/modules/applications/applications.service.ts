@@ -5,6 +5,9 @@
 import { prisma, Prisma, ApplicationStatus, PriorityLevel } from '@applytrack/database';
 import { cryptoService } from '../../services/crypto.service.js';
 import { nextFollowUpDate } from '../../services/followup-cadence.js';
+import { createHash } from 'node:crypto';
+import { ApplicationConflictError, ApplicationActionError } from './application-conflict.js';
+import { parseApplicationDate } from './application-dates.js';
 import {
   CreateApplicationDTO,
   UpdateApplicationDTO,
@@ -13,6 +16,48 @@ import {
 } from './applications.types.js';
 
 export class ApplicationsService {
+  private async mutateApplication(
+    userId: string,
+    applicationId: string,
+    expectedVersion: number | undefined,
+    intent: Record<string, unknown>,
+    build: (application: Prisma.ApplicationGetPayload<{ include: { timeline: true } }>) => {
+      data: Prisma.ApplicationUpdateInput;
+      event?: { eventType: string; description: string; metadata: Prisma.InputJsonObject };
+    } | null
+  ) {
+    const canonical = Object.fromEntries(Object.entries(intent).sort(([left], [right]) => left.localeCompare(right)));
+    const digest = createHash('sha256').update(JSON.stringify(['manual-application', userId, applicationId, expectedVersion, canonical])).digest('hex');
+    const eventId = digest.slice(0, 8) + '-' + digest.slice(8, 12) + '-5' + digest.slice(13, 16) + '-a' + digest.slice(17, 20) + '-' + digest.slice(20, 32);
+    return prisma.$transaction(async transaction => {
+      const locked = await transaction.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Application"
+        WHERE "id" = ${applicationId} AND "userId" = ${userId} AND "isArchived" = false
+        FOR UPDATE`;
+      if (!locked.length) return null;
+      const include = { timeline: { take: 5, orderBy: { createdAt: 'desc' as const } } };
+      const current = await transaction.application.findFirst({ where: { id: applicationId, userId, isArchived: false }, include });
+      if (!current) return null;
+      const previous = await transaction.timelineEvent.findUnique({ where: { id: eventId }, select: { applicationId: true } });
+      if (previous?.applicationId === applicationId) return this.decryptApplication(current);
+      if (expectedVersion === undefined || current.version !== expectedVersion) throw new ApplicationConflictError();
+      const change = build(current);
+      if (!change) return this.decryptApplication(current);
+      const updated = await transaction.application.update({
+        where: { id: applicationId, userId, isArchived: false },
+        data: {
+          ...change.data,
+          version: { increment: 1 },
+          timeline: { create: {
+            id: eventId,
+            ...(change.event || { eventType: 'APPLICATION_UPDATED', description: 'Application details updated', metadata: { source: 'manual' } })
+          } }
+        },
+        include
+      });
+      return this.decryptApplication(updated);
+    });
+  }
   /**
    * Helper to decrypt sensitive fields from an application record
    */
@@ -110,6 +155,7 @@ export class ApplicationsService {
    * Creates a new application card and schedules the initial 7-day follow-up
    */
   public async createApplication(userId: string, data: CreateApplicationDTO) {
+    const stageDueDate = parseApplicationDate(data.stageDueDate);
     // Initial follow-up set for 7 days from now
     const owner = await prisma.user.findUnique({ where: { id: userId }, select: { preferences: true } });
     const initialFollowUp = nextFollowUpDate(new Date(), owner?.preferences);
@@ -138,8 +184,8 @@ export class ApplicationsService {
       }
     };
 
-    if (data.stageDueDate) {
-      createData.stageDueDate = new Date(data.stageDueDate);
+    if (stageDueDate) {
+      createData.stageDueDate = stageDueDate;
     }
 
     const application = await prisma.application.create({
@@ -155,130 +201,78 @@ export class ApplicationsService {
   /**
    * Updates stage status (Kanban column drag-and-drop)
    */
-  public async updateStatus(userId: string, applicationId: string, newStatus: string) {
-    const existing = await prisma.application.findFirst({
-      where: { id: applicationId, userId, isArchived: false }
-    });
-
-    if (!existing) {
-      return null;
-    }
-
-    const targetStatus = newStatus as ApplicationStatus;
-
-    // If moved to OFFER or REJECTED, cancel pending follow-up countdown
-    const isTerminalStage = targetStatus === ApplicationStatus.OFFER || targetStatus === ApplicationStatus.REJECTED;
-    const nextFollowUpDate = isTerminalStage ? null : existing.nextFollowUpDate;
-
-    const updated = await prisma.application.update({
-      where: { id: applicationId },
-      data: {
-        status: targetStatus,
-        nextFollowUpDate,
-        ...(targetStatus !== existing.status && { stageDueDate: null, assessmentSubmittedAt: null, interviewCompletedAt: null, interviewFollowUpAt: null }),
-        timeline: {
-          create: {
-            eventType: 'STATUS_CHANGED',
-            description: `Moved stage from ${existing.status} to ${targetStatus}`,
-            metadata: {
-              previousStatus: existing.status,
-              newStatus: targetStatus
-            }
-          }
-        }
-      },
-      include: {
-        timeline: {
-          take: 5,
-          orderBy: { createdAt: 'desc' }
-        }
-      }
-    });
-
-    return this.decryptApplication(updated);
+  public async updateStatus(userId: string, applicationId: string, newStatus: string, expectedVersion?: number) {
+    return this.updateApplication(userId, applicationId, { status: newStatus as ApplicationStatus, expectedVersion });
   }
 
-  /**
-   * Updates application metadata (notes, salary, role, priority, stageDueDate)
-   */
   public async updateApplication(userId: string, applicationId: string, data: UpdateApplicationDTO) {
-    const existing = await prisma.application.findFirst({
-      where: { id: applicationId, userId, isArchived: false }
+    const stageDueDate = parseApplicationDate(data.stageDueDate);
+    const { expectedVersion, ...intent } = data;
+    return this.mutateApplication(userId, applicationId, expectedVersion, intent, existing => {
+      const update: Prisma.ApplicationUpdateInput = {};
+      if (data.companyName) update.companyName = cryptoService.encrypt(data.companyName);
+      if (data.roleTitle) update.roleTitle = cryptoService.encrypt(data.roleTitle);
+      for (const field of ['location', 'salaryRange', 'jobUrl', 'notes'] as const) {
+        if (data[field] !== undefined) update[field] = data[field] ? cryptoService.encrypt(data[field]) : null;
+      }
+      if (data.companyDomain !== undefined) update.companyDomain = data.companyDomain;
+      if (data.priority) update.priority = data.priority as PriorityLevel;
+      const changedStage = data.status && data.status !== existing.status;
+      if (changedStage) {
+        update.status = data.status as ApplicationStatus;
+        update.assessmentSubmittedAt = null;
+        update.interviewCompletedAt = null;
+        update.interviewFollowUpAt = null;
+        update.stageDueDate = null;
+        if (data.status === 'OFFER' || data.status === 'REJECTED') update.nextFollowUpDate = null;
+      }
+      if (data.stageDueDate !== undefined && (!(existing.assessmentSubmittedAt || existing.interviewCompletedAt) || changedStage)) {
+        update.stageDueDate = stageDueDate;
+      }
+      if (!Object.keys(update).length) return null;
+      return {
+        data: update,
+        ...(changedStage && { event: {
+          eventType: 'STATUS_CHANGED',
+          description: 'Moved stage from ' + existing.status + ' to ' + data.status,
+          metadata: { previousStatus: existing.status, newStatus: data.status!, source: 'manual' }
+        } })
+      };
     });
-
-    if (!existing) {
-      return null;
-    }
-
-    const updateData: Prisma.ApplicationUpdateInput = {};
-
-    if (data.companyName) updateData.companyName = cryptoService.encrypt(data.companyName);
-    if (data.companyDomain !== undefined) updateData.companyDomain = data.companyDomain;
-    if (data.roleTitle) updateData.roleTitle = cryptoService.encrypt(data.roleTitle);
-    if (data.location !== undefined) updateData.location = data.location ? cryptoService.encrypt(data.location) : null;
-    if (data.salaryRange !== undefined) updateData.salaryRange = data.salaryRange ? cryptoService.encrypt(data.salaryRange) : null;
-    if (data.jobUrl !== undefined) updateData.jobUrl = data.jobUrl ? cryptoService.encrypt(data.jobUrl) : null;
-    if (data.status) updateData.status = data.status as ApplicationStatus;
-    if (data.status && data.status !== existing.status) {
-      updateData.assessmentSubmittedAt = null;
-      updateData.interviewCompletedAt = null;
-      updateData.interviewFollowUpAt = null;
-      updateData.stageDueDate = null;
-      updateData.timeline = { create: { eventType: 'STATUS_CHANGED', description: `Moved stage from ${existing.status} to ${data.status}`, metadata: { previousStatus: existing.status, newStatus: data.status, source: 'manual' } } };
-      if (data.status === 'OFFER' || data.status === 'REJECTED') updateData.nextFollowUpDate = null;
-    }
-    if (data.priority) updateData.priority = data.priority as PriorityLevel;
-    if (data.stageDueDate !== undefined && (!(existing.assessmentSubmittedAt || existing.interviewCompletedAt) || data.status && data.status !== existing.status)) {
-      updateData.stageDueDate = data.stageDueDate ? new Date(data.stageDueDate) : null;
-    }
-    if (data.notes !== undefined) updateData.notes = data.notes ? cryptoService.encrypt(data.notes) : null;
-
-    const updated = await prisma.application.update({
-      where: { id: applicationId },
-      data: updateData
-    });
-
-    return this.decryptApplication(updated);
   }
 
-  public async updateAssessmentSubmission(userId: string, applicationId: string, action: 'submit' | 'undo') {
-    return this.updateMilestone(userId, applicationId, { kind: 'assessment', action });
+  public async updateAssessmentSubmission(userId: string, applicationId: string, action: 'submit' | 'undo', expectedVersion?: number) {
+    return this.updateMilestone(userId, applicationId, { kind: 'assessment', action }, expectedVersion);
   }
 
-  public async updateInterviewProgress(userId: string, applicationId: string, progress: InterviewProgress) {
-    return this.updateMilestone(userId, applicationId, { kind: 'interview', ...progress });
+  public async updateInterviewProgress(userId: string, applicationId: string, progress: InterviewProgress, expectedVersion?: number) {
+    return this.updateMilestone(userId, applicationId, { kind: 'interview', ...progress }, expectedVersion);
   }
 
-  private async updateMilestone(userId: string, applicationId: string, change: { kind: 'assessment'; action: 'submit' | 'undo' } | { kind: 'interview' } & InterviewProgress) {
-    return prisma.$transaction(async transaction => {
-      const locked = await transaction.$queryRaw<Array<{ id: string }>>`
-        SELECT "id" FROM "Application"
-        WHERE "id" = ${applicationId} AND "userId" = ${userId} AND "isArchived" = false
-        FOR UPDATE`;
-      if (!locked.length) return { kind: 'missing' as const };
-
-      const include = { timeline: { take: 5, orderBy: { createdAt: 'desc' as const } } };
-      const application = await transaction.application.findUnique({ where: { id: applicationId }, include });
-      if (!application) return { kind: 'missing' as const };
+  private async updateMilestone(userId: string, applicationId: string,
+    change: { kind: 'assessment'; action: 'submit' | 'undo' } | { kind: 'interview' } & InterviewProgress,
+    expectedVersion?: number
+  ) {
+    const application = await this.mutateApplication(userId, applicationId, expectedVersion, change, current => {
       const assessment = change.kind === 'assessment';
-      if (application.status !== (assessment ? ApplicationStatus.OA_TEST : ApplicationStatus.INTERVIEW)) return { kind: 'wrong-stage' as const };
-      const completedAt = assessment ? application.assessmentSubmittedAt : application.interviewCompletedAt;
-      const unchanged = () => ({ kind: 'updated' as const, application: this.decryptApplication(application) });
+      if (current.status !== (assessment ? ApplicationStatus.OA_TEST : ApplicationStatus.INTERVIEW)) {
+        throw new ApplicationActionError('The application stage changed. Refresh to see its current stage.');
+      }
+      const completedAt = assessment ? current.assessmentSubmittedAt : current.interviewCompletedAt;
       const data: Prisma.ApplicationUpdateInput = {};
       let eventType: string;
       let description: string;
       if (change.kind === 'assessment') {
         const submitting = change.action === 'submit';
-        if (submitting === Boolean(completedAt)) return unchanged();
+        if (submitting === Boolean(completedAt)) return null;
         data.assessmentSubmittedAt = submitting ? new Date() : null;
         eventType = submitting ? 'ASSESSMENT_SUBMITTED' : 'ASSESSMENT_REOPENED';
         description = submitting ? 'Assessment marked as submitted' : 'Assessment submission undone';
       } else {
-        const followUpAt = change.followUpAt ? new Date(change.followUpAt) : null;
-        if (followUpAt && !Number.isFinite(followUpAt.getTime())) return { kind: 'invalid-date' as const };
-        if (change.action === 'follow-up' && !completedAt) return { kind: 'not-completed' as const };
-        if (change.action === 'complete' && completedAt || change.action === 'undo' && !completedAt) return unchanged();
-        if (change.action === 'follow-up' && (application.interviewFollowUpAt?.getTime() ?? null) === (followUpAt?.getTime() ?? null)) return unchanged();
+        const followUpAt = parseApplicationDate(change.followUpAt, 'follow-up') ?? null;
+        if (change.action === 'follow-up' && !completedAt) throw new ApplicationActionError('Mark the interview completed before scheduling a check-in.');
+        if (change.action === 'complete' && completedAt || change.action === 'undo' && !completedAt) return null;
+        if (change.action === 'follow-up' && (current.interviewFollowUpAt?.getTime() ?? null) === (followUpAt?.getTime() ?? null)) return null;
         if (change.action === 'complete') data.interviewCompletedAt = new Date();
         if (change.action === 'undo') data.interviewCompletedAt = null;
         data.interviewFollowUpAt = change.action === 'undo' ? null : followUpAt;
@@ -286,27 +280,15 @@ export class ApplicationsService {
         description = change.action === 'complete' ? 'Interview marked as completed' : change.action === 'undo' ? 'Interview completion undone'
           : followUpAt ? 'Interview follow-up scheduled' : 'Interview follow-up cleared';
       }
-
-      const updated = await transaction.application.update({
-        where: { id: applicationId },
-        data: {
-          ...data,
-          timeline: {
-            create: {
-              eventType,
-              description,
-              metadata: {
-                source: 'manual',
-                originalDeadline: application.stageDueDate?.toISOString() ?? null,
-                ...(change.kind === 'interview' && { followUpAt: data.interviewFollowUpAt instanceof Date ? data.interviewFollowUpAt.toISOString() : null })
-              }
-            }
-          }
-        },
-        include
-      });
-      return { kind: 'updated' as const, application: this.decryptApplication(updated) };
+      return { data, event: {
+        eventType, description,
+        metadata: {
+          source: 'manual', originalDeadline: current.stageDueDate?.toISOString() ?? null,
+          ...(change.kind === 'interview' && { followUpAt: data.interviewFollowUpAt instanceof Date ? data.interviewFollowUpAt.toISOString() : null })
+        }
+      } };
     });
+    return application ? { kind: 'updated' as const, application } : { kind: 'missing' as const };
   }
 
   /**
@@ -325,6 +307,7 @@ export class ApplicationsService {
       where: { id: applicationId },
       data: {
         isArchived: true,
+        version: { increment: 1 },
         timeline: {
           create: {
             eventType: 'ARCHIVED',
@@ -352,7 +335,8 @@ export class ApplicationsService {
         isArchived: false
       },
       data: {
-        isArchived: true
+        isArchived: true,
+        version: { increment: 1 }
       }
     });
 

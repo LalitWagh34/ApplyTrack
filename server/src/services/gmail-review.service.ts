@@ -170,7 +170,7 @@ export class GmailReviewService {
       if (threadOwner && threadOwner.id !== owned.id) throw new GmailReviewError('This email thread is already linked to another or archived application.', 409);
       const existingEvent = await transaction.timelineEvent.findUnique({ where: { id: gmailEventId(userId, messageId) }, select: { applicationId: true } });
       if (existingEvent && existingEvent.applicationId !== owned.id) throw new GmailReviewError('This email has already been applied to another application.', 409);
-      if (!owned.gmailThreadId) await transaction.application.update({ where: { id: owned.id, userId, isArchived: false }, data: { gmailThreadId: meta.threadId } });
+      if (!owned.gmailThreadId) await transaction.application.update({ where: { id: owned.id, userId, isArchived: false }, data: { gmailThreadId: meta.threadId, version: { increment: 1 } } });
       if (!existingEvent && action.confirmedStage === 'APPLIED') await transaction.timelineEvent.create({ data: { id: gmailEventId(userId, messageId), applicationId: owned.id, eventType: 'APPLICATION_ACKNOWLEDGED', description: cryptoService.encrypt('Application confirmation linked after user review'), createdAt: meta.date, metadata: { source: 'gmail-review', linkedExisting: true } } });
       applicationId = owned.id;
     } else {

@@ -32,6 +32,7 @@ export type InterviewProgress = {
 };
 
 export interface UpdateApplicationDTO {
+  expectedVersion?: number;
   assessmentSubmission?: 'submit' | 'undo';
   interviewProgress?: InterviewProgress;
   companyName?: string;

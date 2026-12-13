@@ -4,8 +4,13 @@
  */
 import { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
+import { ApplicationConflictError, ApplicationActionError } from '../modules/applications/application-conflict.js';
 
 export function errorHandler(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error instanceof ApplicationActionError) return reply.status(error.statusCode).send({ success: false, error: error.message });
+  if (error instanceof ApplicationConflictError) {
+    return reply.status(409).send({ success: false, error: error.message, code: error.code });
+  }
   request.log.error(error);
 
   // 1. Handle Zod validation errors
@@ -22,9 +27,10 @@ export function errorHandler(error: FastifyError, request: FastifyRequest, reply
 
   // 2. Handle Fastify schema validation errors
   if (error.validation) {
+    const invalidDate = error.validation.some(issue => /stageDueDate|followUpAt/.test(issue.instancePath || ''));
     return reply.status(400).send({
       success: false,
-      error: 'Validation Error',
+      error: invalidDate ? 'Enter a valid deadline or follow-up date and time including its timezone.' : 'Validation Error',
       details: error.validation
     });
   }

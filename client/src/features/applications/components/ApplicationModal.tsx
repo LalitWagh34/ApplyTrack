@@ -2,9 +2,12 @@
  * Application Detail Modal
  * Full inspection of job application, stage switcher, editable notes, activity timeline, and soft-archive
  */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Application, ApplicationStatus, PriorityLevel, type InterviewProgress } from '../types/application.types.js';
-import { applicationsApi } from '../api/applicationsApi.js';
+import { applicationsApi, ApplicationConflictError } from '../api/applicationsApi.js';
+import { draftFromApplication, reviewApplicationDraft, type ApplicationDraft } from './applicationDraft.js';
+import { StageDateFields } from './StageDateFields.js';
+import { serializeStageDate } from '../utils/applicationDates.js';
 import { X, Trash2, Save, Calendar, CheckCircle2 } from 'lucide-react';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
 import { useModalScrollLock } from '../../../hooks/useDialogFocus.js';
@@ -25,7 +28,7 @@ export const ApplicationModal: React.FC<ApplicationModalProps> = props => {
 };
 
 const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application' | 'isOpen'> & { application: Application }> = ({
-  application,
+  application: incomingApplication,
   onClose,
   onUpdateSuccess,
   onAssessmentSubmission,
@@ -33,19 +36,19 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
   assessmentError
 }) => {
   useModalScrollLock(true);
+  const [reviewedApplication, setReviewedApplication] = useState<Application | null>(null);
+  const application = reviewedApplication && (reviewedApplication.version ?? -1) >= (incomingApplication.version ?? -1)
+    ? reviewedApplication : incomingApplication;
+  const baseline = useRef(application);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<{ latest: Application | null } | null>(null);
 
   const [notes, setNotes] = useState(application.notes || '');
   const [status, setStatus] = useState<ApplicationStatus>(application.status);
   const [priority, setPriority] = useState<PriorityLevel>(application.priority);
-  const [stageDueDate, setStageDueDate] = useState(() => {
-    if (!application.stageDueDate) return '';
-    try {
-      const d = new Date(application.stageDueDate);
-      return !isNaN(d.getTime()) ? d.toISOString().split('T')[0] : '';
-    } catch {
-      return '';
-    }
-  });
+  const [stageDueDate, setStageDueDate] = useState(() => draftFromApplication(application).stageDueDate);
+  const [stageTime, setStageTime] = useState(() => draftFromApplication(application).stageTime);
+  const [stageInstant, setStageInstant] = useState(application.stageDueDate || '');
   const [isSaving, setIsSaving] = useState(false);
   const [deadlineEdited, setDeadlineEdited] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
@@ -62,18 +65,41 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
 
   const handleSave = async () => {
     setIsSaving(true);
+    setSaveError(null);
     try {
       await applicationsApi.update(application.id, {
+        expectedVersion: baseline.current.version,
         notes,
-        ...(status !== application.status && { status }),
+        ...(status !== baseline.current.status && { status }),
         priority,
-        ...(deadlineEdited && { stageDueDate: stageDueDate ? new Date(stageDueDate).toISOString() : null })
+        ...(deadlineEdited && { stageDueDate: serializeStageDate(stageDueDate, stageTime, status === 'INTERVIEW', stageInstant) })
       });
       onUpdateSuccess();
       onClose();
+    } catch (error: unknown) {
+      setSaveError(error instanceof Error ? error.message : 'Unable to save this application. Your edits are kept.');
+      if (error instanceof ApplicationConflictError) setConflict({ latest: error.currentApplication });
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const resolveConflict = (keepEdits: boolean) => {
+    if (!conflict?.latest) return;
+    const latest = conflict.latest;
+    const draft: ApplicationDraft = { notes, status, priority, stageDueDate, stageTime, stageInstant, deadlineEdited };
+    const reviewed = keepEdits ? reviewApplicationDraft(baseline.current, latest, draft) : draftFromApplication(latest);
+    baseline.current = latest;
+    setReviewedApplication(latest);
+    setNotes(reviewed.notes);
+    setStatus(reviewed.status);
+    setPriority(reviewed.priority);
+    setStageDueDate(reviewed.stageDueDate);
+    setStageTime(reviewed.stageTime);
+    setStageInstant(reviewed.stageInstant);
+    setDeadlineEdited(reviewed.deadlineEdited);
+    setConflict(null);
+    setSaveError(keepEdits ? 'Your edits are kept. Review the stage and deadline, then save when ready.' : null);
   };
 
   const handleArchive = async () => {
@@ -180,6 +206,16 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
 
         {/* Modal Body */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px 22px' }}>
+          {saveError && <div role="alert" style={{ marginBottom: '16px', padding: '12px', border: '1px solid var(--border-color)', borderRadius: '8px', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+            <p>{saveError}</p>
+            {conflict && <>
+              <p style={{ marginTop: '6px' }}>{conflict.latest ? `Latest stage: ${conflict.latest.status.replace(/_/g, ' ')}. Your unsaved edits are kept until you choose how to continue.` : 'This card is no longer available. Your unsaved edits remain here so you can copy them.'}</p>
+              {conflict.latest && <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '10px' }}>
+                <button type="button" className="application-progress-action" disabled={isSaving || isArchiving} onClick={() => resolveConflict(false)}>Load latest values</button>
+                <button type="button" className="application-progress-action" disabled={isSaving || isArchiving} onClick={() => resolveConflict(true)}>Review my edits</button>
+              </div>}
+            </>}
+          </div>}
           {/* Controls: Stage, Priority & Due Date */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '14px', marginBottom: '20px' }}>
             <div>
@@ -191,7 +227,11 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
                 onChange={(e) => {
                   setStatus(e.target.value as ApplicationStatus);
                   setDeadlineEdited(false);
-                  setStageDueDate(application.stageDueDate?.slice(0, 10) ?? '');
+                  const original = draftFromApplication(baseline.current);
+                  const sameStage = e.target.value === baseline.current.status;
+                  setStageDueDate(sameStage ? original.stageDueDate : '');
+                  setStageTime(sameStage ? original.stageTime : '');
+                  setStageInstant(sameStage ? original.stageInstant : '');
                 }}
                 style={{
                   width: '100%',
@@ -237,27 +277,9 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
               </select>
             </div>
 
-            <div>
-              <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                {status === 'INTERVIEW' ? 'Interview Date' : 'Assessment Due Date'}
-              </label>
-              <input
-                type="date"
-                value={status !== application.status && !deadlineEdited ? '' : stageDueDate}
-                onChange={(e) => { setDeadlineEdited(true); setStageDueDate(e.target.value); }}
-                disabled={status === application.status && Boolean(application.assessmentSubmittedAt || application.interviewCompletedAt)}
-                style={{
-                  width: '100%',
-                  padding: '8px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color)',
-                  backgroundColor: 'var(--bg-subtle)',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.82rem',
-                  outline: 'none'
-                }}
-              />
-            </div>
+            <StageDateFields date={stageDueDate} time={stageTime} selectedInstant={stageInstant} interview={status === 'INTERVIEW'}
+              disabled={isSaving || isArchiving || status === application.status && Boolean(application.assessmentSubmittedAt || application.interviewCompletedAt)}
+              onChange={fields => { setDeadlineEdited(true); setStageDueDate(fields.date); setStageTime(fields.time); setStageInstant(fields.selectedInstant); }} />
           </div>
 
           {application.status === 'OA_TEST' && status === application.status && onAssessmentSubmission && <div className="application-progress application-progress--details">
@@ -357,7 +379,7 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
         >
           <button
             onClick={handleArchive}
-            disabled={isArchiving}
+            disabled={isArchiving || isSaving}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -397,7 +419,7 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
 
             <button
               onClick={handleSave}
-              disabled={isSaving}
+              disabled={isSaving || isArchiving || Boolean(conflict)}
               style={{
                 display: 'flex',
                 alignItems: 'center',

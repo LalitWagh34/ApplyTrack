@@ -7,7 +7,7 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
   const row = {
     id: 'application-a', companyName: 'vault:Acme', roleTitle: 'vault:Engineer',
     notes: 'vault:TypeScript', salaryRange: null, jobUrl: null, location: null,
-    status: 'APPLIED', nextFollowUpDate: null
+    status: 'APPLIED', nextFollowUpDate: null, version: 0, stageDueDate: null as Date | null
   };
   let cacheCalls = 0;
   const writes: Array<Record<string, unknown>> = [];
@@ -15,23 +15,39 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
   const assessment = { ...row, status: 'OA_TEST', stageDueDate: deadline, assessmentSubmittedAt: null as Date | null,
     interviewCompletedAt: null as Date | null, interviewFollowUpAt: null as Date | null, timeline: [] };
   const assessmentEvents: unknown[] = [];
+  let assessmentMode = false;
+  const receipts = new Map<string, { applicationId: string }>();
+  let failWrite = false;
+  let archived = false;
+  let queue = Promise.resolve();
+  const currentRow = () => assessmentMode ? assessment : row;
   const transaction = {
-    $queryRaw: async (_query: TemplateStringsArray, id: string, owner: string) => id === row.id && owner === 'account-a' ? [{ id }] : [],
+    $queryRaw: async (_query: TemplateStringsArray, id: string, owner: string) => id === row.id && owner === 'account-a' && !archived ? [{ id }] : [],
     application: {
-      findUnique: async () => ({ ...assessment }),
-      update: async ({ data }: { data: Partial<Pick<typeof assessment, 'assessmentSubmittedAt' | 'interviewCompletedAt' | 'interviewFollowUpAt'>> & { timeline: { create: unknown } } }) => {
-        const { timeline, ...changes } = data;
-        Object.assign(assessment, changes);
-        assessmentEvents.push(timeline.create);
-        return { ...assessment };
+      findFirst: async () => ({ ...currentRow() }),
+      update: async ({ data }: { data: Record<string, unknown> & { version: { increment: number }; timeline: { create: { id: string; eventType: string } } } }) => {
+        if (failWrite) throw new Error('Simulated transaction failure');
+        const { timeline, version, ...changes } = data;
+        const active = currentRow();
+        Object.assign(active, changes);
+        active.version += version.increment;
+        receipts.set(timeline.create.id, { applicationId: active.id });
+        if (assessmentMode) assessmentEvents.push(timeline.create);
+        writes.push(data);
+        return { ...active };
       }
-    }
+    },
+    timelineEvent: { findUnique: async ({ where }: { where: { id: string } }) => receipts.get(where.id) || null }
   };
   const forbiddenCacheCall = () => { cacheCalls++; throw new Error('Redis application cache must not be accessed'); };
   const stubs: Array<[string, unknown]> = [
     ['@applytrack/database', {
       prisma: {
-        $transaction: async (operation: (client: typeof transaction) => Promise<unknown>) => operation(transaction),
+        $transaction: (operation: (client: typeof transaction) => Promise<unknown>) => {
+          const result = queue.then(() => operation(transaction));
+          queue = result.then(() => undefined, () => undefined);
+          return result;
+        },
         user: { findUnique: async () => ({ preferences: { followUpCadenceDays: 7 } }) },
         application: {
           findMany: async (query: unknown) => { queries.push(query); return [{ ...row }]; },
@@ -85,50 +101,93 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
   assert.equal(queries.length, 4);
   assert.deepEqual((queries[3] as { where: unknown }).where, { userId: 'account-b', isArchived: false, status: 'INTERVIEW' });
   await service.createApplication('account-a', { companyName: 'Acme', roleTitle: 'Engineer' });
-  await service.updateStatus('account-a', row.id, 'INTERVIEW');
-  await service.updateApplication('account-a', row.id, { notes: 'Updated' });
-  await service.archiveApplication('account-a', row.id);
-  await service.batchArchiveApplications('account-a', [row.id]);
-  await service.updateApplication('account-a', row.id, { status: 'INTERVIEW' });
-  assert.deepEqual(writes.at(-1)?.timeline, { create: { eventType: 'STATUS_CHANGED', description: 'Moved stage from APPLIED to INTERVIEW', metadata: { previousStatus: 'APPLIED', newStatus: 'INTERVIEW', source: 'manual' } } });
-  await service.updateApplication('account-a', row.id, { status: 'REJECTED' });
+  await service.updateStatus('account-a', row.id, 'INTERVIEW', row.version);
+  const transition = writes.at(-1)?.timeline as { create: { eventType: string; metadata: unknown } };
+  assert.equal(transition.create.eventType, 'STATUS_CHANGED');
+  assert.deepEqual(transition.create.metadata, { previousStatus: 'APPLIED', newStatus: 'INTERVIEW', source: 'manual' });
+  await service.updateApplication('account-a', row.id, { notes: 'Updated', expectedVersion: row.version });
+  row.stageDueDate = new Date('2026-12-15T09:30:12.345Z');
+  await service.updateApplication('account-a', row.id, { notes: 'Keep appointment time', expectedVersion: row.version });
+  assert.equal(row.stageDueDate.toISOString(), '2026-12-15T09:30:12.345Z');
+  const beforeInvalidDate = writes.length;
+  await assert.rejects(service.updateApplication('account-a', row.id, { stageDueDate: '2026-02-30T09:30:00Z', expectedVersion: row.version }), /valid deadline/);
+  await assert.rejects(service.createApplication('account-a', { companyName: 'Acme', roleTitle: 'Engineer', stageDueDate: '2026-02-30T09:30:00Z' }), /valid deadline/);
+  assert.equal(writes.length, beforeInvalidDate);
+  await service.updateApplication('account-a', row.id, { status: 'REJECTED', expectedVersion: row.version });
   assert.equal(writes.at(-1)?.nextFollowUpDate, null);
-  await service.updateApplication('account-a', row.id, { notes: 'Only notes changed', status: 'APPLIED' });
-  assert.equal(writes.at(-1)?.timeline, undefined);
+  await service.updateApplication('account-a', row.id, { notes: 'Only notes changed', expectedVersion: row.version });
+  assert.equal((writes.at(-1)?.timeline as { create: { eventType: string } }).create.eventType, 'APPLICATION_UPDATED');
+  const baseVersion = row.version;
+  const beforeRetry = writes.length;
+  await Promise.all([
+    service.updateApplication('account-a', row.id, { notes: 'Retried request', expectedVersion: baseVersion }),
+    service.updateApplication('account-a', row.id, { notes: 'Retried request', expectedVersion: baseVersion })
+  ]);
+  assert.equal(writes.length, beforeRetry + 1, 'concurrent duplicate requests write once');
+  await assert.rejects(service.updateApplication('account-a', row.id, { notes: 'Stale edit', expectedVersion: baseVersion }), { name: 'ApplicationConflictError' });
+  await assert.rejects(service.updateApplication('account-a', row.id, { notes: 'Old cache has no version' }), { name: 'ApplicationConflictError' });
+  row.status = 'OFFER'; row.version++;
+  await assert.rejects(service.updateStatus('account-a', row.id, 'INTERVIEW', baseVersion + 1), { name: 'ApplicationConflictError' });
+  assert.equal(row.status, 'OFFER', 'newer Gmail stage remains intact');
+  const retry = await service.updateApplication('account-a', row.id, { notes: 'Retried request', expectedVersion: baseVersion });
+  assert.equal(retry?.status, 'OFFER', 'retry returns the latest state without reapplying');
+  const eventsBeforeFailure = receipts.size;
+  const versionBeforeFailure = row.version;
+  failWrite = true;
+  await assert.rejects(service.updateStatus('account-a', row.id, 'INTERVIEW', row.version), /Simulated transaction failure/);
+  failWrite = false;
+  assert.equal(receipts.size, eventsBeforeFailure);
+  assert.equal(row.version, versionBeforeFailure);
+  const competing = await Promise.allSettled([
+    service.updateApplication('account-a', row.id, { notes: 'First edit', expectedVersion: row.version }),
+    service.updateApplication('account-a', row.id, { notes: 'Other edit', expectedVersion: row.version })
+  ]);
+  assert.equal(competing.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(competing.filter(result => result.status === 'rejected').length, 1);
+  assert.equal(await service.updateStatus('account-b', row.id, 'REJECTED', row.version), null);
+  assert.equal(await service.updateStatus('account-a', 'missing', 'REJECTED', row.version), null);
+  archived = true;
+  assert.equal(await service.updateStatus('account-a', row.id, 'REJECTED', row.version), null);
+  archived = false;
+  assessmentMode = true;
+  const assessmentAction = (action: 'submit' | 'undo') => service.updateAssessmentSubmission('account-a', row.id, action, assessment.version);
+  const interviewAction = (progress: import('./applications.types.js').InterviewProgress) => service.updateInterviewProgress('account-a', row.id, progress, assessment.version);
   assert.equal((await service.updateAssessmentSubmission('account-b', row.id, 'submit')).kind, 'missing');
-  const submitted = await service.updateAssessmentSubmission('account-a', row.id, 'submit');
+  const submitted = await assessmentAction('submit');
   assert.equal(submitted.kind, 'updated');
   assert.ok(assessment.assessmentSubmittedAt instanceof Date);
   assert.equal(assessment.status, 'OA_TEST');
   assert.equal(assessment.stageDueDate, deadline);
   const submittedAt = assessment.assessmentSubmittedAt;
-  await service.updateAssessmentSubmission('account-a', row.id, 'submit');
+  await assessmentAction('submit');
   assert.equal(assessment.assessmentSubmittedAt, submittedAt);
   assert.equal(assessmentEvents.length, 1);
-  await service.updateAssessmentSubmission('account-a', row.id, 'undo');
+  await assessmentAction('undo');
   assert.equal(assessment.assessmentSubmittedAt, null);
   assert.equal(assessment.stageDueDate, deadline);
   assert.deepEqual(assessmentEvents.map(event => (event as { eventType: string }).eventType), ['ASSESSMENT_SUBMITTED', 'ASSESSMENT_REOPENED']);
   assert.deepEqual((assessmentEvents[0] as { metadata: unknown }).metadata, { source: 'manual', originalDeadline: deadline.toISOString() });
   assessment.status = 'INTERVIEW';
-  assert.equal((await service.updateAssessmentSubmission('account-a', row.id, 'submit')).kind, 'wrong-stage');
-  assert.equal((await service.updateInterviewProgress('account-a', row.id, { action: 'follow-up', followUpAt: '2026-12-16T00:00:00Z' })).kind, 'not-completed');
+  await assert.rejects(assessmentAction('submit'), /stage changed/);
+  await assert.rejects(interviewAction({ action: 'follow-up', followUpAt: '2026-12-16T00:00:00Z' }), /before scheduling/);
   const followUpAt = '2026-12-16T00:00:00.000Z';
-  const completed = await service.updateInterviewProgress('account-a', row.id, { action: 'complete', followUpAt });
+  const completed = await interviewAction({ action: 'complete', followUpAt });
   assert.equal(completed.kind, 'updated');
   assert.ok(assessment.interviewCompletedAt instanceof Date);
   assert.equal(assessment.interviewFollowUpAt?.toISOString(), followUpAt);
   assert.equal(assessment.status, 'INTERVIEW');
   assert.equal(assessment.stageDueDate, deadline);
-  await service.updateInterviewProgress('account-a', row.id, { action: 'complete', followUpAt });
+  await interviewAction({ action: 'complete', followUpAt });
   assert.equal(assessmentEvents.length, 3);
-  await service.updateInterviewProgress('account-a', row.id, { action: 'follow-up', followUpAt: null });
+  await interviewAction({ action: 'follow-up', followUpAt: null });
   assert.equal(assessment.interviewFollowUpAt, null);
-  await service.updateInterviewProgress('account-a', row.id, { action: 'undo' });
+  await interviewAction({ action: 'undo' });
   assert.equal(assessment.interviewCompletedAt, null);
   assert.equal(assessment.stageDueDate, deadline);
   assert.deepEqual(assessmentEvents.slice(2).map(event => (event as { eventType: string }).eventType), [
     'INTERVIEW_COMPLETED', 'INTERVIEW_FOLLOW_UP_UPDATED', 'INTERVIEW_REOPENED'
   ]);
   assert.equal(cacheCalls, 0);
+  await service.archiveApplication('account-a', row.id);
+  await service.batchArchiveApplications('account-a', [row.id]);
 });

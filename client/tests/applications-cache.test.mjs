@@ -23,7 +23,7 @@ const configUrl = `data:text/javascript;base64,${Buffer.from(`export const API_E
   PROFILE: '/api/v1/profile',
   AUTH: { ME: '/api/v1/auth/me', LOGOUT: '/api/v1/auth/logout', EXCHANGE: '/api/v1/auth/exchange' }
 };`).toString('base64')}`;
-const { applicationsApi } = await import(moduleUrl('../src/features/applications/api/applicationsApi.ts', [
+const { applicationsApi, ApplicationConflictError } = await import(moduleUrl('../src/features/applications/api/applicationsApi.ts', [
   ["from '../cache/applicationsCache.js'", `from '${cacheUrl}'`],
   ["from '../../../config/api.config.js'", `from '${configUrl}'`]
 ]));
@@ -796,7 +796,75 @@ test('an edit response from the previous account cannot alter the current accoun
   storage.setItem('applytrack_token', token('account-b'));
   applicationsCache.write(applicationsCache.getSession(), list(application('b')));
   network.resolve(response(application('a', { notes: 'Private A' })));
-  await editing;
+  await assert.rejects(editing, /Account changed/);
+  assert.deepEqual(applicationsCache.read(), list(application('b')));
+});
+
+test('conflicts reload the current card without retrying a stale or unversioned mutation', async t => {
+  browser(t);
+  const latest = application('a', { status: 'OFFER', version: 4 });
+  applicationsCache.write(applicationsCache.getSession(), list(application('a')));
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({ url, options });
+    return options.method === 'PATCH'
+      ? new Response(JSON.stringify({ code: 'APPLICATION_CONFLICT', error: 'Changed' }), { status: 409 })
+      : response(latest);
+  });
+  await assert.rejects(applicationsApi.update('a', { notes: 'Unsaved' }), error => {
+    assert.ok(error instanceof ApplicationConflictError);
+    assert.deepEqual(error.currentApplication, latest);
+    return true;
+  });
+  assert.equal(requests.length, 2);
+  assert.equal(requests.filter(request => request.options.method === 'PATCH').length, 1);
+  assert.deepEqual(applicationsCache.read(), list(latest));
+});
+
+test('versioned stage changes send the displayed revision and cache the returned revision', async t => {
+  browser(t);
+  applicationsCache.write(applicationsCache.getSession(), list(application('a', { version: 3 })));
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.deepEqual(JSON.parse(options.body), { status: 'INTERVIEW', expectedVersion: 3 });
+    return response(application('a', { status: 'INTERVIEW', version: 4 }));
+  });
+  assert.equal((await applicationsApi.updateStatus('a', 'INTERVIEW', 3)).version, 4);
+  assert.equal(applicationsCache.read().applications[0].version, 4);
+});
+
+test('a late mutation cannot replace a newer revision or restore an archived cached card', async t => {
+  browser(t);
+  applicationsCache.write(applicationsCache.getSession(), list(application('a', { version: 3 })));
+  const network = deferred();
+  t.mock.method(globalThis, 'fetch', () => network.promise);
+  const saving = applicationsApi.updateStatus('a', 'INTERVIEW', 3);
+  const newer = application('a', { status: 'OFFER', version: 5 });
+  applicationsCache.upsert(applicationsCache.getSession(), newer);
+  network.resolve(response(application('a', { status: 'INTERVIEW', version: 4 })));
+  assert.deepEqual(await saving, newer);
+  assert.deepEqual(applicationsCache.read(), list(newer));
+  const session = applicationsCache.getSession();
+  applicationsCache.remove(session, ['a']);
+  applicationsCache.upsert(session, newer);
+  assert.deepEqual(applicationsCache.read(), list());
+});
+
+test('switching accounts during conflict reload does not expose or cache the previous card', async t => {
+  const storage = browser(t);
+  const latestRequest = deferred();
+  let notifyRead;
+  const reading = new Promise(resolve => { notifyRead = resolve; });
+  t.mock.method(globalThis, 'fetch', (_url, options) => {
+    if (options.method === 'PATCH') return Promise.resolve(new Response(JSON.stringify({ code: 'APPLICATION_CONFLICT' }), { status: 409 }));
+    notifyRead();
+    return latestRequest.promise;
+  });
+  const saving = applicationsApi.update('a', { notes: 'A', expectedVersion: 1 });
+  await reading;
+  storage.setItem('applytrack_token', token('account-b'));
+  applicationsCache.write(applicationsCache.getSession(), list(application('b')));
+  latestRequest.resolve(response(application('a', { version: 2 })));
+  await assert.rejects(saving, /Account changed/);
   assert.deepEqual(applicationsCache.read(), list(application('b')));
 });
 

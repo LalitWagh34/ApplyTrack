@@ -198,6 +198,7 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
       where: { id: applicationId },
       data: {
         nextFollowUpDate: nextDate,
+        version: { increment: 1 },
         timeline: {
           create: {
             eventType: 'NOTE_ADDED',
@@ -235,7 +236,7 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
       const changed = await transaction.application.updateMany({
         where: { id: applicationId, userId, isArchived: false, followUpCount: expectedFollowUpCount,
           assessmentSubmittedAt: null, interviewCompletedAt: null, hasReply: false, status: { notIn: [ApplicationStatus.OFFER, ApplicationStatus.REJECTED] } },
-        data: { followUpCount: newCount, lastOutboundDate: sentDate, nextFollowUpDate }
+        data: { followUpCount: newCount, lastOutboundDate: sentDate, nextFollowUpDate, version: { increment: 1 } }
       });
       if (changed.count !== 1) {
         const concurrent = await transaction.followUpLog.findUnique({ where: { id: requestId } });

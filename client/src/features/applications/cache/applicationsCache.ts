@@ -20,6 +20,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isApplication(value: unknown): value is Application {
   if (!isRecord(value)) return false;
+  if (value.version !== undefined && (!Number.isSafeInteger(value.version) || Number(value.version) < 0)) return false;
   if (typeof value.id !== 'string' || typeof value.companyName !== 'string'
     || typeof value.roleTitle !== 'string' || typeof value.appliedDate !== 'string'
     || typeof value.status !== 'string' || !STATUSES.includes(value.status)
@@ -61,6 +62,7 @@ export function getCacheUserId(token: string): string | null {
 export function createApplicationsCache(getStorage: () => CacheStorage = () => localStorage) {
   let generation = 0;
   const revisions = new Map<string, number>();
+  const archivedIds = new Map<string, Set<string>>();
   const cacheKey = (userId: string) => `${CACHE_PREFIX}${encodeURIComponent(userId)}`;
 
   const getSession = (): ApplicationCacheSession | null => {
@@ -120,9 +122,12 @@ export function createApplicationsCache(getStorage: () => CacheStorage = () => l
     const current = markChanged(session);
     const cached = read(current);
     if (!current || !cached) return;
+    if (archivedIds.get(current.userId)?.has(application.id)) return;
     const exists = cached.applications.some(item => item.id === application.id);
     const applications = exists
-      ? cached.applications.map(item => item.id === application.id ? application : item)
+      ? cached.applications.map(item => item.id === application.id
+        ? (item.version ?? -1) > (application.version ?? -1) ? item : application
+        : item)
       : [application, ...cached.applications];
     applications.sort((a, b) => Date.parse(b.appliedDate) - Date.parse(a.appliedDate));
     write(current, { applications, totalCount: cached.totalCount + (exists ? 0 : 1) });
@@ -130,6 +135,7 @@ export function createApplicationsCache(getStorage: () => CacheStorage = () => l
 
   const remove = (session: ApplicationCacheSession | null, ids: string[]): void => {
     const current = markChanged(session);
+    if (current) archivedIds.set(current.userId, new Set([...(archivedIds.get(current.userId) || []), ...ids]));
     const cached = read(current);
     if (!current || !cached) return;
     const removedIds = new Set(ids);
@@ -144,6 +150,7 @@ export function createApplicationsCache(getStorage: () => CacheStorage = () => l
     // Invalidate in-flight responses even if browser storage is unavailable.
     generation++;
     revisions.clear();
+    archivedIds.clear();
     try {
       const storage = getStorage();
       const keys: string[] = [LEGACY_CACHE_KEY];

@@ -9,6 +9,7 @@ import { PriorityLevel } from '../types/application.types.js';
 import { X, Plus, Sparkles, Globe, Link2, Building2, Briefcase, ChevronDown, ChevronUp, Calendar } from 'lucide-react';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
 import { useDialogFocus } from '../../../hooks/useDialogFocus.js';
+import { browserTimeZone, serializeStageDate } from '../utils/applicationDates.js';
 
 export interface AddApplicationModalInitialData {
   companyName?: string;
@@ -200,7 +201,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
         location: location.trim() || undefined,
         salaryRange: salaryRange.trim() || undefined,
         priority,
-        stageDueDate: stageDueDate ? new Date(stageDueDate).toISOString() : undefined
+        stageDueDate: serializeStageDate(stageDueDate, '', false) || undefined
       });
 
       onSuccess();
@@ -634,7 +635,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                       }}
                     />
                     <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '2px', display: 'block' }}>
-                      Auto-detected from email sync or can be set manually for OA/Interview stages.
+                      Due by end of the selected day in {browserTimeZone()}. Set an interview time from the Interview stage.
                     </span>
                   </div>
                 </div>

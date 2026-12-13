@@ -673,14 +673,14 @@ export class GmailService {
         if (latestStage && meta.date < latestStage.createdAt) return { updated: false, stageChanged: false, handled: true };
       } else if (!acknowledgement && fresh.lastInboundDate && meta.date < fresh.lastInboundDate) return { updated: false, stageChanged: false, handled: true };
       if (!confirmedStage && !detected && acknowledgement) {
-        if (!fresh.gmailThreadId && meta.threadId) await transaction.application.update({ where: { id: fresh.id }, data: { gmailThreadId: meta.threadId } });
+        if (!fresh.gmailThreadId && meta.threadId) await transaction.application.update({ where: { id: fresh.id }, data: { gmailThreadId: meta.threadId, version: { increment: 1 } } });
         await transaction.timelineEvent.create({ data: { id: eventId, applicationId: fresh.id, eventType: 'APPLICATION_ACKNOWLEDGED', description: cryptoService.encrypt('Application acknowledgement received via Gmail'), createdAt: meta.date, metadata: { source: 'gmail' } } });
         return { updated: false, stageChanged: false, handled: true };
       }
       const ranks: Record<ApplicationStatus, number> = { APPLIED: 1, OA_TEST: 2, INTERVIEW: 3, OFFER: 4, REJECTED: 4, GHOSTED: 0 };
       const terminal = fresh.status === 'OFFER' || fresh.status === 'REJECTED';
       const advance = Boolean(detected && !terminal && detected !== fresh.status && (detected === 'REJECTED' || ranks[detected] > ranks[fresh.status]));
-      const data: Prisma.ApplicationUpdateInput = { hasReply: true, lastInboundDate: fresh.lastInboundDate && fresh.lastInboundDate > meta.date ? fresh.lastInboundDate : meta.date, nextFollowUpDate: null };
+      const data: Prisma.ApplicationUpdateInput = { version: { increment: 1 }, hasReply: true, lastInboundDate: fresh.lastInboundDate && fresh.lastInboundDate > meta.date ? fresh.lastInboundDate : meta.date, nextFollowUpDate: null };
       // Keep a check-in that the user deliberately scheduled after this email.
       if (fresh.interviewCompletedAt && meta.date >= fresh.interviewCompletedAt && fresh.interviewFollowUpAt) {
         const latestCheckIn = await transaction.timelineEvent.findFirst({
@@ -808,6 +808,7 @@ export class GmailService {
           const current = await transaction.application.findFirst({ where: { id: targetId, userId: user.id, isArchived: false }, select: { id: true, gmailThreadId: true, lastOutboundDate: true } });
           if (!current) return { kind: 'skipped' as const };
           await transaction.application.update({ where: { id: targetId, userId: user.id, isArchived: false }, data: {
+            version: { increment: 1 },
             ...(!current.gmailThreadId && { gmailThreadId: meta.threadId }),
             ...(outbound && (!current.lastOutboundDate || meta.date > current.lastOutboundDate) && { lastOutboundDate: meta.date })
           } });

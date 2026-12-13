@@ -16,6 +16,7 @@ export interface TimelineEvent {
 
 export interface Application {
   id: string;
+  version?: number;
   companyName: string;
   companyDomain?: string | null;
   roleTitle: string;
