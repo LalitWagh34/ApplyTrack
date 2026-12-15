@@ -18,3 +18,11 @@ export function parseApplicationDate(value: string | Date | null | undefined, fi
   if (!Number.isFinite(date.getTime())) throw invalid();
   return date;
 }
+
+export function parseAppliedDate(value: string | Date | undefined, now = new Date()): Date | undefined {
+  if (value === undefined) return undefined;
+  const date = parseApplicationDate(value, 'applied');
+  if (!date) throw new ApplicationActionError('Choose when you applied.', 400);
+  if (date.getTime() > now.getTime()) throw new ApplicationActionError('Applied on cannot be in the future.', 400);
+  return date;
+}

@@ -2,6 +2,7 @@ import type { Application, ApplicationStatus, PriorityLevel } from '../types/app
 import { localDateFields } from '../utils/applicationDates.js';
 
 export interface ApplicationDraft {
+  appliedOn: string;
   notes: string;
   status: ApplicationStatus;
   priority: PriorityLevel;
@@ -14,6 +15,7 @@ export interface ApplicationDraft {
 export function draftFromApplication(application: Application): ApplicationDraft {
   const fields = localDateFields(application.stageDueDate);
   return {
+    appliedOn: localDateFields(application.appliedDate).date,
     notes: application.notes || '', status: application.status, priority: application.priority,
     stageDueDate: fields.date, stageTime: fields.time, stageInstant: application.stageDueDate || '', deadlineEdited: false
   };
@@ -24,6 +26,7 @@ export function reviewApplicationDraft(baseline: Application, latest: Applicatio
   const fresh = draftFromApplication(latest);
   return {
     ...fresh,
+    appliedOn: draft.appliedOn !== original.appliedOn ? draft.appliedOn : fresh.appliedOn,
     notes: draft.notes !== original.notes ? draft.notes : fresh.notes,
     priority: draft.priority !== original.priority ? draft.priority : fresh.priority,
     // An edited deadline belongs to the stage the user was editing. Keep that

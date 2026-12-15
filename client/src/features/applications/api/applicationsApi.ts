@@ -140,6 +140,7 @@ export const applicationsApi = {
   },
 
   async create(data: {
+    appliedDate?: string;
     companyName: string;
     roleTitle: string;
     companyDomain?: string;

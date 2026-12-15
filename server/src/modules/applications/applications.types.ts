@@ -13,6 +13,7 @@ export type ApplicationStatusType =
 export type PriorityType = 'LOW' | 'MEDIUM' | 'HIGH';
 
 export interface CreateApplicationDTO {
+  appliedDate?: string | Date;
   companyName: string;
   companyDomain?: string;
   roleTitle: string;
@@ -32,6 +33,7 @@ export type InterviewProgress = {
 };
 
 export interface UpdateApplicationDTO {
+  appliedDate?: string | Date;
   nextFollowUpDate?: string | null;
   expectedVersion?: number;
   assessmentSubmission?: 'submit' | 'undo';

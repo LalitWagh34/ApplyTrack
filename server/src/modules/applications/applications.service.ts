@@ -7,7 +7,7 @@ import { cryptoService } from '../../services/crypto.service.js';
 import { nextFollowUpDate } from '../../services/followup-cadence.js';
 import { createHash } from 'node:crypto';
 import { ApplicationConflictError, ApplicationActionError } from './application-conflict.js';
-import { parseApplicationDate } from './application-dates.js';
+import { parseApplicationDate, parseAppliedDate } from './application-dates.js';
 import { isClosedApplicationStatus } from '../../services/followup-policy.js';
 import {
   CreateApplicationDTO,
@@ -15,6 +15,8 @@ import {
   ApplicationFilterQuery,
   InterviewProgress
 } from './applications.types.js';
+
+interface ManualTimelineEntry { eventType: string; description: string; metadata: Prisma.InputJsonObject }
 
 export class ApplicationsService {
   private async mutateApplication(
@@ -24,7 +26,8 @@ export class ApplicationsService {
     intent: Record<string, unknown>,
     build: (application: Prisma.ApplicationGetPayload<{ include: { timeline: true } }>) => {
       data: Prisma.ApplicationUpdateInput;
-      event?: { eventType: string; description: string; metadata: Prisma.InputJsonObject };
+      event?: ManualTimelineEntry;
+      additionalEvents?: ManualTimelineEntry[];
     } | null
   ) {
     const canonical = Object.fromEntries(Object.entries(intent).sort(([left], [right]) => left.localeCompare(right)));
@@ -44,15 +47,17 @@ export class ApplicationsService {
       if (expectedVersion === undefined || current.version !== expectedVersion) throw new ApplicationConflictError();
       const change = build(current);
       if (!change) return this.decryptApplication(current);
+      const primaryEvent = { id: eventId, ...(change.event || { eventType: 'APPLICATION_UPDATED', description: 'Application details updated', metadata: { source: 'manual' } }) };
+      const extraEvents = (change.additionalEvents || []).map((event, index) => {
+        const extra = createHash('sha256').update(eventId + ':extra:' + index).digest('hex');
+        return { ...event, id: extra.slice(0, 8) + '-' + extra.slice(8, 12) + '-5' + extra.slice(13, 16) + '-a' + extra.slice(17, 20) + '-' + extra.slice(20, 32) };
+      });
       const updated = await transaction.application.update({
         where: { id: applicationId, userId, isArchived: false },
         data: {
           ...change.data,
           version: { increment: 1 },
-          timeline: { create: {
-            id: eventId,
-            ...(change.event || { eventType: 'APPLICATION_UPDATED', description: 'Application details updated', metadata: { source: 'manual' } })
-          } }
+          timeline: { create: extraEvents.length ? [primaryEvent, ...extraEvents] : primaryEvent }
         },
         include
       });
@@ -159,13 +164,14 @@ export class ApplicationsService {
    */
   public async createApplication(userId: string, data: CreateApplicationDTO) {
     const stageDueDate = parseApplicationDate(data.stageDueDate);
-    // Initial follow-up set for 7 days from now
+    const appliedDate = parseAppliedDate(data.appliedDate) ?? new Date();
+    // Historical entries keep their age and initial follow-up schedule.
     const owner = await prisma.user.findUnique({ where: { id: userId }, select: { preferences: true } });
-    const initialFollowUp = nextFollowUpDate(new Date(), owner?.preferences);
+    const initialFollowUp = nextFollowUpDate(appliedDate, owner?.preferences);
 
     const notesValue = data.notes || (data.source ? `Source: ${data.source}` : null);
 
-    const createData: any = {
+    const createData: Prisma.ApplicationUncheckedCreateInput = {
       userId,
       companyName: cryptoService.encrypt(data.companyName),
       companyDomain: data.companyDomain || null,
@@ -176,13 +182,13 @@ export class ApplicationsService {
       notes: notesValue ? cryptoService.encrypt(notesValue) : null,
       priority: (data.priority as PriorityLevel) || PriorityLevel.MEDIUM,
       status: (data.status as ApplicationStatus) || ApplicationStatus.APPLIED,
-      appliedDate: new Date(),
+      appliedDate,
       nextFollowUpDate: isClosedApplicationStatus(data.status || 'APPLIED') ? null : initialFollowUp,
       timeline: {
         create: {
           eventType: 'STATUS_CHANGED',
           description: `Applied to ${data.companyName} for ${data.roleTitle}`,
-          metadata: { stage: data.status || ApplicationStatus.APPLIED }
+          metadata: { stage: data.status || ApplicationStatus.APPLIED, appliedDate: appliedDate.toISOString() }
         }
       }
     };
@@ -210,6 +216,8 @@ export class ApplicationsService {
   }
 
   public async updateApplication(userId: string, applicationId: string, data: UpdateApplicationDTO) {
+    const appliedDate = parseAppliedDate(data.appliedDate);
+    const owner = appliedDate ? await prisma.user.findUnique({ where: { id: userId }, select: { preferences: true } }) : null;
     const stageDueDate = parseApplicationDate(data.stageDueDate);
     const requestedFollowUp = parseApplicationDate(data.nextFollowUpDate, 'follow-up');
     const { expectedVersion, ...intent } = data;
@@ -223,6 +231,22 @@ export class ApplicationsService {
       if (data.companyDomain !== undefined) update.companyDomain = data.companyDomain;
       if (data.priority) update.priority = data.priority as PriorityLevel;
       const changedStage = data.status && data.status !== existing.status;
+      const appliedDateChanged = Boolean(appliedDate && appliedDate.getTime() !== existing.appliedDate.getTime());
+      let appliedDateEvent: ManualTimelineEntry | undefined;
+      if (appliedDateChanged && appliedDate) {
+        const recordedMail = [existing.lastInboundDate, existing.lastOutboundDate].filter((date): date is Date => Boolean(date));
+        if (recordedMail.some(date => appliedDate > date)) throw new ApplicationActionError('Applied on must be on or before recorded application emails.', 400);
+        update.appliedDate = appliedDate;
+        const originalReminder = nextFollowUpDate(existing.appliedDate, owner?.preferences);
+        if (!isClosedApplicationStatus(existing.status) && !isClosedApplicationStatus(data.status || existing.status) && !existing.hasReply && !existing.lastOutboundDate
+          && !existing.assessmentSubmittedAt && !existing.interviewCompletedAt && existing.followUpCount === 0
+          && existing.nextFollowUpDate?.getTime() === originalReminder.getTime()) {
+          update.nextFollowUpDate = nextFollowUpDate(appliedDate, owner?.preferences);
+        }
+        appliedDateEvent = { eventType: 'APPLIED_DATE_CHANGED', description: 'Corrected the original applied date', metadata: {
+          source: 'manual', previousAppliedDate: existing.appliedDate.toISOString(), newAppliedDate: appliedDate.toISOString()
+        } };
+      }
       const reopening = changedStage && isClosedApplicationStatus(existing.status) && !isClosedApplicationStatus(data.status!);
       if (requestedFollowUp !== undefined && !reopening) throw new ApplicationActionError('Choose a follow-up date when reopening a closed application.', 400);
       if (requestedFollowUp && requestedFollowUp.getTime() <= Date.now()) throw new ApplicationActionError('Choose a future follow-up date.', 400);
@@ -247,7 +271,8 @@ export class ApplicationsService {
           eventType: 'STATUS_CHANGED',
           description: 'Moved stage from ' + existing.status + ' to ' + data.status,
           metadata: { previousStatus: existing.status, newStatus: data.status!, source: 'manual' }
-        } })
+        } }),
+        ...(appliedDateEvent && (changedStage ? { additionalEvents: [appliedDateEvent] } : { event: appliedDateEvent }))
       };
     });
   }

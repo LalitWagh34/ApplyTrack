@@ -183,3 +183,21 @@ test('application details retain the primary link and expose each additional Gma
   assert.equal(text(links[0]), 'Primary conversation');
   assert.equal(links[1].props.href, 'https://mail.google.com/mail/u/0/#all/assessment');
 });
+
+test('date corrections are sent explicitly while notes-only saves preserve the original timestamp', async () => {
+  for (const correction of ['2020-11-01', null]) {
+    hooks.reset(); api.conflictWith(latest);
+    const application = { ...original, appliedDate: '2020-11-20T04:30:12.345Z' };
+    const element = ApplicationModal({ application, isOpen: true, onClose: () => {}, onUpdateSuccess: () => {} });
+    const render = () => { hooks.render(); return nodes(element.type(element.props)); };
+    let tree = render();
+    if (correction) tree.find(node => node.props?.id === 'application-original-applied-on').props.onChange({ target: { value: correction } });
+    else tree.find(node => node.type === 'textarea').props.onChange({ target: { value: 'Only notes changed' } });
+    tree = render();
+    await tree.find(node => node.type === 'button' && text(node).includes('Save Changes')).props.onClick();
+    if (correction) {
+      const instant = new Date(api.writes[0].data.appliedDate);
+      assert.equal(instant.getFullYear(), 2020); assert.equal(instant.getDate(), 1);
+    } else assert.equal(api.writes[0].data.appliedDate, undefined);
+  }
+});

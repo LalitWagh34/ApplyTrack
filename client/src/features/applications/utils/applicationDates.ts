@@ -55,3 +55,12 @@ export function serializeStageDate(date: string, time: string, interview: boolea
   if (localDateFields(endOfDay.toISOString()).date !== date) throw new Error('This calendar date does not exist in your timezone. Choose another date.');
   return endOfDay.toISOString();
 }
+
+export function serializeAppliedDate(date: string, now = new Date()): string {
+  if (!date) throw new Error('Choose when you applied.');
+  validCalendarDate(date);
+  if (date > localDateFields(now.toISOString()).date) throw new Error('Applied on cannot be in the future.');
+  const startOfDay = new Date(date + 'T00:00:00');
+  if (localDateFields(startOfDay.toISOString()).date !== date) throw new Error('This applied date does not exist in your timezone. Choose another date.');
+  return startOfDay.toISOString();
+}

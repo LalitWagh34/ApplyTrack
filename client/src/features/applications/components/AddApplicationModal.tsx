@@ -1,7 +1,7 @@
 /**
  * Add Application Modal
  * Ultra-Fast 5-Second Linear-style dialog to track job applications
- * Features auto-domain extraction from Job URL and Company Name for Pillar 3 matching
+ * Employer domains are entered or explicitly confirmed before email matching.
  */
 import React, { useState, useEffect } from 'react';
 import { applicationsApi } from '../api/applicationsApi.js';
@@ -9,7 +9,8 @@ import { PriorityLevel } from '../types/application.types.js';
 import { X, Plus, Sparkles, Globe, Link2, Building2, Briefcase, ChevronDown, ChevronUp, Calendar } from 'lucide-react';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
 import { useDialogFocus } from '../../../hooks/useDialogFocus.js';
-import { browserTimeZone, serializeStageDate } from '../utils/applicationDates.js';
+import { browserTimeZone, localDateFields, serializeAppliedDate, serializeStageDate } from '../utils/applicationDates.js';
+import { jobDomainSuggestion, normalizeCompanyDomain } from '../utils/companyDomain.js';
 
 export interface AddApplicationModalInitialData {
   companyName?: string;
@@ -37,43 +38,6 @@ const SOURCES = [
 
 type ApplicationSource = typeof SOURCES[number];
 
-/**
- * Extracts base domain from URL (e.g. careers.swiggy.com -> swiggy.com)
- */
-function extractBaseDomain(urlStr: string): { domain: string; detectedSource?: ApplicationSource } | null {
-  try {
-    let clean = urlStr.trim();
-    if (!clean) return null;
-    if (!/^https?:\/\//i.test(clean)) {
-      clean = 'https://' + clean;
-    }
-    const parsed = new URL(clean);
-    let host = parsed.hostname.toLowerCase();
-    if (host.startsWith('www.')) host = host.slice(4);
-
-    // Identify common portals
-    if (host.includes('linkedin.com')) {
-      return { domain: '', detectedSource: 'LinkedIn' };
-    }
-    if (host.includes('internshala.com')) {
-      return { domain: '', detectedSource: 'Internshala' };
-    }
-    if (host.includes('indeed.com') || host.includes('naukri.com')) {
-      return { domain: '', detectedSource: 'Indeed / Naukri' };
-    }
-
-    // Extract base domain for company career pages
-    const parts = host.split('.');
-    if (parts.length >= 2) {
-      const baseDomain = parts.slice(-2).join('.');
-      return { domain: baseDomain, detectedSource: 'Careers Page' };
-    }
-    return { domain: host, detectedSource: 'Careers Page' };
-  } catch {
-    return null;
-  }
-}
-
 export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
   isOpen,
   onClose,
@@ -82,6 +46,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
 }) => {
   const [companyName, setCompanyName] = useState('');
   const [roleTitle, setRoleTitle] = useState('');
+  const [appliedOn, setAppliedOn] = useState(() => localDateFields(new Date().toISOString()).date);
   const [source, setSource] = useState<ApplicationSource>('LinkedIn');
   const [jobUrl, setJobUrl] = useState('');
   const [companyDomain, setCompanyDomain] = useState('');
@@ -98,55 +63,46 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
   const [error, setError] = useState('');
   const dialogRef = useDialogFocus(isOpen, onClose, !isSubmitting);
 
+  useEffect(() => {
+    if (isOpen) setAppliedOn(localDateFields(new Date().toISOString()).date);
+  }, [isOpen]);
+
   // Auto-populate when opened with initialData (e.g. from Mobile Share Target or LinkedIn)
   useEffect(() => {
     if (isOpen && initialData) {
       if (initialData.companyName) setCompanyName(initialData.companyName);
       if (initialData.roleTitle) setRoleTitle(initialData.roleTitle);
       if (initialData.source) setSource(initialData.source as ApplicationSource);
-      if (initialData.companyDomain) setCompanyDomain(initialData.companyDomain);
+      if (!isDomainManuallyEdited) setCompanyDomain(initialData.companyDomain || '');
       if (initialData.jobUrl) {
         setJobUrl(initialData.jobUrl);
-        const extracted = extractBaseDomain(initialData.jobUrl);
+        const extracted = jobDomainSuggestion(initialData.jobUrl);
         if (extracted?.detectedSource && !initialData.source) {
           setSource(extracted.detectedSource);
-        }
-        if (extracted?.domain && !initialData.companyDomain) {
-          setCompanyDomain(extracted.domain);
         }
       }
     }
   }, [isOpen, initialData]);
 
-  // Auto-extract domain or source when Job URL changes
+  // Detect the source, but never save a job site's hostname as the employer.
   const handleJobUrlChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setJobUrl(val);
 
-    const extracted = extractBaseDomain(val);
+    const extracted = jobDomainSuggestion(val);
     if (extracted) {
       if (extracted.detectedSource) {
         setSource(extracted.detectedSource);
       }
-      if (extracted.domain && !isDomainManuallyEdited) {
-        setCompanyDomain(extracted.domain);
-      }
     }
+    if (!isDomainManuallyEdited) setCompanyDomain('');
   };
 
-  // Auto-generate domain placeholder when Company Name is typed
+  // A company name does not establish its email domain.
   const handleCompanyNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const name = e.target.value;
     setCompanyName(name);
 
-    if (!isDomainManuallyEdited && !jobUrl.trim()) {
-      const cleanSlug = name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (cleanSlug) {
-        setCompanyDomain(`${cleanSlug}.com`);
-      } else {
-        setCompanyDomain('');
-      }
-    }
   };
 
   const handleDomainChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -173,6 +129,14 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
   }, [isOpen]);
 
   if (!isOpen) return null;
+  const suggestedDomain = jobDomainSuggestion(jobUrl)?.domain;
+  const confirmDomain = (value: string) => {
+    const normalized = normalizeCompanyDomain(value);
+    if (!normalized) { setError('Enter a valid employer domain, such as company.in or company.io.'); return; }
+    setCompanyDomain(normalized);
+    setIsDomainManuallyEdited(true);
+    setError('');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -187,15 +151,19 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
         if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') throw new Error('Unsupported link');
       } catch { setError('Enter a full http:// or https:// job URL.'); return; }
     }
+    const normalizedDomain = companyDomain.trim() ? normalizeCompanyDomain(companyDomain) : null;
+    if (companyDomain.trim() && !normalizedDomain) { setError('Enter a valid employer domain, such as company.in or company.io.'); return; }
+    if (normalizedDomain && !isDomainManuallyEdited) { setError('Confirm the imported employer domain below, or clear it to save without one.'); return; }
 
     setIsSubmitting(true);
     setError('');
 
     try {
       await applicationsApi.create({
+        appliedDate: serializeAppliedDate(appliedOn),
         companyName: companyName.trim(),
         roleTitle: roleTitle.trim(),
-        companyDomain: companyDomain.trim() || undefined,
+        companyDomain: normalizedDomain || undefined,
         jobUrl: jobUrl.trim() || undefined,
         source,
         location: location.trim() || undefined,
@@ -274,7 +242,7 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                 Track New Application
               </h3>
               <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                Quick 5-second entry • Auto domain & stage tracking
+                Quick entry • Optional employer domain
               </p>
             </div>
           </div>
@@ -397,7 +365,8 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                   color: 'var(--text-secondary)',
                   marginBottom: '5px'
                 }}
-                title="Used by ApplyTracker to auto-match incoming test/interview emails"
+                htmlFor="application-domain"
+                title="An optional employer email domain can help match incoming emails"
               >
                 <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                   <Globe size={13} />
@@ -413,14 +382,15 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                     backgroundColor: 'var(--accent-subtle)'
                   }}
                 >
-                  ⚡ Auto-matched for Email Sync
+                  Optional
                 </span>
               </label>
               <input
+                id="application-domain"
                 type="text"
                 value={companyDomain}
                 onChange={handleDomainChange}
-                placeholder="e.g. swiggy.com or google.com"
+                placeholder="e.g. company.in or company.io"
                 style={{
                   width: '100%',
                   padding: '8px 12px',
@@ -432,6 +402,15 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
                   outline: 'none'
                 }}
               />
+              <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '6px' }}>Use the employer's email domain, which may differ from the job website. Leave blank if unsure.</p>
+              {companyDomain.trim() && !isDomainManuallyEdited && <div style={{ fontSize: '0.75rem', marginTop: '8px' }}>
+                <span>Imported domain — confirm it before saving. </span>
+                <button type="button" className="application-progress-action" onClick={() => confirmDomain(companyDomain)}>Confirm domain</button>
+              </div>}
+              {!companyDomain.trim() && !isDomainManuallyEdited && suggestedDomain && <div style={{ fontSize: '0.75rem', marginTop: '8px', overflowWrap: 'anywhere' }}>
+                <span>Website host from your link: {suggestedDomain}. </span>
+                <button type="button" className="application-progress-action" onClick={() => confirmDomain(suggestedDomain)}>Use this domain</button>
+              </div>}
             </div>
 
             {/* 2. Role Title */}
@@ -461,6 +440,13 @@ export const AddApplicationModal: React.FC<AddApplicationModalProps> = ({
             </div>
 
             {/* 3. Source Selector (Linear-Style Pill Strip) */}
+            <div>
+              <label htmlFor="application-applied-on" style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}><Calendar size={13} />Applied on</label>
+              <input id="application-applied-on" type="date" required value={appliedOn} max={localDateFields(new Date().toISOString()).date}
+                onChange={event => setAppliedOn(event.target.value)} style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)', fontSize: '0.84rem' }} />
+              <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '6px' }}>Defaults to today. Choose the original date if you applied earlier.</p>
+            </div>
+
             <div>
               <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
                 Application Source

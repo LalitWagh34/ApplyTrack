@@ -27,10 +27,10 @@ export function errorHandler(error: FastifyError, request: FastifyRequest, reply
 
   // 2. Handle Fastify schema validation errors
   if (error.validation) {
-    const invalidDate = error.validation.some(issue => /stageDueDate|followUpAt|nextFollowUpDate/.test(issue.instancePath || ''));
+    const invalidDate = error.validation.some(issue => /stageDueDate|followUpAt|nextFollowUpDate|appliedDate/.test(issue.instancePath || ''));
     return reply.status(400).send({
       success: false,
-      error: invalidDate ? 'Enter a valid deadline or follow-up date and time including its timezone.' : 'Validation Error',
+      error: invalidDate ? 'Enter a valid application, deadline or follow-up date and time including its timezone.' : 'Validation Error',
       details: error.validation
     });
   }

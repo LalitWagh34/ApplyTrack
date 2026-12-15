@@ -8,10 +8,12 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
     id: 'application-a', companyName: 'vault:Acme', roleTitle: 'vault:Engineer',
     notes: 'vault:TypeScript', salaryRange: null, jobUrl: null, location: null,
     status: 'APPLIED', nextFollowUpDate: null as Date | null, version: 0, stageDueDate: null as Date | null,
-    hasReply: false, lastInboundDate: null as Date | null
+    hasReply: false, lastInboundDate: null as Date | null, lastOutboundDate: null as Date | null,
+    appliedDate: new Date(Date.now() - 5 * 86400000), followUpCount: 0
   };
   let cacheCalls = 0;
   const writes: Array<Record<string, unknown>> = [];
+  const creations: Array<Record<string, unknown>> = [];
   const deadline = new Date('2026-12-10T16:30:00Z');
   const assessment = { ...row, status: 'OA_TEST', stageDueDate: deadline, assessmentSubmittedAt: null as Date | null,
     interviewCompletedAt: null as Date | null, interviewFollowUpAt: null as Date | null, timeline: [] };
@@ -26,14 +28,16 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
     $queryRaw: async (_query: TemplateStringsArray, id: string, owner: string) => id === row.id && owner === 'account-a' && !archived ? [{ id }] : [],
     application: {
       findFirst: async () => ({ ...currentRow() }),
-      update: async ({ data }: { data: Record<string, unknown> & { version: { increment: number }; timeline: { create: { id: string; eventType: string } } } }) => {
+      update: async ({ data }: { data: Record<string, unknown> & { version: { increment: number }; timeline: { create: { id: string; eventType: string } | Array<{ id: string; eventType: string }> } } }) => {
         if (failWrite) throw new Error('Simulated transaction failure');
         const { timeline, version, ...changes } = data;
         const active = currentRow();
         Object.assign(active, changes);
         active.version += version.increment;
-        receipts.set(timeline.create.id, { applicationId: active.id });
-        if (assessmentMode) assessmentEvents.push(timeline.create);
+        for (const event of Array.isArray(timeline.create) ? timeline.create : [timeline.create]) {
+          receipts.set(event.id, { applicationId: active.id });
+          if (assessmentMode) assessmentEvents.push(event);
+        }
         writes.push(data);
         return { ...active };
       }
@@ -54,7 +58,7 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
           findMany: async (query: unknown) => { queries.push(query); return [{ ...row }]; },
           count: async () => 1,
           findFirst: async () => row,
-          create: async () => row,
+          create: async ({ data }: { data: Record<string, unknown> }) => { creations.push(data); return { ...row, ...data }; },
           update: async (args: { data: Record<string, unknown> }) => { writes.push(args.data); return row; },
           updateMany: async () => ({ count: 1 })
         }
@@ -102,6 +106,51 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
   assert.equal(queries.length, 4);
   assert.deepEqual((queries[3] as { where: unknown }).where, { userId: 'account-b', isArchived: false, status: 'INTERVIEW' });
   await service.createApplication('account-a', { companyName: 'Acme', roleTitle: 'Engineer' });
+  await t.test('historical manual creation uses the original date for age and the first reminder', async () => {
+    const applied = new Date(Date.now() - 30 * 86400000);
+    const created = await service.createApplication('account-a', { companyName: 'Acme', roleTitle: 'Engineer', appliedDate: applied.toISOString() });
+    assert.equal(created.appliedDate.toISOString(), applied.toISOString());
+    const record = creations.at(-1)!;
+    assert.equal((record.nextFollowUpDate as Date).getTime(), applied.getTime() + 7 * 86400000);
+    assert.equal((record.timeline as { create: { metadata: { appliedDate: string } } }).create.metadata.appliedDate, applied.toISOString());
+    const count = creations.length;
+    await assert.rejects(service.createApplication('account-a', { companyName: 'Acme', roleTitle: 'Engineer', appliedDate: new Date(Date.now() + 86400000) }), /future/);
+    await assert.rejects(service.createApplication('account-a', { companyName: 'Acme', roleTitle: 'Engineer', appliedDate: '2026-02-30T00:00:00Z' }), /valid applied/);
+    assert.equal(creations.length, count);
+  });
+  await t.test('date corrections adjust only untouched first reminders and atomically audit combined edits once', async () => {
+    row.nextFollowUpDate = new Date(row.appliedDate.getTime() + 7 * 86400000);
+    const originalDate = row.appliedDate.toISOString();
+    const corrected = new Date(Date.now() - 35 * 86400000).toISOString();
+    const version = row.version;
+    await service.updateApplication('account-a', row.id, { appliedDate: corrected, expectedVersion: version });
+    assert.equal(row.appliedDate.toISOString(), corrected);
+    assert.equal((writes.at(-1)?.nextFollowUpDate as Date).getTime(), Date.parse(corrected) + 7 * 86400000);
+    const event = (writes.at(-1)?.timeline as { create: { eventType: string; metadata: Record<string, unknown> } }).create;
+    assert.equal(event.eventType, 'APPLIED_DATE_CHANGED');
+    assert.equal(event.metadata.previousAppliedDate, originalDate); assert.equal(event.metadata.newAppliedDate, corrected);
+    const afterFirst = receipts.size;
+    await service.updateApplication('account-a', row.id, { appliedDate: corrected, expectedVersion: version });
+    assert.equal(receipts.size, afterFirst);
+    const custom = new Date(Date.now() + 18 * 86400000); row.nextFollowUpDate = custom;
+    await service.updateApplication('account-a', row.id, { appliedDate: new Date(Date.now() - 36 * 86400000), expectedVersion: row.version });
+    assert.equal(row.nextFollowUpDate, custom, 'a snoozed or explicitly scheduled reminder is preserved');
+    row.lastOutboundDate = new Date(Date.now() - 86400000);
+    row.nextFollowUpDate = new Date(row.appliedDate.getTime() + 7 * 86400000);
+    const sentReminder = row.nextFollowUpDate;
+    await service.updateApplication('account-a', row.id, { appliedDate: new Date(Date.now() - 37 * 86400000), expectedVersion: row.version });
+    assert.equal(row.nextFollowUpDate, sentReminder, 'outbound-email history anchors its reminder');
+    await assert.rejects(service.updateApplication('account-a', row.id, { appliedDate: new Date(Date.now() - 3600000), expectedVersion: row.version }), /recorded application emails/);
+    const combinedDate = new Date(Date.now() - 38 * 86400000).toISOString();
+    const combinedVersion = row.version;
+    await service.updateApplication('account-a', row.id, { status: 'INTERVIEW', appliedDate: combinedDate, expectedVersion: combinedVersion });
+    const both = (writes.at(-1)?.timeline as { create: Array<{ eventType: string }> }).create;
+    assert.deepEqual(both.map(item => item.eventType), ['STATUS_CHANGED', 'APPLIED_DATE_CHANGED']);
+    const afterBoth = receipts.size;
+    await service.updateApplication('account-a', row.id, { status: 'INTERVIEW', appliedDate: combinedDate, expectedVersion: combinedVersion });
+    assert.equal(receipts.size, afterBoth);
+    row.status = 'APPLIED'; row.lastOutboundDate = null; row.nextFollowUpDate = null;
+  });
   await service.updateStatus('account-a', row.id, 'INTERVIEW', row.version);
   const transition = writes.at(-1)?.timeline as { create: { eventType: string; metadata: unknown } };
   assert.equal(transition.create.eventType, 'STATUS_CHANGED');

@@ -7,7 +7,7 @@ import { Application, ApplicationStatus, PriorityLevel, type InterviewProgress }
 import { applicationsApi, ApplicationConflictError } from '../api/applicationsApi.js';
 import { draftFromApplication, reviewApplicationDraft, type ApplicationDraft } from './applicationDraft.js';
 import { StageDateFields } from './StageDateFields.js';
-import { serializeStageDate } from '../utils/applicationDates.js';
+import { localDateFields, serializeAppliedDate, serializeStageDate } from '../utils/applicationDates.js';
 import { X, Trash2, Save, Calendar, CheckCircle2 } from 'lucide-react';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
 import { useModalScrollLock } from '../../../hooks/useDialogFocus.js';
@@ -47,6 +47,7 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
   const [conflict, setConflict] = useState<{ latest: Application | null } | null>(null);
 
   const [notes, setNotes] = useState(application.notes || '');
+  const [appliedOn, setAppliedOn] = useState(() => draftFromApplication(application).appliedOn);
   const [status, setStatus] = useState<ApplicationStatus>(initialStatus || application.status);
   const [reopenFollowUp, setReopenFollowUp] = useState('');
   const reopening = ['OFFER', 'REJECTED', 'GHOSTED'].includes(baseline.current.status) && !['OFFER', 'REJECTED', 'GHOSTED'].includes(status);
@@ -74,6 +75,7 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
     try {
       await applicationsApi.update(application.id, {
         expectedVersion: baseline.current.version,
+        ...(appliedOn !== draftFromApplication(baseline.current).appliedOn && { appliedDate: serializeAppliedDate(appliedOn) }),
         notes,
         ...(status !== baseline.current.status && { status }),
         ...(reopening && { nextFollowUpDate: serializeStageDate(reopenFollowUp, '', false) }),
@@ -93,11 +95,12 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
   const resolveConflict = (keepEdits: boolean) => {
     if (!conflict?.latest) return;
     const latest = conflict.latest;
-    const draft: ApplicationDraft = { notes, status, priority, stageDueDate, stageTime, stageInstant, deadlineEdited };
+    const draft: ApplicationDraft = { notes, appliedOn, status, priority, stageDueDate, stageTime, stageInstant, deadlineEdited };
     const reviewed = keepEdits ? reviewApplicationDraft(baseline.current, latest, draft) : draftFromApplication(latest);
     baseline.current = latest;
     setReviewedApplication(latest);
     setNotes(reviewed.notes);
+    setAppliedOn(reviewed.appliedOn);
     setStatus(reviewed.status);
     setPriority(reviewed.priority);
     setStageDueDate(reviewed.stageDueDate);
@@ -311,6 +314,12 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
           </section>}
           {assessmentError && <p role="alert">{assessmentError}</p>}
           {/* Notes Editor */}
+          <div style={{ marginBottom: '20px' }}>
+            <label htmlFor="application-original-applied-on" style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>Applied on</label>
+            <input id="application-original-applied-on" type="date" value={appliedOn} max={localDateFields(new Date().toISOString()).date} disabled={isSaving || isArchiving}
+              onChange={event => setAppliedOn(event.target.value)} style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)', fontSize: '0.82rem' }} />
+            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '6px' }}>Date corrections are recorded in the timeline. Custom reminders and sent-email history are preserved.</p>
+          </div>
           {linkedThreads.length > 0 && <section aria-label="Linked Gmail conversations" style={{ marginBottom: '20px' }}>
             <h3 style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '8px' }}>Linked Gmail conversations</h3>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>{linkedThreads.map((threadId, index) =>
@@ -362,6 +371,9 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
                     <CheckCircle2 size={15} style={{ color: 'var(--accent)', marginTop: '2px', flexShrink: 0 }} />
                     <div style={{ flex: 1 }}>
                       <p style={{ color: 'var(--text-primary)' }}>{evt.description}</p>
+                      {evt.eventType === 'APPLIED_DATE_CHANGED' && typeof evt.metadata?.previousAppliedDate === 'string' && typeof evt.metadata?.newAppliedDate === 'string'
+                        && Number.isFinite(Date.parse(evt.metadata.previousAppliedDate)) && Number.isFinite(Date.parse(evt.metadata.newAppliedDate)) &&
+                        <p>{new Date(evt.metadata.previousAppliedDate).toLocaleDateString()} → {new Date(evt.metadata.newAppliedDate).toLocaleDateString()}</p>}
                       {typeof evt.metadata?.originalDeadline === 'string' && Number.isFinite(Date.parse(evt.metadata.originalDeadline)) &&
                         <p>Original deadline {new Date(evt.metadata.originalDeadline).toLocaleString()}</p>}
                       {typeof evt.metadata?.followUpAt === 'string' && Number.isFinite(Date.parse(evt.metadata.followUpAt)) &&
