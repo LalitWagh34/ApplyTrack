@@ -36,7 +36,7 @@ export class ApplicationsService {
         WHERE "id" = ${applicationId} AND "userId" = ${userId} AND "isArchived" = false
         FOR UPDATE`;
       if (!locked.length) return null;
-      const include = { timeline: { take: 5, orderBy: { createdAt: 'desc' as const } } };
+      const include = { timeline: { take: 5, orderBy: { createdAt: 'desc' as const } }, emailThreads: { select: { threadId: true as const, createdAt: true as const }, orderBy: { createdAt: 'asc' as const } } };
       const current = await transaction.application.findFirst({ where: { id: applicationId, userId, isArchived: false }, include });
       if (!current) return null;
       const previous = await transaction.timelineEvent.findUnique({ where: { id: eventId }, select: { applicationId: true } });
@@ -98,6 +98,7 @@ export class ApplicationsService {
         where: whereClause,
         orderBy: [{ appliedDate: 'desc' }, { updatedAt: 'desc' }],
         include: {
+          emailThreads: { select: { threadId: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
           timeline: {
             take: 3,
             orderBy: { createdAt: 'desc' }
@@ -140,6 +141,7 @@ export class ApplicationsService {
         isArchived: false
       },
       include: {
+        emailThreads: { select: { threadId: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
         timeline: {
           orderBy: { createdAt: 'desc' }
         },
@@ -192,7 +194,8 @@ export class ApplicationsService {
     const application = await prisma.application.create({
       data: createData,
       include: {
-        timeline: true
+        timeline: true,
+        emailThreads: { select: { threadId: true, createdAt: true }, orderBy: { createdAt: 'asc' } }
       }
     });
 

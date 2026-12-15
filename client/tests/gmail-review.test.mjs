@@ -112,6 +112,21 @@ test('an unclear preview cannot silently create an Applied card; user must selec
   assert.equal(actions[0].confirmedStage, 'REJECTED');
 });
 
+test('reviewed sent emails show their direction and conversation without offering an employer status change', async t => {
+  const { EmailReview, state } = await renderFixture(t); const actions = [];
+  const item = { ...page.items[0], direction: 'sent', threadId: 'secondary-thread', suggestedApplicationId: 'existing-card', detectedStage: 'INTERVIEW' };
+  state.index = 0;
+  const tree = EmailReview({ item, applications: [{ id: 'existing-card', companyName: 'Agoda', roleTitle: 'Intern' }], disabled: false,
+    onAction: async (id, action) => { actions.push({ id, action }); } });
+  assert.match(text(tree), /This records an email you sent/);
+  assert.doesNotMatch(text(tree), /Status from this email|Received /);
+  const link = elements(tree).find(node => node.type === 'a');
+  assert.equal(link.props.href, 'https://mail.google.com/mail/u/0/#all/secondary-thread');
+  const confirm = elements(tree).find(node => node.type === 'button' && text(node) === 'Confirm link');
+  assert.equal(confirm.props.disabled, false); confirm.props.onClick();
+  assert.deepEqual(actions[0], { id: item.id, action: { action: 'link', applicationId: 'existing-card', confirmedStage: 'APPLIED' } });
+});
+
 test('recovered email selects its existing card and prevents creating a duplicate', async t => {
   const { EmailReview, state } = await renderFixture(t); const actions = [];
   const item = { ...page.items[0], detectedStage: null, recovery: true, suggestedApplicationId: 'existing-card' };

@@ -169,3 +169,17 @@ test('reopening a closed card offers an optional recruiter date and keeps remind
     } else assert.equal(deadline, null);
   }
 });
+
+test('application details retain the primary link and expose each additional Gmail conversation once', () => {
+  hooks.reset();
+  const application = { ...original, gmailThreadId: 'primary', emailThreads: [
+    { threadId: 'primary', createdAt: '2026-12-01T00:00:00Z' }, { threadId: 'assessment', createdAt: '2026-12-02T00:00:00Z' }
+  ] };
+  const element = ApplicationModal({ application, isOpen: true, onClose: () => {}, onUpdateSuccess: () => {} });
+  hooks.render();
+  const links = nodes(element.type(element.props)).filter(node => node.type === 'a' && node.props.href.includes('mail.google.com'));
+  assert.equal(links.length, 2);
+  assert.equal(links[0].props.href, 'https://mail.google.com/mail/u/0/#all/primary');
+  assert.equal(text(links[0]), 'Primary conversation');
+  assert.equal(links[1].props.href, 'https://mail.google.com/mail/u/0/#all/assessment');
+});

@@ -2,6 +2,7 @@ import { API_ENDPOINTS } from '../../../config/api.config.js';
 import { applicationsCache } from '../cache/applicationsCache.js';
 
 export interface GmailReviewItem {
+  direction?: 'sent' | 'received'; threadId?: string;
   id: string; subject: string; from: string; snippet: string; receivedAt: string | null; expiresAt: string;
   detectedStage: string | null; companyName: string; roleTitle: string; suggestedApplicationId: string | null; error: string | null;
   recovery?: boolean;
@@ -23,6 +24,8 @@ function record(value: unknown): value is Record<string, unknown> { return typeo
 function validPage(value: unknown): value is GmailReviewPage {
   if (!record(value) || !Number.isInteger(value.total) || Number(value.total) < 0 || Number(value.total) > 500 || !Number.isInteger(value.offset) || typeof value.hasMore !== 'boolean' || !Array.isArray(value.items) || value.items.length > 10) return false;
   return value.items.every(item => record(item) && ['id', 'subject', 'from', 'snippet', 'expiresAt', 'companyName', 'roleTitle'].every(key => typeof item[key] === 'string')
+    && (item.direction === undefined || item.direction === 'sent' || item.direction === 'received')
+    && (item.threadId === undefined || typeof item.threadId === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(item.threadId))
     && /^[a-zA-Z0-9_-]{1,200}$/.test(String(item.id)) && Number.isFinite(Date.parse(String(item.expiresAt)))
     && (item.receivedAt === null || typeof item.receivedAt === 'string' && Number.isFinite(Date.parse(item.receivedAt)))
     && (item.detectedStage === null || typeof item.detectedStage === 'string')

@@ -14,10 +14,13 @@ function EmailReview({ item, applications, disabled, onAction }: { item: GmailRe
   const [confirmedStage, setConfirmedStage] = useState<GmailConfirmedStage | ''>(detected && isGmailConfirmedStage(detected) ? detected : '');
   const [separateConfirmed, setSeparateConfirmed] = useState(false);
   const dateLimit = item.receivedAt?.slice(0, 10);
+  const outbound = item.direction === 'sent';
   return <article className="gmail-review-card">
     <div className="gmail-review-email-heading"><h3>{item.subject}</h3><span className="gmail-review-stage">{item.detectedStage?.replace(/_/g, ' ') || 'Needs review'}</span></div>
     {item.from && <p className="gmail-review-from">{item.from}</p>}
-    {item.receivedAt && <p className="gmail-review-date">Received {new Date(item.receivedAt).toLocaleDateString()} · Review expires {new Date(item.expiresAt).toLocaleDateString()}</p>}
+    {item.receivedAt && <p className="gmail-review-date">{outbound ? 'Sent' : 'Received'} {new Date(item.receivedAt).toLocaleDateString()} · Review expires {new Date(item.expiresAt).toLocaleDateString()}</p>}
+    {item.threadId && <a className="gmail-review-date" href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(item.threadId)}`} target="_blank" rel="noreferrer">Open this conversation in Gmail</a>}
+    {outbound && <p className="gmail-review-notice">This records an email you sent. It keeps an existing application's stage and reply history.</p>}
     {item.snippet && <p className="gmail-review-snippet">{item.snippet}</p>}
     {item.recovery && <p className="gmail-review-notice">This earlier review left the application as Applied. Confirm the email’s status for the existing card below.</p>}
     {item.reason === 'possible_duplicate' && <p className="gmail-review-notice">This confirmation may belong to an application already on your board. Link it to keep one card, or confirm that it represents a separate application.</p>}
@@ -38,12 +41,12 @@ function EmailReview({ item, applications, disabled, onAction }: { item: GmailRe
         <p className="gmail-review-date">Confirm when you applied. The received date above is the email date.</p>
       </div>}
       {mode === 'create' && item.reason === 'possible_duplicate' && <label><span><input type="checkbox" checked={separateConfirmed} onChange={event => setSeparateConfirmed(event.target.checked)} /> This is a separate application</span></label>}
-      <label>Status from this email<select value={confirmedStage} onChange={event => { const value = event.target.value; setConfirmedStage(isGmailConfirmedStage(value) ? value : ''); }}>
+      {!outbound && <label>Status from this email<select value={confirmedStage} onChange={event => { const value = event.target.value; setConfirmedStage(isGmailConfirmedStage(value) ? value : ''); }}>
         <option value="">Confirm the status</option>{GMAIL_REVIEW_STAGES.map(stage => <option key={stage} value={stage}>{stage.replace(/_/g, ' ')}</option>)}
-      </select></label>
-      <p className="gmail-review-explanation">Check the original email if this preview does not show its decision. Confirming applies your selected status when it is newer than the last stage change. Deleted applications stay protected.</p>
-      <button className="gmail-review-confirm" type="button" disabled={disabled || !confirmedStage || (mode === 'link' ? !applicationId : !companyName.trim() || !roleTitle.trim() || !appliedDate || item.reason === 'possible_duplicate' && !separateConfirmed)}
-        onClick={() => { if (!confirmedStage) return; void onAction(item.id, mode === 'link' ? { action: 'link', applicationId, confirmedStage } : { action: 'create', companyName: companyName.trim(), roleTitle: roleTitle.trim(), appliedDate, confirmedStage, ...(item.reason === 'possible_duplicate' && { separateApplicationConfirmed: separateConfirmed }) }); }}>Confirm {mode === 'link' ? 'link' : 'application'}</button>
+      </select></label>}
+      {!outbound && <p className="gmail-review-explanation">Check the original email if this preview does not show its decision. Confirming applies your selected status when it is newer than the last stage change. Deleted applications stay protected.</p>}
+      <button className="gmail-review-confirm" type="button" disabled={disabled || !outbound && !confirmedStage || (mode === 'link' ? !applicationId : !companyName.trim() || !roleTitle.trim() || !appliedDate || item.reason === 'possible_duplicate' && !separateConfirmed)}
+        onClick={() => { const selectedStage = outbound ? 'APPLIED' : confirmedStage; if (!selectedStage) return; void onAction(item.id, mode === 'link' ? { action: 'link', applicationId, confirmedStage: selectedStage } : { action: 'create', companyName: companyName.trim(), roleTitle: roleTitle.trim(), appliedDate, confirmedStage: selectedStage, ...(item.reason === 'possible_duplicate' && { separateApplicationConfirmed: separateConfirmed }) }); }}>Confirm {mode === 'link' ? 'link' : 'application'}</button>
     </fieldset>
     <button type="button" className="gmail-review-ignore" disabled={disabled} onClick={() => { void onAction(item.id, { action: 'ignore' }); }}>Ignore this email</button>
   </article>;

@@ -34,6 +34,8 @@ export interface Application {
   nextFollowUpDate?: string | null;
   followUpCount: number;
   hasReply: boolean;
+  gmailThreadId?: string | null;
+  emailThreads?: Array<{ threadId: string; createdAt: string }>;
   lastInboundDate?: string | null;
   notes?: string | null;
   timeline?: TimelineEvent[];

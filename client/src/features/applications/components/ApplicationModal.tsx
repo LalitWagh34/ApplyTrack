@@ -42,6 +42,7 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
   const application = reviewedApplication && (reviewedApplication.version ?? -1) >= (incomingApplication.version ?? -1)
     ? reviewedApplication : incomingApplication;
   const baseline = useRef(application);
+  const linkedThreads = [...new Set([application.gmailThreadId, ...(application.emailThreads?.map(link => link.threadId) || [])].filter((id): id is string => Boolean(id)))];
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ latest: Application | null } | null>(null);
 
@@ -310,6 +311,12 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
           </section>}
           {assessmentError && <p role="alert">{assessmentError}</p>}
           {/* Notes Editor */}
+          {linkedThreads.length > 0 && <section aria-label="Linked Gmail conversations" style={{ marginBottom: '20px' }}>
+            <h3 style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '8px' }}>Linked Gmail conversations</h3>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>{linkedThreads.map((threadId, index) =>
+              <a key={threadId} href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(threadId)}`} target="_blank" rel="noreferrer"
+                className="application-progress-action">{threadId === application.gmailThreadId ? 'Primary conversation' : `Conversation ${index + 1}`}</a>)}</div>
+          </section>}
           <div style={{ marginBottom: '20px' }}>
             <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
               Notes & Next Steps

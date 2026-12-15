@@ -5,6 +5,7 @@ import type { ExtractedEmailMetadata, PreparedApplication } from './gmail.servic
 import { gmailEventId, emailStage, transactionalEmail, applicationAcknowledgement, nonRecruitmentContent } from './gmail-rules.js';
 import { retrievalState, publicPreferences } from './gmail-retrieval-state.js';
 import { gmailDeadline } from './gmail-deadline.js';
+import { gmailThreadStore } from '../test-utils/gmail-thread-store.js';
 
 test('email deadlines retain explicit years and offsets and reject invalid or ambiguous clock times', () => {
   const received = new Date('2026-12-28T12:00:00Z');
@@ -170,7 +171,9 @@ test('fresh locked stages resist older messages, acknowledgements retain reminde
   const app = { id: 'app', userId: 'a', companyName: 'Acme', companyDomain: 'acme.test', roleTitle: 'Software Engineer', status: 'APPLIED', gmailThreadId: 'thread', appliedDate: new Date('2026-01-01'), lastInboundDate: null as Date | null, nextFollowUpDate: new Date('2026-02-01'), hasReply: false,
     interviewCompletedAt: null as Date | null, interviewFollowUpAt: null as Date | null, stageDueDate: null as Date | null };
   const events = new Map<string, { description: string; metadata: unknown; createdAt: Date; eventType: string }>();
+  const threads = gmailThreadStore();
   const transaction = {
+    applicationEmailThread: threads.applicationEmailThread,
     $queryRaw: async () => [{ id: 'app' }],
     application: { findFirst: async () => ({ ...app }), update: async (args: { data: Record<string, unknown> }) => Object.assign(app, args.data) },
     timelineEvent: {

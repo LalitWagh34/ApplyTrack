@@ -18,6 +18,7 @@ import { withGmailDbSlot } from './gmail-db.service.js';
 import { wasGmailApplicationDismissed } from './gmail-dismissal.js';
 import { matchOpportunityApplications, jobPostingUrl } from './application-identity.js';
 import { gmailDeadline } from './gmail-deadline.js';
+import { isOutboundGmail, gmailThreadOwner, linkGmailThread } from './gmail-threads.js';
 export interface GmailMessageOutcome { created: boolean; updated: boolean; unmatchedStage?: boolean; linked?: boolean; stageChanged?: boolean; reviewReason?: 'possible_duplicate' | 'unknown_company'; applicationId?: string }
 export interface GmailSyncChange { applicationId: string; companyName: string; roleTitle: string; status: ApplicationStatus; kind: 'created' | 'status' | 'linked' | 'reply' }
 export interface MailboxSyncResult { syncedCount: number; scannedCount: number; failedCount: number; partial: boolean; hasMore: boolean; needsReview: boolean; unmatchedCount: number; failures: GmailFailure[]; message: string; createdCount?: number; statusChangedCount?: number; linkedCount?: number; replyCount?: number; skippedCount?: number; changes?: GmailSyncChange[] }
@@ -49,6 +50,7 @@ export interface ExtractedEmailMetadata {
 }
 
 export interface PreparedApplication {
+  gmailThreadIds?: string[];
   id: string;
   companyName: string;
   companyDomain: string | null;
@@ -332,7 +334,7 @@ export class GmailService {
     return results;
   }
 
-  private inferCompanyFromRecipient(to: string, subject: string): { companyName: string; companyDomain?: string } {
+  public inferCompanyFromRecipient(to: string, subject: string): { companyName: string; companyDomain?: string } {
     const domainMatch = emailAddress(to).split('@')[1];
 
     if (!domainMatch) {
@@ -603,12 +605,12 @@ export class GmailService {
   ): Promise<PreparedApplication | null> {
     const rows = cachedApps || (await withGmailDbSlot(() => prisma.application.findMany({
       where: { userId, isArchived: false },
-      select: { id: true, companyName: true, companyDomain: true, roleTitle: true, status: true, gmailThreadId: true }
-    }))).map(app => ({ ...app, decryptedCompanyName: cryptoService.safeDecrypt(app.companyName) || app.companyName }));
+      select: { id: true, companyName: true, companyDomain: true, roleTitle: true, status: true, gmailThreadId: true, emailThreads: { select: { threadId: true } } }
+    }))).map(app => ({ ...app, gmailThreadIds: app.emailThreads?.map(link => link.threadId) || [], decryptedCompanyName: cryptoService.safeDecrypt(app.companyName) || app.companyName }));
     const explicitRole = explicitApplicationRole(meta.subject, meta.snippet);
     const compatible = (app: PreparedApplication) => !roleConflictsWithEmail(cryptoService.safeDecrypt(app.roleTitle) || app.roleTitle, app.decryptedCompanyName, explicitRole);
-    const exact = rows.find(app => app.gmailThreadId && app.gmailThreadId === meta.threadId && compatible(app));
-    if (exact) return exact;
+    const exact = rows.filter(app => app.gmailThreadId === meta.threadId || app.gmailThreadIds?.includes(meta.threadId));
+    if (exact.length) return exact.length === 1 && compatible(exact[0]) ? exact[0] : null;
     const domain = emailAddress(meta.from).split('@')[1] || '';
     const text = `${meta.subject} ${meta.snippet}`;
     const candidates = rows.filter(app => {
@@ -641,20 +643,22 @@ export class GmailService {
     userId: string, userEmail: string,
     meta: ExtractedEmailMetadata,
     cachedApps?: PreparedApplication[]
-  ): Promise<{ updated: boolean; stageChanged: boolean; handled?: boolean; applicationId?: string }> {
-    if (emailAddress(meta.from) === userEmail.toLowerCase() || meta.labels.includes('SENT')) return { updated: false, stageChanged: false };
+  ): Promise<{ updated: boolean; stageChanged: boolean; handled?: boolean; applicationId?: string; linked?: boolean }> {
+    if (isOutboundGmail(meta, userEmail)) return { updated: false, stageChanged: false };
     const app = await this.findMatchingApplication(userId, meta, cachedApps);
     if (!app) return { updated: false, stageChanged: false };
     const detected = this.classifyEmailStage(meta.subject, meta.snippet);
     const acknowledgement = applicationAcknowledgement(meta.subject, meta.snippet);
-    const sameThread = app.gmailThreadId === meta.threadId;
+    const sameThread = app.gmailThreadId === meta.threadId || Boolean(app.gmailThreadIds?.includes(meta.threadId));
     if (meta.bulk || !detected && !acknowledgement && (meta.automated || !emailAddress(meta.from) || !sameThread && !recruitmentMessage(meta.subject, meta.snippet))) {
       return { updated: false, stageChanged: false, handled: true };
     }
-    return withGmailDbSlot(() => prisma.$transaction(async transaction => ({ ...await this.applyReviewedStatus(transaction, userId, app.id, meta), applicationId: app.id })));
+    const result = await withGmailDbSlot(() => prisma.$transaction(async transaction => ({ ...await this.applyReviewedStatus(transaction, userId, app.id, meta), applicationId: app.id })));
+    if (result.linked) app.gmailThreadIds = [...new Set([...(app.gmailThreadIds || []), meta.threadId])];
+    return result;
   }
 
-  public async applyReviewedStatus(transaction: Prisma.TransactionClient, userId: string, applicationId: string, meta: ExtractedEmailMetadata, confirmedStage?: ApplicationStatus): Promise<{ updated: boolean; stageChanged: boolean; handled?: boolean }> {
+  public async applyReviewedStatus(transaction: Prisma.TransactionClient, userId: string, applicationId: string, meta: ExtractedEmailMetadata, confirmedStage?: ApplicationStatus): Promise<{ updated: boolean; stageChanged: boolean; handled?: boolean; linked?: boolean }> {
     const detected = confirmedStage || this.classifyEmailStage(meta.subject, meta.snippet);
     const acknowledgement = applicationAcknowledgement(meta.subject, meta.snippet);
       const owner = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR SHARE`;
@@ -672,10 +676,11 @@ export class GmailService {
         const latestStage = await transaction.timelineEvent.findFirst({ where: { applicationId: fresh.id, eventType: { in: ['STATUS_CHANGED', 'STAGE_CONFIRMED'] } }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
         if (latestStage && meta.date < latestStage.createdAt) return { updated: false, stageChanged: false, handled: true };
       } else if (!acknowledgement && fresh.lastInboundDate && meta.date < fresh.lastInboundDate) return { updated: false, stageChanged: false, handled: true };
+      if (!await linkGmailThread(transaction, userId, fresh.id, meta.threadId)) throw new GmailRetrievalError('This conversation already belongs to another application.', 409);
       if (!confirmedStage && !detected && acknowledgement) {
-        if (!fresh.gmailThreadId && meta.threadId) await transaction.application.update({ where: { id: fresh.id }, data: { gmailThreadId: meta.threadId, version: { increment: 1 } } });
+        await transaction.application.update({ where: { id: fresh.id }, data: { ...(!fresh.gmailThreadId && { gmailThreadId: meta.threadId }), version: { increment: 1 } } });
         await transaction.timelineEvent.create({ data: { id: eventId, applicationId: fresh.id, eventType: 'APPLICATION_ACKNOWLEDGED', description: cryptoService.encrypt('Application acknowledgement received via Gmail'), createdAt: meta.date, metadata: { source: 'gmail' } } });
-        return { updated: false, stageChanged: false, handled: true };
+        return { updated: false, stageChanged: false, handled: true, linked: true };
       }
       const ranks: Record<ApplicationStatus, number> = { APPLIED: 1, OA_TEST: 2, INTERVIEW: 3, OFFER: 4, REJECTED: 4, GHOSTED: 0 };
       const terminal = fresh.status === 'OFFER' || fresh.status === 'REJECTED';
@@ -714,7 +719,7 @@ export class GmailService {
         description: cryptoService.encrypt(advance ? `Gmail updated the stage to ${detected}: ${meta.subject}` : `Recruiter reply: ${meta.subject}`),
         metadata: { source: confirmedStage ? 'gmail-review' : 'gmail', ...(confirmedStage ? { confirmedByUser: true } : {}), ...(advance && detected ? { previousStage: fresh.status, newStage: detected } : {}) }
       } });
-      return { updated: true, stageChanged: advance, handled: true };
+      return { updated: true, stageChanged: advance, handled: true, linked: true };
 
   }
 
@@ -736,7 +741,7 @@ export class GmailService {
     if (receipt && (receipt.action === 'ignore' || !receipt.needsStatusReview)) return { created: false, updated: false };
     if (meta.bulk || nonRecruitmentContent(meta.subject, meta.snippet) || meta.labels.some(label => label === 'SPAM' || label === 'TRASH') || this.isTransactionalOrSpam(meta.from, meta.subject)) return { created: false, updated: false };
     if (archivedThreads?.has(meta.threadId)) return { created: false, updated: false };
-    if (!archivedThreads && await withGmailDbSlot(() => prisma.application.findFirst({ where: { userId: user.id, gmailThreadId: meta.threadId, isArchived: true }, select: { id: true } }))) return { created: false, updated: false };
+    if (!archivedThreads && (await withGmailDbSlot(() => gmailThreadOwner(prisma, user.id, meta.threadId)))?.isArchived) return { created: false, updated: false };
     if (receipt?.needsStatusReview) {
       if (meta.labels.includes('SENT') || emailAddress(meta.from) === user.email.toLowerCase()) return { created: false, updated: false };
       if (!receipt.applicationId) return { created: false, updated: false };
@@ -755,7 +760,7 @@ export class GmailService {
         return { created: false, updated: result.updated, stageChanged: result.stageChanged, applicationId: app.id };
       }));
     }
-    const outbound = meta.labels.includes('SENT') || emailAddress(meta.from) === user.email.toLowerCase();
+    const outbound = isOutboundGmail(meta, user.email);
     const portal = !outbound ? this.parsePortalApplication(meta.from, meta.to, meta.subject, meta.snippet) : null;
     const confirmation = !this.classifyEmailStage(meta.subject, meta.snippet) && Boolean(portal?.isApplication || applicationAcknowledgement(meta.subject, meta.snippet));
     if (confirmation && (!portal?.isApplication || !portal.companyName)) {
@@ -771,7 +776,7 @@ export class GmailService {
     const parsed = outbound
       ? { isApplication: this.evaluateJobApplicationSignals(meta.subject), ...this.inferCompanyFromRecipient(meta.to, meta.subject), roleTitle: meta.subject }
       : portal!;
-    if (!parsed.isApplication || !parsed.companyName) return { created: false, updated: false };
+    if (!parsed?.isApplication || !parsed.companyName) return { created: false, updated: false };
     if (parsed.companyName.toLowerCase() === 'company') {
       if (outbound && /^(?:job application|application (?:for|to)|applying (?:for|as))\b/i.test(meta.subject.trim())) {
         return { created: false, updated: false, unmatchedStage: true, reviewReason: 'unknown_company' };
@@ -789,7 +794,7 @@ export class GmailService {
         const owner = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "id" = ${user.id} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR UPDATE`;
         if (!owner.length) throw new Error('This account is unavailable.');
         if (await transaction.timelineEvent.findUnique({ where: { id: eventId }, select: { id: true } })) return { kind: 'skipped' as const };
-        const thread = await transaction.application.findFirst({ where: { userId: user.id, gmailThreadId: meta.threadId }, select: { id: true, isArchived: true } });
+        const thread = await gmailThreadOwner(transaction, user.id, meta.threadId);
         if (thread?.isArchived) return { kind: 'skipped' as const };
         const rows = await transaction.application.findMany({
           where: { userId: user.id, isArchived: false },
@@ -805,8 +810,10 @@ export class GmailService {
         if (targetId) {
           const locked = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Application" WHERE "id" = ${targetId} AND "userId" = ${user.id} AND "isArchived" = false FOR UPDATE`;
           if (!locked.length) return { kind: 'skipped' as const };
-          const current = await transaction.application.findFirst({ where: { id: targetId, userId: user.id, isArchived: false }, select: { id: true, gmailThreadId: true, lastOutboundDate: true } });
+          const current = await transaction.application.findFirst({ where: { id: targetId, userId: user.id, isArchived: false }, select: { id: true, gmailThreadId: true, lastOutboundDate: true, roleTitle: true, companyName: true } });
           if (!current) return { kind: 'skipped' as const };
+          if (roleConflictsWithEmail(cryptoService.safeDecrypt(current.roleTitle) || current.roleTitle, cryptoService.safeDecrypt(current.companyName) || current.companyName, explicitApplicationRole(meta.subject, meta.snippet))) return { kind: 'review' as const };
+          if (!await linkGmailThread(transaction, user.id, targetId, meta.threadId)) throw new GmailRetrievalError('This conversation already belongs to another application.', 409);
           await transaction.application.update({ where: { id: targetId, userId: user.id, isArchived: false }, data: {
             version: { increment: 1 },
             ...(!current.gmailThreadId && { gmailThreadId: meta.threadId }),
@@ -835,17 +842,19 @@ export class GmailService {
             description: cryptoService.encrypt(outbound ? 'Application sent via Gmail' : 'Application acknowledgement received via Gmail'),
             metadata: { source: 'gmail' }, createdAt: meta.date } }
         } });
+        if (!await linkGmailThread(transaction, user.id, application.id, meta.threadId)) throw new GmailRetrievalError('This conversation already belongs to another application.', 409);
         return { kind: 'created' as const, application };
       }));
       if (outcome.kind === 'review') return { created: false, updated: false, unmatchedStage: true, reviewReason: 'possible_duplicate' };
       if (outcome.kind === 'linked') {
         const cached = applications?.find(app => app.id === outcome.applicationId);
         if (cached && !cached.gmailThreadId) cached.gmailThreadId = meta.threadId;
+        if (cached) cached.gmailThreadIds = [...new Set([...(cached.gmailThreadIds || []), meta.threadId])];
         return { created: false, updated: false, linked: true, applicationId: outcome.applicationId };
       }
       if (outcome.kind === 'skipped') return { created: false, updated: false };
       const created = outcome.application;
-      if (applications) applications.push({ id: created.id, companyName: created.companyName, decryptedCompanyName: parsed.companyName.slice(0, 200), companyDomain: domain, roleTitle: created.roleTitle, status: created.status, gmailThreadId: created.gmailThreadId });
+      if (applications) applications.push({ id: created.id, companyName: created.companyName, decryptedCompanyName: parsed.companyName.slice(0, 200), companyDomain: domain, roleTitle: created.roleTitle, status: created.status, gmailThreadId: created.gmailThreadId, gmailThreadIds: [meta.threadId] });
       return { created: true, updated: false, applicationId: created.id };
     } catch (error) {
       if (isUniqueConstraintViolation(error)) return { created: false, updated: false };
@@ -878,12 +887,12 @@ export class GmailService {
     state = pruneGmailReview(state); await save();
     const recheckOlderClassification = state.classificationVersion !== 2;
     const rows = await withGmailDbSlot(() => prisma.application.findMany({
-      where: { userId }, select: { id: true, companyName: true, companyDomain: true, roleTitle: true, status: true, gmailThreadId: true, isArchived: true }
+      where: { userId }, select: { id: true, companyName: true, companyDomain: true, roleTitle: true, status: true, gmailThreadId: true, isArchived: true, emailThreads: { select: { threadId: true } } }
     }));
     state = queueLegacyGmailReviews(state, rows); await save();
-    const applications: PreparedApplication[] = rows.filter(app => !app.isArchived).map(app => ({ ...app, decryptedCompanyName: cryptoService.safeDecrypt(app.companyName) || app.companyName }));
-    const applicationRevision = () => createHash('sha256').update(JSON.stringify(applications.map(app => [app.id, app.companyName, app.roleTitle, app.gmailThreadId]).sort((left, right) => String(left[0]).localeCompare(String(right[0]))))).digest('hex');
-    const archived = new Set(rows.filter(app => app.isArchived && app.gmailThreadId).map(app => app.gmailThreadId as string));
+    const applications: PreparedApplication[] = rows.filter(app => !app.isArchived).map(app => ({ ...app, gmailThreadIds: app.emailThreads?.map(link => link.threadId) || [], decryptedCompanyName: cryptoService.safeDecrypt(app.companyName) || app.companyName }));
+    const applicationRevision = () => createHash('sha256').update(JSON.stringify(applications.map(app => [app.id, app.companyName, app.roleTitle, app.gmailThreadId, [...(app.gmailThreadIds || [])].sort()]).sort((left, right) => String(left[0]).localeCompare(String(right[0]))))).digest('hex');
+    const archived = new Set(rows.filter(app => app.isArchived).flatMap(app => [app.gmailThreadId, ...(app.emailThreads?.map(link => link.threadId) || [])].filter((id): id is string => Boolean(id))));
     let syncedCount = 0, scannedCount = 0, failedCount = 0;
     const changes = new Map<string, GmailSyncChange['kind']>();
     const countedMessages = new Set<string>();

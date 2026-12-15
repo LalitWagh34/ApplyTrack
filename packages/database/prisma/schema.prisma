@@ -93,11 +93,25 @@ model Application {
   followUps        FollowUpLog[]
   timeline         TimelineEvent[]
   savedJobs        SavedJob[]
+  emailThreads     ApplicationEmailThread[]
 
   @@index([userId, status])
   @@index([userId, nextFollowUpDate])
   @@unique([userId, gmailThreadId])
+  @@unique([id, userId])
   @@index([gmailThreadId])
+}
+
+model ApplicationEmailThread {
+  id            String      @id @default(uuid())
+  applicationId String
+  userId        String
+  threadId      String
+  application   Application @relation(fields: [applicationId, userId], references: [id, userId], onDelete: Cascade, onUpdate: Cascade)
+  createdAt     DateTime    @default(now())
+
+  @@unique([userId, threadId])
+  @@index([applicationId])
 }
 
 model FollowUpLog {

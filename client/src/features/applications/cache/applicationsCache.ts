@@ -20,6 +20,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isApplication(value: unknown): value is Application {
   if (!isRecord(value)) return false;
+  if (value.emailThreads !== undefined && (!Array.isArray(value.emailThreads) || !value.emailThreads.every(link =>
+    isRecord(link) && typeof link.threadId === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(link.threadId)
+    && typeof link.createdAt === 'string' && Number.isFinite(Date.parse(link.createdAt))))) return false;
   if (value.version !== undefined && (!Number.isSafeInteger(value.version) || Number(value.version) < 0)) return false;
   if (typeof value.id !== 'string' || typeof value.companyName !== 'string'
     || typeof value.roleTitle !== 'string' || typeof value.appliedDate !== 'string'
@@ -28,7 +31,7 @@ function isApplication(value: unknown): value is Application {
     || typeof value.followUpCount !== 'number' || !Number.isFinite(value.followUpCount)
     || typeof value.hasReply !== 'boolean') return false;
 
-  for (const field of ['companyDomain', 'location', 'salaryRange', 'jobUrl', 'source', 'stageDueDate', 'assessmentSubmittedAt', 'interviewCompletedAt', 'interviewFollowUpAt', 'nextFollowUpDate', 'lastInboundDate', 'notes']) {
+  for (const field of ['companyDomain', 'location', 'salaryRange', 'jobUrl', 'source', 'stageDueDate', 'assessmentSubmittedAt', 'interviewCompletedAt', 'interviewFollowUpAt', 'nextFollowUpDate', 'lastInboundDate', 'gmailThreadId', 'notes']) {
     if (value[field] !== undefined && value[field] !== null && typeof value[field] !== 'string') return false;
   }
   if (value.timeline !== undefined && (!Array.isArray(value.timeline) || !value.timeline.every(event =>
