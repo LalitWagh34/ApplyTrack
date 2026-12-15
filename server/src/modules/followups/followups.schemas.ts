@@ -34,7 +34,8 @@ export const dismissReminderSchema = {
   body: {
     type: 'object',
     properties: {
-      snoozeDays: { type: 'integer', minimum: 1, maximum: 30, default: 7 }
+      snoozeDays: { type: 'integer', minimum: 1, maximum: 30, default: 7 },
+      expectedVersion: { type: 'integer', minimum: 0 }
     }
   }
 };
@@ -53,7 +54,8 @@ export const logSentSchema = {
     properties: {
       draftBody: { type: 'string', maxLength: 6000 },
       requestId: { type: 'string', format: 'uuid' },
-      expectedFollowUpCount: { type: 'integer', minimum: 0 }
+      expectedFollowUpCount: { type: 'integer', minimum: 0 },
+      expectedVersion: { type: 'integer', minimum: 0 }
     }
   }
 };

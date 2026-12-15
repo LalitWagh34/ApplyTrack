@@ -147,3 +147,25 @@ test('editing an interview saves its chosen local time and incomplete appointmen
     assert.equal(closed, 0);
   }
 });
+
+test('reopening a closed card offers an optional recruiter date and keeps reminders off when blank', async () => {
+  for (const date of ['2099-01-10', '']) {
+    hooks.reset(); api.conflictWith(latest);
+    const closed = { ...original, status: 'GHOSTED', stageDueDate: null };
+    const element = ApplicationModal({ application: closed, initialStatus: 'APPLIED', isOpen: true, onClose: () => {}, onUpdateSuccess: () => {} });
+    const render = () => { hooks.render(); return nodes(element.type(element.props)); };
+    let tree = render();
+    const input = tree.find(node => node.props?.id === 'reopen-follow-up');
+    assert.ok(input);
+    assert.match(text(tree), /Leave blank to reopen with recruiter reminders off/);
+    input.props.onChange({ target: { value: date } });
+    tree = render();
+    await tree.find(node => node.type === 'button' && text(node).includes('Save Changes')).props.onClick();
+    assert.equal(api.writes[0].data.status, 'APPLIED');
+    const deadline = api.writes[0].data.nextFollowUpDate;
+    if (date) {
+      const value = new Date(deadline);
+      assert.equal(value.getFullYear(), 2099); assert.equal(value.getDate(), 10); assert.equal(value.getHours(), 23);
+    } else assert.equal(deadline, null);
+  }
+});

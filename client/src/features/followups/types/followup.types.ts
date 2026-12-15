@@ -3,6 +3,7 @@
  */
 
 export interface PendingFollowUp {
+  version?: number;
   id?: string;
   applicationId: string;
   companyName: string;

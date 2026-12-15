@@ -1,9 +1,10 @@
-import { prisma, ApplicationStatus } from '@applytrack/database';
+import { prisma } from '@applytrack/database';
 import { cryptoService } from '../../services/crypto.service.js';
 import { z } from 'zod';
 import { AiError, AiOptions } from '../../services/ai-provider.service.js';
 import { generateAiJson } from '../../services/ai-generation.service.js';
 import { nextFollowUpDate as scheduledFollowUp } from '../../services/followup-cadence.js';
+import { pendingRecruiterFollowUps, recruiterFollowUpEligible } from '../../services/followup-policy.js';
 
 export class FollowUpsService {
   /**
@@ -15,14 +16,7 @@ export class FollowUpsService {
     const pending = await prisma.application.findMany({
       where: {
         userId,
-        isArchived: false,
-        hasReply: false,
-        assessmentSubmittedAt: null,
-        interviewCompletedAt: null,
-        nextFollowUpDate: { lte: now },
-        status: {
-          notIn: [ApplicationStatus.OFFER, ApplicationStatus.REJECTED]
-        }
+        ...pendingRecruiterFollowUps(now)
       },
       orderBy: { nextFollowUpDate: 'asc' },
       select: {
@@ -33,11 +27,13 @@ export class FollowUpsService {
         nextFollowUpDate: true,
         followUpCount: true,
         gmailThreadId: true,
-        priority: true
+        priority: true,
+        version: true, status: true, hasReply: true, lastInboundDate: true,
+        assessmentSubmittedAt: true, interviewCompletedAt: true
       }
     });
 
-    return pending.map((item) => ({
+    return pending.filter(recruiterFollowUpEligible).map((item) => ({
       ...item,
       id: item.id,
       applicationId: item.id,
@@ -112,6 +108,8 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
       return null;
     }
 
+    if (!recruiterFollowUpEligible(application)) throw new AiError('This application no longer needs a recruiter follow-up. Refresh your applications.', 409);
+
     const companyName = cryptoService.safeDecrypt(application.companyName) || application.companyName;
     const roleTitle = cryptoService.safeDecrypt(application.roleTitle) || application.roleTitle;
     const notes = cryptoService.safeDecrypt(application.notes) ?? application.notes;
@@ -183,8 +181,9 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
   /**
    * Snoozes or dismisses a follow-up reminder
    */
-  public async dismissReminder(userId: string, applicationId: string, snoozeDays = 7) {
-    const application = await prisma.application.findFirst({
+  public async dismissReminder(userId: string, applicationId: string, snoozeDays = 7, expectedVersion?: number) {
+    return prisma.$transaction(async transaction => {
+    const application = await transaction.application.findFirst({
       where: { id: applicationId, userId, isArchived: false }
     });
 
@@ -192,29 +191,29 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
       return null;
     }
 
+    if (!recruiterFollowUpEligible(application) || !application.nextFollowUpDate) throw new AiError('This reminder is no longer active. Refresh your applications.', 409);
+    if (expectedVersion === undefined || expectedVersion !== application.version) throw new AiError('This application changed. Refresh before snoozing its reminder.', 409);
+
     const nextDate = new Date(Date.now() + snoozeDays * 24 * 60 * 60 * 1000);
 
-    const updated = await prisma.application.update({
-      where: { id: applicationId },
+    const updated = await transaction.application.updateMany({
+      where: { id: applicationId, userId, isArchived: false, version: application.version },
       data: {
         nextFollowUpDate: nextDate,
         version: { increment: 1 },
-        timeline: {
-          create: {
-            eventType: 'NOTE_ADDED',
-            description: `Follow-up snoozed by ${snoozeDays} days`
-          }
-        }
       }
     });
 
-    return updated;
+    if (updated.count !== 1) throw new AiError('This application changed. Refresh before snoozing its reminder.', 409);
+    await transaction.timelineEvent.create({ data: { applicationId, eventType: 'NOTE_ADDED', description: `Follow-up snoozed by ${snoozeDays} days` } });
+    return transaction.application.findFirst({ where: { id: applicationId, userId, isArchived: false } });
+    });
   }
 
   /**
    * Logs a follow-up sent by user and schedules the next cycle (Day + 7)
    */
-  public async logFollowUpSent(userId: string, applicationId: string, requestId: string, expectedFollowUpCount: number, draftBody?: string) {
+  public async logFollowUpSent(userId: string, applicationId: string, requestId: string, expectedFollowUpCount: number, draftBody?: string, expectedVersion?: number) {
     return prisma.$transaction(async transaction => {
       const application = await transaction.application.findFirst({
         where: { id: applicationId, userId, isArchived: false }
@@ -225,9 +224,10 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
         if (previous.applicationId !== applicationId) throw new AiError('This confirmation belongs to another follow-up. Reopen the draft.', 409);
         return application;
       }
-      if (application.assessmentSubmittedAt || application.interviewCompletedAt || application.hasReply || application.status === ApplicationStatus.OFFER || application.status === ApplicationStatus.REJECTED) {
+      if (!recruiterFollowUpEligible(application)) {
         throw new AiError('This application no longer needs a follow-up. Refresh your applications.', 409);
       }
+      if (expectedVersion === undefined || expectedVersion !== application.version) throw new AiError('This application changed. Refresh and start a new draft before confirming it.', 409);
       const newCount = expectedFollowUpCount + 1;
       const sentDate = new Date();
       const owner = await transaction.user.findUnique({ where: { id: userId }, select: { preferences: true } });
@@ -235,7 +235,8 @@ ${params.notes ? `- Recruiter/Role Notes: ${params.notes}` : ''}`;
       // Compare-and-set serializes concurrent confirmations without a new table or Redis lock.
       const changed = await transaction.application.updateMany({
         where: { id: applicationId, userId, isArchived: false, followUpCount: expectedFollowUpCount,
-          assessmentSubmittedAt: null, interviewCompletedAt: null, hasReply: false, status: { notIn: [ApplicationStatus.OFFER, ApplicationStatus.REJECTED] } },
+          version: application.version, assessmentSubmittedAt: null, interviewCompletedAt: null,
+          hasReply: application.hasReply, status: application.status },
         data: { followUpCount: newCount, lastOutboundDate: sentDate, nextFollowUpDate, version: { increment: 1 } }
       });
       if (changed.count !== 1) {

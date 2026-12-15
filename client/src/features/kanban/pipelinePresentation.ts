@@ -1,6 +1,11 @@
 import type { Application, ApplicationStatus } from '../applications/types/application.types.js';
 
 export type PipelineSort = 'newest' | 'oldest' | 'company' | 'deadline';
+export function recruiterFollowUpEligible(application: Application): boolean {
+  if (['OFFER', 'REJECTED', 'GHOSTED'].includes(application.status) || application.assessmentSubmittedAt || application.interviewCompletedAt) return false;
+  return !application.hasReply || Boolean(application.lastInboundDate && application.nextFollowUpDate
+    && Date.parse(application.nextFollowUpDate) > Date.parse(application.lastInboundDate));
+}
 export const PIPELINE_STAGES: Array<{ id: ApplicationStatus; title: string; colorVar: string }> = [
   { id: 'APPLIED', title: 'Applied', colorVar: 'var(--stage-applied)' },
   { id: 'OA_TEST', title: 'Assessment', colorVar: 'var(--stage-oa)' },
@@ -22,7 +27,7 @@ export function sortPipelineApplications(applications: Application[], sort: Pipe
     if (sort === 'company') return company || newest || a.id.localeCompare(b.id);
     if (sort === 'oldest') return timestamp(a.appliedDate, Infinity) - timestamp(b.appliedDate, Infinity) || company || a.id.localeCompare(b.id);
     if (sort === 'deadline') {
-      const deadline = (application: Application) => application.interviewCompletedAt ? application.interviewFollowUpAt : application.assessmentSubmittedAt ? null : application.stageDueDate;
+      const deadline = (application: Application) => ['OFFER', 'REJECTED', 'GHOSTED'].includes(application.status) ? null : application.interviewCompletedAt ? application.interviewFollowUpAt : application.assessmentSubmittedAt ? null : application.stageDueDate;
       return timestamp(deadline(a), Infinity) - timestamp(deadline(b), Infinity) || newest || company || a.id.localeCompare(b.id);
     }
     return newest || company || a.id.localeCompare(b.id);

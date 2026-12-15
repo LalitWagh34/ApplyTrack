@@ -61,7 +61,7 @@ export const FollowUpBanner: React.FC<FollowUpBannerProps> = ({
         <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
           {pendingFollowUps.length === 1 ? (
             <>
-              Follow-up reminder: <strong>{topItem.companyName}</strong> has had no reply in 7+ days.
+              Follow-up reminder: <strong>{topItem.companyName}</strong> is due for a recruiter check-in.
             </>
           ) : (
             <>

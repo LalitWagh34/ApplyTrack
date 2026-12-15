@@ -8,6 +8,7 @@ import { nextFollowUpDate } from '../../services/followup-cadence.js';
 import { createHash } from 'node:crypto';
 import { ApplicationConflictError, ApplicationActionError } from './application-conflict.js';
 import { parseApplicationDate } from './application-dates.js';
+import { isClosedApplicationStatus } from '../../services/followup-policy.js';
 import {
   CreateApplicationDTO,
   UpdateApplicationDTO,
@@ -174,7 +175,7 @@ export class ApplicationsService {
       priority: (data.priority as PriorityLevel) || PriorityLevel.MEDIUM,
       status: (data.status as ApplicationStatus) || ApplicationStatus.APPLIED,
       appliedDate: new Date(),
-      nextFollowUpDate: initialFollowUp,
+      nextFollowUpDate: isClosedApplicationStatus(data.status || 'APPLIED') ? null : initialFollowUp,
       timeline: {
         create: {
           eventType: 'STATUS_CHANGED',
@@ -184,7 +185,7 @@ export class ApplicationsService {
       }
     };
 
-    if (stageDueDate) {
+    if (stageDueDate && !isClosedApplicationStatus(data.status || 'APPLIED')) {
       createData.stageDueDate = stageDueDate;
     }
 
@@ -207,6 +208,7 @@ export class ApplicationsService {
 
   public async updateApplication(userId: string, applicationId: string, data: UpdateApplicationDTO) {
     const stageDueDate = parseApplicationDate(data.stageDueDate);
+    const requestedFollowUp = parseApplicationDate(data.nextFollowUpDate, 'follow-up');
     const { expectedVersion, ...intent } = data;
     return this.mutateApplication(userId, applicationId, expectedVersion, intent, existing => {
       const update: Prisma.ApplicationUpdateInput = {};
@@ -218,15 +220,21 @@ export class ApplicationsService {
       if (data.companyDomain !== undefined) update.companyDomain = data.companyDomain;
       if (data.priority) update.priority = data.priority as PriorityLevel;
       const changedStage = data.status && data.status !== existing.status;
+      const reopening = changedStage && isClosedApplicationStatus(existing.status) && !isClosedApplicationStatus(data.status!);
+      if (requestedFollowUp !== undefined && !reopening) throw new ApplicationActionError('Choose a follow-up date when reopening a closed application.', 400);
+      if (requestedFollowUp && requestedFollowUp.getTime() <= Date.now()) throw new ApplicationActionError('Choose a future follow-up date.', 400);
+      if (requestedFollowUp && existing.hasReply && !existing.lastInboundDate) throw new ApplicationActionError('The previous reply date is unavailable. Reopen without a recruiter reminder, or schedule an interview check-in after completion.', 400);
+      if (requestedFollowUp && existing.lastInboundDate && requestedFollowUp <= existing.lastInboundDate) throw new ApplicationActionError('Choose a follow-up date after the latest recruiter reply.', 400);
       if (changedStage) {
         update.status = data.status as ApplicationStatus;
         update.assessmentSubmittedAt = null;
         update.interviewCompletedAt = null;
         update.interviewFollowUpAt = null;
         update.stageDueDate = null;
-        if (data.status === 'OFFER' || data.status === 'REJECTED') update.nextFollowUpDate = null;
+        if (isClosedApplicationStatus(data.status!) || reopening) update.nextFollowUpDate = null;
+        if (reopening) update.nextFollowUpDate = requestedFollowUp ?? null;
       }
-      if (data.stageDueDate !== undefined && (!(existing.assessmentSubmittedAt || existing.interviewCompletedAt) || changedStage)) {
+      if (data.stageDueDate !== undefined && !isClosedApplicationStatus(data.status || existing.status) && (!(existing.assessmentSubmittedAt || existing.interviewCompletedAt) || changedStage)) {
         update.stageDueDate = stageDueDate;
       }
       if (!Object.keys(update).length) return null;
@@ -266,6 +274,7 @@ export class ApplicationsService {
         const submitting = change.action === 'submit';
         if (submitting === Boolean(completedAt)) return null;
         data.assessmentSubmittedAt = submitting ? new Date() : null;
+        data.nextFollowUpDate = null;
         eventType = submitting ? 'ASSESSMENT_SUBMITTED' : 'ASSESSMENT_REOPENED';
         description = submitting ? 'Assessment marked as submitted' : 'Assessment submission undone';
       } else {
@@ -274,6 +283,7 @@ export class ApplicationsService {
         if (change.action === 'complete' && completedAt || change.action === 'undo' && !completedAt) return null;
         if (change.action === 'follow-up' && (current.interviewFollowUpAt?.getTime() ?? null) === (followUpAt?.getTime() ?? null)) return null;
         if (change.action === 'complete') data.interviewCompletedAt = new Date();
+        data.nextFollowUpDate = null;
         if (change.action === 'undo') data.interviewCompletedAt = null;
         data.interviewFollowUpAt = change.action === 'undo' ? null : followUpAt;
         eventType = change.action === 'complete' ? 'INTERVIEW_COMPLETED' : change.action === 'undo' ? 'INTERVIEW_REOPENED' : 'INTERVIEW_FOLLOW_UP_UPDATED';

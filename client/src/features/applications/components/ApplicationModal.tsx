@@ -20,11 +20,12 @@ interface ApplicationModalProps {
   onAssessmentSubmission?: (application: Application) => void;
   onInterviewProgress?: (application: Application, progress: InterviewProgress) => void;
   assessmentError?: string | null;
+  initialStatus?: ApplicationStatus;
 }
 
 export const ApplicationModal: React.FC<ApplicationModalProps> = props => {
   if (!props.isOpen || !props.application) return null;
-  return <ApplicationModalContent key={props.application.id} application={props.application} onClose={props.onClose} onUpdateSuccess={props.onUpdateSuccess} onAssessmentSubmission={props.onAssessmentSubmission} onInterviewProgress={props.onInterviewProgress} assessmentError={props.assessmentError} />;
+  return <ApplicationModalContent key={props.application.id} application={props.application} initialStatus={props.initialStatus} onClose={props.onClose} onUpdateSuccess={props.onUpdateSuccess} onAssessmentSubmission={props.onAssessmentSubmission} onInterviewProgress={props.onInterviewProgress} assessmentError={props.assessmentError} />;
 };
 
 const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application' | 'isOpen'> & { application: Application }> = ({
@@ -33,7 +34,8 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
   onUpdateSuccess,
   onAssessmentSubmission,
   onInterviewProgress,
-  assessmentError
+  assessmentError,
+  initialStatus
 }) => {
   useModalScrollLock(true);
   const [reviewedApplication, setReviewedApplication] = useState<Application | null>(null);
@@ -44,10 +46,12 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
   const [conflict, setConflict] = useState<{ latest: Application | null } | null>(null);
 
   const [notes, setNotes] = useState(application.notes || '');
-  const [status, setStatus] = useState<ApplicationStatus>(application.status);
+  const [status, setStatus] = useState<ApplicationStatus>(initialStatus || application.status);
+  const [reopenFollowUp, setReopenFollowUp] = useState('');
+  const reopening = ['OFFER', 'REJECTED', 'GHOSTED'].includes(baseline.current.status) && !['OFFER', 'REJECTED', 'GHOSTED'].includes(status);
   const [priority, setPriority] = useState<PriorityLevel>(application.priority);
-  const [stageDueDate, setStageDueDate] = useState(() => draftFromApplication(application).stageDueDate);
-  const [stageTime, setStageTime] = useState(() => draftFromApplication(application).stageTime);
+  const [stageDueDate, setStageDueDate] = useState(() => initialStatus && initialStatus !== application.status ? '' : draftFromApplication(application).stageDueDate);
+  const [stageTime, setStageTime] = useState(() => initialStatus && initialStatus !== application.status ? '' : draftFromApplication(application).stageTime);
   const [stageInstant, setStageInstant] = useState(application.stageDueDate || '');
   const [isSaving, setIsSaving] = useState(false);
   const [deadlineEdited, setDeadlineEdited] = useState(false);
@@ -71,6 +75,7 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
         expectedVersion: baseline.current.version,
         notes,
         ...(status !== baseline.current.status && { status }),
+        ...(reopening && { nextFollowUpDate: serializeStageDate(reopenFollowUp, '', false) }),
         priority,
         ...(deadlineEdited && { stageDueDate: serializeStageDate(stageDueDate, stageTime, status === 'INTERVIEW', stageInstant) })
       });
@@ -99,6 +104,7 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
     setStageInstant(reviewed.stageInstant);
     setDeadlineEdited(reviewed.deadlineEdited);
     setConflict(null);
+    if (!keepEdits) setReopenFollowUp('');
     setSaveError(keepEdits ? 'Your edits are kept. Review the stage and deadline, then save when ready.' : null);
   };
 
@@ -278,9 +284,16 @@ const ApplicationModalContent: React.FC<Omit<ApplicationModalProps, 'application
             </div>
 
             <StageDateFields date={stageDueDate} time={stageTime} selectedInstant={stageInstant} interview={status === 'INTERVIEW'}
-              disabled={isSaving || isArchiving || status === application.status && Boolean(application.assessmentSubmittedAt || application.interviewCompletedAt)}
+              disabled={isSaving || isArchiving || ['OFFER', 'REJECTED', 'GHOSTED'].includes(status) || status === application.status && Boolean(application.assessmentSubmittedAt || application.interviewCompletedAt)}
               onChange={fields => { setDeadlineEdited(true); setStageDueDate(fields.date); setStageTime(fields.time); setStageInstant(fields.selectedInstant); }} />
           </div>
+
+          {reopening && <div style={{ marginBottom: '20px' }}>
+            <label htmlFor="reopen-follow-up" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '6px' }}>Recruiter follow-up date (optional)</label>
+            <input id="reopen-follow-up" type="date" value={reopenFollowUp} disabled={isSaving || isArchiving}
+              onChange={event => setReopenFollowUp(event.target.value)} style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-subtle)', color: 'var(--text-primary)' }} />
+            <p style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '6px' }}>Choose the next recruiter check-in. Leave blank to reopen with recruiter reminders off. Assessment and interview dates are managed separately.</p>
+          </div>}
 
           {application.status === 'OA_TEST' && status === application.status && onAssessmentSubmission && <div className="application-progress application-progress--details">
             {application.assessmentSubmittedAt ? <span className="application-progress-status">Submitted {new Date(application.assessmentSubmittedAt).toLocaleString()} · Waiting for feedback</span>

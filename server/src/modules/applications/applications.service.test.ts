@@ -7,7 +7,8 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
   const row = {
     id: 'application-a', companyName: 'vault:Acme', roleTitle: 'vault:Engineer',
     notes: 'vault:TypeScript', salaryRange: null, jobUrl: null, location: null,
-    status: 'APPLIED', nextFollowUpDate: null, version: 0, stageDueDate: null as Date | null
+    status: 'APPLIED', nextFollowUpDate: null as Date | null, version: 0, stageDueDate: null as Date | null,
+    hasReply: false, lastInboundDate: null as Date | null
   };
   let cacheCalls = 0;
   const writes: Array<Record<string, unknown>> = [];
@@ -117,6 +118,19 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
   assert.equal(writes.at(-1)?.nextFollowUpDate, null);
   await service.updateApplication('account-a', row.id, { notes: 'Only notes changed', expectedVersion: row.version });
   assert.equal((writes.at(-1)?.timeline as { create: { eventType: string } }).create.eventType, 'APPLICATION_UPDATED');
+  row.nextFollowUpDate = new Date(); row.stageDueDate = new Date();
+  await service.updateStatus('account-a', row.id, 'GHOSTED', row.version);
+  assert.equal(row.nextFollowUpDate, null); assert.equal(row.stageDueDate, null);
+  row.hasReply = true; row.lastInboundDate = new Date(Date.now() - 86400000);
+  const reopenedAt = new Date(Date.now() + 7 * 86400000).toISOString();
+  await service.updateApplication('account-a', row.id, { status: 'APPLIED', nextFollowUpDate: reopenedAt, expectedVersion: row.version });
+  assert.equal((writes.at(-1)?.nextFollowUpDate as Date).toISOString(), reopenedAt);
+  assert.equal(row.hasReply, true, 'reopening retains historical replies');
+  await assert.rejects(service.updateApplication('account-a', row.id, { nextFollowUpDate: reopenedAt, expectedVersion: row.version }), /when reopening/);
+  await service.updateStatus('account-a', row.id, 'GHOSTED', row.version);
+  await assert.rejects(service.updateApplication('account-a', row.id, { status: 'APPLIED', nextFollowUpDate: '2020-01-01T00:00:00Z', expectedVersion: row.version }), /future follow-up/);
+  await service.updateStatus('account-a', row.id, 'APPLIED', row.version);
+  assert.equal(row.nextFollowUpDate, null, 'reopening without an explicit date leaves recruiter reminders off');
   const baseVersion = row.version;
   const beforeRetry = writes.length;
   await Promise.all([
@@ -158,6 +172,7 @@ test('application reads and edits use PostgreSQL without Redis caching or invali
   assert.ok(assessment.assessmentSubmittedAt instanceof Date);
   assert.equal(assessment.status, 'OA_TEST');
   assert.equal(assessment.stageDueDate, deadline);
+  assert.equal((assessment as typeof assessment & { nextFollowUpDate: Date | null }).nextFollowUpDate, null);
   const submittedAt = assessment.assessmentSubmittedAt;
   await assessmentAction('submit');
   assert.equal(assessment.assessmentSubmittedAt, submittedAt);

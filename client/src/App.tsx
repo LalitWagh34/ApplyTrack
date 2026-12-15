@@ -20,7 +20,7 @@ import type { SavedJobInput } from './features/saved-jobs/savedJobs.types.js';
 
 import { KanbanBoard } from './features/kanban/components/KanbanBoard.js';
 import { PipelineToolbar } from './features/kanban/components/PipelineToolbar.js';
-import type { PipelineSort } from './features/kanban/pipelinePresentation.js';
+import { recruiterFollowUpEligible, type PipelineSort } from './features/kanban/pipelinePresentation.js';
 import { ApplicationsListView } from './features/applications/components/ApplicationsListView.js';
 import { ApplicationsListToolbar } from './features/applications/components/ApplicationsListToolbar.js';
 import { filterApplicationList } from './features/applications/listPresentation.js';
@@ -81,6 +81,7 @@ export function AppContent() {
   const pendingStageChanges = useRef(new Set<string>());
   const [assessmentError, setAssessmentError] = useState<string | null>(null);
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
+  const [reopenRequest, setReopenRequest] = useState<{ id: string; status: ApplicationStatus } | null>(null);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -213,6 +214,7 @@ export function AppContent() {
     // Application details from the previous account must not survive a switch.
     setFollowupsSearch('');
     setSelectedApp(null);
+    setReopenRequest(null);
     setGmailSyncFeedback(null);
     setGmailSyncError(null);
     setDraftModalData(previous => ({ ...previous, isOpen: false }));
@@ -483,6 +485,11 @@ export function AppContent() {
     const session = applicationsCache.getSession();
     const previous = applications.find(application => application.id === appId);
     if (!session || session.userId !== user?.id || !previous || previous.status === newStatus || pendingStageChanges.current.has(appId)) return;
+    if (['OFFER', 'REJECTED', 'GHOSTED'].includes(previous.status) && !['OFFER', 'REJECTED', 'GHOSTED'].includes(newStatus)) {
+      setReopenRequest({ id: appId, status: newStatus });
+      setSelectedApp(previous);
+      return;
+    }
     pendingStageChanges.current.add(appId);
     setBoardError(null);
     setApplications((prev) =>
@@ -493,6 +500,9 @@ export function AppContent() {
       const updated = await applicationsApi.updateStatus(appId, newStatus, previous.version);
       if (applicationsCache.isSameSession(session)) {
         setApplications(prev => prev.map(application => application.id === appId && (application.version ?? -1) <= (updated.version ?? -1) ? updated : application));
+        followupsRevision.current++;
+        if (!recruiterFollowUpEligible(updated)) setPendingFollowUps(current => current.filter(item => item.applicationId !== appId));
+        void fetchData();
       }
     } catch (error) {
       if (applicationsCache.isSameSession(session)) {
@@ -523,6 +533,7 @@ export function AppContent() {
       setApplications(current => current.map(item => item.id === id && (item.version ?? -1) <= (updated.version ?? -1) ? updated : item));
       setSelectedApp(current => current?.id === id && (current.version ?? -1) <= (updated.version ?? -1) ? updated : current);
       if (updated.assessmentSubmittedAt || updated.interviewCompletedAt) setPendingFollowUps(current => current.filter(item => item.applicationId !== id));
+      followupsRevision.current++;
       void fetchData();
     } catch (error) {
       if (applicationsCache.isSameSession(session)) {
@@ -587,19 +598,22 @@ export function AppContent() {
     } finally { if (applicationsCache.isSameSession(session)) setIsListArchiving(false); }
   };
 
-  const handleDismissFollowUp = async (appId: string) => {
+  const handleDismissFollowUp = async (appId: string, expectedVersion?: number) => {
     const session = applicationsCache.getSession();
     if (!session || snoozingFollowUps.current.has(appId)) throw new Error('This reminder is already being updated.');
     snoozingFollowUps.current.add(appId);
     try {
-      const nextFollowUpDate = await followupsApi.dismiss(appId, 7);
+      const { nextFollowUpDate, version } = await followupsApi.dismiss(appId, 7, expectedVersion);
       if (!applicationsCache.isSameSession(session)) throw new Error('Your session changed. Refresh to check this reminder.');
       followupsRevision.current++;
       const cached = applicationsCache.read()?.applications.find(application => application.id === appId);
-      if (cached) applicationsCache.upsert(session, { ...cached, nextFollowUpDate });
+      if (cached && (cached.version ?? -1) <= version) applicationsCache.upsert(session, { ...cached, nextFollowUpDate, version });
       else applicationsCache.markChanged(session);
-      setApplications(previous => previous.map(application => application.id === appId ? { ...application, nextFollowUpDate } : application));
+      setApplications(previous => previous.map(application => application.id === appId && (application.version ?? -1) <= version ? { ...application, nextFollowUpDate, version } : application));
       setPendingFollowUps(previous => previous.filter(item => item.applicationId !== appId));
+    } catch (error) {
+      if (applicationsCache.isSameSession(session)) void fetchData();
+      throw error;
     } finally { snoozingFollowUps.current.delete(appId); }
   };
 
@@ -856,6 +870,7 @@ export function AppContent() {
 
       {/* Modals & Dialogs */}
       <DraftModal
+        applicationVersion={applications.find(application => application.id === draftModalData.appId)?.version}
         isOpen={draftModalData.isOpen}
         applicationId={draftModalData.appId}
         companyName={draftModalData.company}
@@ -864,18 +879,21 @@ export function AppContent() {
         threadId={draftModalData.threadId}
         onClose={() => setDraftModalData((prev) => ({ ...prev, isOpen: false }))}
         onMarkSentSuccess={() => {
+          applicationsCache.markChanged(applicationsCache.getSession());
           void fetchData();
         }}
       />
 
       <ApplicationModal
+        initialStatus={reopenRequest?.id === selectedApp?.id ? reopenRequest?.status : undefined}
         application={selectedApp}
         isOpen={Boolean(selectedApp)}
-        onClose={() => { setSelectedApp(null); setAssessmentError(null); }}
+        onClose={() => { setSelectedApp(null); setReopenRequest(null); setAssessmentError(null); }}
         onAssessmentSubmission={handleAssessmentSubmission}
         onInterviewProgress={handleAssessmentSubmission}
         assessmentError={assessmentError}
         onUpdateSuccess={() => {
+          followupsRevision.current++;
           void fetchData();
         }}
       />

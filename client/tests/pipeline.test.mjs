@@ -54,6 +54,14 @@ test('pipeline sorting handles missing dates and deadlines without mutating the 
   assert.deepEqual(apps.map(app => app.id), ['Zulu', 'alpha', 'beta']);
 });
 
+test('closed cards suppress obsolete deadlines and follow-up warnings', () => {
+  for (const status of ['OFFER', 'REJECTED', 'GHOSTED']) {
+    const tree = KanbanCard({ application: application('Closed', { status, nextFollowUpDate: '2020-01-01', stageDueDate: '2020-01-02' }), onClick() {}, onDragStart() {} });
+    assert.equal(elements(tree).some(node => node.props?.['data-overdue']), false);
+    assert.doesNotMatch(text(tree), /Follow-up due|Add to calendar|Overdue/);
+  }
+});
+
 test('assessment completion uses a compact action outside metadata and shows status after submission', () => {
   const app = application('Acme', { status: 'OA_TEST', companyDomain: 'acme.com', notes: 'Source: Careers Page', stageDueDate: '2026-12-15' });
   let selected = null;

@@ -6,7 +6,7 @@ This document records the reviewed changes and proposed work. Saving it does not
 
 ## Implementation progress
 
-Stages 1 and 2 were approved and implemented on December 13, 2026. The production application-version migration has been applied and recorded after separate approval. Deployment verification remains pending. Later stages have not started.
+Stages 1 and 2 were approved and implemented on December 13, 2026. The production application-version migration has been applied and recorded after separate approval. Deployment verification remains pending. Stage 3 is now implemented locally; Stage 4 and later work have not started.
 
 - Application edits and completion actions now lock the current card, require its displayed version, and save the update and timeline entry together. Gmail, follow-up and archive updates advance the version too.
 - Repeating the same successful request returns the current card without adding another timeline event. Stale or unversioned edits receive an actionable conflict response.
@@ -26,7 +26,19 @@ Stage 2 adds interview scheduling and date validation:
 - Verification: 73 selected client tests and 10 mocked backend tests passed, including the 3 PM IST round trip, Google/Outlook/ICS export consistency, notes-only timestamp preservation, invalid-date rejection and daylight-saving boundaries. Both TypeScript checks and the production frontend build passed.
 - Stage 2 requires no additional database migration. Its implementation and tests used no database or live Gmail access. The Stage 1 production version-column migration was subsequently applied with separate approval as recorded above; the notification migration remains deferred.
 
-Next planned stage: consistent reminder eligibility and reopening behavior across application stages.
+Stage 3 makes reminder eligibility and reopening behavior consistent:
+
+- Offer, Rejected and Ghosted cards stop recruiter reminders. Closing a card clears its prior recruiter reminder, task deadline and interview check-in; reopening does not silently restore those old dates.
+- Reopening offers an optional recruiter follow-up date in the application editor. Moving a closed card to an active column opens this editor before saving. Leaving the date blank keeps recruiter reminders off; an explicit date must be in the future.
+- Existing reply history is retained. An explicitly scheduled check-in after an older reply can become due without changing the historical reply flag. A newly synced reply clears the recruiter reminder. Legacy cards with a reply flag but no recorded inbound date must reopen without a recruiter reminder, because that chronology cannot be verified.
+- Submitted assessments and completed interviews stop generic recruiter reminders. Interview appointments, completed-interview check-ins and assessment deadlines remain distinct. Completion or reopening a completed task clears its obsolete generic reminder.
+- Radar queries, the background follow-up scan, Pipeline indicators, List actions and Insights reminder totals use matching eligibility rules, including Ghosted suppression. Calendar controls do not expose old deadlines on closed cards.
+- Snooze and Mark as sent require the displayed application version. Their conditional writes and timeline events run in a transaction; a concurrent reply, completion, archive or stage change rejects the stale action. Mark-as-sent retries retain their existing request ID so successful confirmations do not duplicate logs.
+- Drafts retain their original version and edited message across reopening. Replacing a stale draft requires an explicit choice. Snooze failures show the backend's actionable message, refresh the workspace and avoid showing a false success notice. Successful reminder changes fence older pending-reminder responses.
+- Verification: 92 selected client tests and 18 mocked backend tests passed, covering closed stages, completion, reopening with and without a new date, reply history, stale versions, concurrent Snooze/Mark-as-sent actions, deadline eligibility and existing Gmail behavior. Both TypeScript checks and the production frontend build passed.
+- No database migration, production change, live Gmail access or scheduler activation was performed for Stage 3. Notification scheduling remains deferred.
+
+Next planned stage: reviewed email direction and linking multiple Gmail conversations to one application.
 
 ## High-priority fixes
 

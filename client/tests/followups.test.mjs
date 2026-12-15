@@ -103,7 +103,15 @@ test('snooze and mark-sent reject HTTP failures; snooze requires a confirmed dat
   fetch.mock.mockImplementation(async () => new Response('{"data":{}}'));
   await assert.rejects(followupsApi.dismiss('a'), /Could not confirm/);
   const nextFollowUpDate = new Date(now + 7 * 86400000).toISOString();
-  fetch.mock.mockImplementation(async () => new Response(JSON.stringify({ data: { nextFollowUpDate } })));
-  assert.equal(await followupsApi.dismiss('a'), nextFollowUpDate);
+  fetch.mock.mockImplementation(async () => new Response(JSON.stringify({ data: { nextFollowUpDate, version: 2 } })));
+  assert.deepEqual(await followupsApi.dismiss('a', 7, 1), { nextFollowUpDate, version: 2 });
   assert.equal(JSON.parse(fetch.mock.calls.at(-1).arguments[1].body).snoozeDays, 7);
+  assert.equal(JSON.parse(fetch.mock.calls.at(-1).arguments[1].body).expectedVersion, 1);
+  fetch.mock.mockImplementation(async () => new Response(JSON.stringify({ error: 'This application changed. Refresh before snoozing its reminder.' }), { status: 409 }));
+  await assert.rejects(followupsApi.dismiss('a', 7, 1), /application changed/);
+  fetch.mock.mockImplementation(async () => new Response('{}'));
+  await followupsApi.markSent('a', 'My edited message', 'stable-confirmation', 0, 2);
+  assert.deepEqual(JSON.parse(fetch.mock.calls.at(-1).arguments[1].body), {
+    draftBody: 'My edited message', requestId: 'stable-confirmation', expectedFollowUpCount: 0, expectedVersion: 2
+  });
 });

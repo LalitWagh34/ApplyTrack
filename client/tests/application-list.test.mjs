@@ -19,7 +19,7 @@ test('next action uses actual follow-up and stage dates rather than application 
   assert.equal(nextApplicationAction(app('due', { nextFollowUpDate: '2026-11-28' }), now).overdue, true);
   assert.equal(nextApplicationAction(app('future', { nextFollowUpDate: '2026-12-05' }), now).overdue, false);
   assert.equal(nextApplicationAction(app('reply', { hasReply: true, nextFollowUpDate: '2026-11-01' }), now), null);
-  for (const status of ['OFFER', 'REJECTED']) assert.equal(nextApplicationAction(app(status, { status, nextFollowUpDate: '2026-11-01', stageDueDate: '2026-11-02' }), now), null);
+  for (const status of ['OFFER', 'REJECTED', 'GHOSTED']) assert.equal(nextApplicationAction(app(status, { status, nextFollowUpDate: '2026-11-01', stageDueDate: '2026-11-02' }), now), null);
   const interview = app('interview', { status: 'INTERVIEW', stageDueDate: '2026-12-03', nextFollowUpDate: '2026-12-01' });
   assert.equal(nextApplicationAction(interview, now).label, 'Follow-up');
   assert.equal(nextApplicationAction({ ...interview, hasReply: true }, now).label, 'Interview');
@@ -31,6 +31,9 @@ test('next action uses actual follow-up and stage dates rather than application 
   const completed = { ...interview, interviewCompletedAt: '2026-11-28T16:00:00Z', hasReply: true };
   assert.equal(nextApplicationAction(completed, now), null);
   assert.equal(nextApplicationAction({ ...completed, interviewFollowUpAt: '2026-12-05' }, now).label, 'Interview follow-up');
+  const resumed = app('resumed', { hasReply: true, lastInboundDate: '2026-11-20', nextFollowUpDate: '2026-11-28' });
+  assert.equal(nextApplicationAction(resumed, now).label, 'Follow-up');
+  assert.equal(nextApplicationAction({ ...resumed, lastInboundDate: '2026-11-29' }, now), null);
 });
 test('list filters combine search, status and priority and sort upcoming actions without mutating source data', () => {
   const rows = [app('Zulu', { location: 'Pune', priority: 'HIGH', status: 'INTERVIEW', stageDueDate: '2026-12-03' }),

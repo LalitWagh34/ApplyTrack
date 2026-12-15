@@ -1,5 +1,5 @@
 import type { Application, ApplicationStatus } from './types/application.types.js';
-import { sortPipelineApplications, PipelineSort } from '../kanban/pipelinePresentation.js';
+import { sortPipelineApplications, PipelineSort, recruiterFollowUpEligible } from '../kanban/pipelinePresentation.js';
 
 export interface ListFilters { search: string; priority: string | null; status: ApplicationStatus | 'ALL'; sort: PipelineSort; repliedOnly?: boolean; appliedFrom?: number | null; appliedThrough?: number }
 export function formatApplicationDate(value: string | null | undefined): string {
@@ -12,7 +12,7 @@ export function applicationAge(value: string, now = Date.now()): string {
   return days < 0 ? 'Upcoming' : days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${days}d ago`;
 }
 export function nextApplicationAction(application: Application, now = Date.now()): { label: string; date: string; overdue: boolean } | null {
-  if (application.status === 'OFFER' || application.status === 'REJECTED') return null;
+  if (['OFFER', 'REJECTED', 'GHOSTED'].includes(application.status)) return null;
   if (application.status === 'OA_TEST' && application.assessmentSubmittedAt) return null;
   if (application.status === 'INTERVIEW' && application.interviewCompletedAt) {
     const date = application.interviewFollowUpAt;
@@ -20,7 +20,7 @@ export function nextApplicationAction(application: Application, now = Date.now()
   }
   const dates: Array<{ label: string; date: string }> = [];
   if (application.stageDueDate && ['OA_TEST', 'INTERVIEW'].includes(application.status)) dates.push({ label: application.status === 'INTERVIEW' ? 'Interview' : 'Assessment', date: application.stageDueDate });
-  if (application.nextFollowUpDate && !application.hasReply) dates.push({ label: 'Follow-up', date: application.nextFollowUpDate });
+  if (application.nextFollowUpDate && recruiterFollowUpEligible(application)) dates.push({ label: 'Follow-up', date: application.nextFollowUpDate });
   const next = dates.filter(item => Number.isFinite(Date.parse(item.date))).sort((a, b) => Date.parse(a.date) - Date.parse(b.date))[0];
   return next ? { ...next, overdue: Date.parse(next.date) <= now } : null;
 }

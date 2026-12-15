@@ -5,7 +5,7 @@
 import React, { useState } from 'react';
 import { Application, ApplicationStatus } from '../../applications/types/application.types.js';
 import { MapPin, DollarSign, Clock, Calendar, AlertCircle, Trash2, MoreHorizontal, ArrowUpRight } from 'lucide-react';
-import { PIPELINE_STAGES } from '../pipelinePresentation.js';
+import { PIPELINE_STAGES, recruiterFollowUpEligible } from '../pipelinePresentation.js';
 import { CalendarPickerModal } from './CalendarPickerModal.js';
 import { CompanyLogo } from '../../../components/ui/CompanyLogo.js';
 
@@ -30,11 +30,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
   const isOverdue =
     application.nextFollowUpDate &&
     new Date(application.nextFollowUpDate) <= new Date() &&
-    !application.hasReply &&
-    !application.assessmentSubmittedAt &&
-    !application.interviewCompletedAt &&
-    application.status !== 'OFFER' &&
-    application.status !== 'REJECTED';
+    recruiterFollowUpEligible(application);
 
   const formatDueDate = (dateStr: string, status: string) => {
     try {
@@ -155,7 +151,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
 
       {/* Meta Pills (Domain, Due Date, Source, Location, Salary) */}
       <div className="pipeline-card-meta" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px' }}>
-        {application.stageDueDate && !application.assessmentSubmittedAt && !application.interviewCompletedAt && (
+        {application.stageDueDate && !['OFFER', 'REJECTED', 'GHOSTED'].includes(application.status) && !application.assessmentSubmittedAt && !application.interviewCompletedAt && (
           <button
             className="pipeline-deadline"
             data-overdue={(application.status === 'OA_TEST' || application.status === 'INTERVIEW') && Date.parse(application.stageDueDate) < Date.now()}
@@ -286,7 +282,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
       </div>
 
       {/* Calendar Picker Modal */}
-      {application.stageDueDate && !application.assessmentSubmittedAt && !application.interviewCompletedAt && (
+      {application.stageDueDate && !['OFFER', 'REJECTED', 'GHOSTED'].includes(application.status) && !application.assessmentSubmittedAt && !application.interviewCompletedAt && (
         <CalendarPickerModal
           isOpen={isCalendarPickerOpen}
           onClose={() => setIsCalendarPickerOpen(false)}

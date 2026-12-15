@@ -4,10 +4,11 @@
  * triggers notifications, and tracks candidates.
  */
 import { Worker } from 'bullmq';
-import { prisma, ApplicationStatus } from '@applytrack/database';
+import { prisma } from '@applytrack/database';
 import { QUEUE_NAMES, queueConnection, followUpQueue } from '../config/bullmq.js';
 import { startQueueWorker } from './worker-lifecycle.js';
 import { env } from '../config/env.js';
+import { pendingRecruiterFollowUps, recruiterFollowUpEligible } from '../services/followup-policy.js';
 
 export function initFollowUpCronWorker(): { close: () => Promise<void> } {
   return startQueueWorker(followUpQueue, createFollowUpCronWorker, 12 * 60 * 60 * 1000, error => {
@@ -24,14 +25,7 @@ function createFollowUpCronWorker(): Worker {
       // 1. Find all pending applications across all active users where follow-up date has arrived
       const pendingFollowUps = await prisma.application.findMany({
         where: {
-          isArchived: false,
-          hasReply: false,
-          assessmentSubmittedAt: null,
-          interviewCompletedAt: null,
-          nextFollowUpDate: { lte: now },
-          status: {
-            notIn: [ApplicationStatus.OFFER, ApplicationStatus.REJECTED, ApplicationStatus.GHOSTED]
-          }
+          ...pendingRecruiterFollowUps(now)
         },
         select: {
           id: true,
@@ -39,17 +33,19 @@ function createFollowUpCronWorker(): Worker {
           companyName: true,
           roleTitle: true,
           followUpCount: true,
-          nextFollowUpDate: true
+          nextFollowUpDate: true, status: true, hasReply: true, lastInboundDate: true,
+          assessmentSubmittedAt: true, interviewCompletedAt: true
         }
       });
 
-      console.log(`[Follow-Up Radar] Found ${pendingFollowUps.length} applications needing follow-up.`);
+      const eligible = pendingFollowUps.filter(recruiterFollowUpEligible);
+      console.log(`[Follow-Up Radar] Found ${eligible.length} applications needing follow-up.`);
 
       const { sendDeadlineNotifications } = await import('../services/deadline-notifications.js');
       const delivery = env.DEADLINE_CRON_SECRET ? await sendDeadlineNotifications(now) : { sent: 0, failed: 0 };
 
       return {
-        scannedFollowUps: pendingFollowUps.length,
+        scannedFollowUps: eligible.length,
         ...delivery
       };
     },

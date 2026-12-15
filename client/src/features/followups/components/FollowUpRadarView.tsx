@@ -20,7 +20,7 @@ interface FollowUpRadarViewProps {
   onSearch: (value: string) => void;
   onRefresh: () => void;
   onOpenDraft: (applicationId: string, companyName: string, roleTitle: string) => void;
-  onDismiss: (applicationId: string) => Promise<void>;
+  onDismiss: (applicationId: string, expectedVersion?: number) => Promise<void>;
   onNavigateToBoard?: () => void;
 }
 
@@ -47,7 +47,7 @@ export const FollowUpRadarView: React.FC<FollowUpRadarViewProps> = ({
     setNotice(null);
     setActionError(null);
     try {
-      await onDismiss(item.applicationId);
+      await onDismiss(item.applicationId, item.version);
       setNotice(`Follow-up for ${item.companyName} snoozed for 7 days.`);
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : 'Unable to snooze this follow-up. Please try again.');
@@ -59,7 +59,7 @@ export const FollowUpRadarView: React.FC<FollowUpRadarViewProps> = ({
 
   return <div className="followups-page">
     <header className="followups-heading">
-      <div><span className="pipeline-eyebrow">KEEP THE CONVERSATION GOING</span><h1>Follow-ups</h1><p>Due reminders for applications without a detected reply. Prepare a draft, then send it yourself.</p></div>
+      <div><span className="pipeline-eyebrow">KEEP THE CONVERSATION GOING</span><h1>Follow-ups</h1><p>Due recruiter check-ins. Prepare a draft, then send it yourself. A newly synced reply clears its reminder.</p></div>
       <button type="button" className="followups-button" onClick={onRefresh} disabled={loading || busyId !== null}><RefreshCw size={15} className={loading ? 'followups-refreshing' : undefined} />{loading ? 'Refreshing…' : 'Refresh'}</button>
     </header>
     {interviewActions.length > 0 && <section className="followups-section" aria-label="Interviews and check-ins">

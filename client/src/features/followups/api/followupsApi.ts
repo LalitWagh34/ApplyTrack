@@ -17,6 +17,7 @@ function isPendingFollowUp(value: unknown): value is PendingFollowUp {
     && typeof row.companyName === 'string' && typeof row.roleTitle === 'string'
     && typeof row.appliedDate === 'string' && typeof row.followUpCount === 'number'
     && Number.isInteger(row.followUpCount) && row.followUpCount >= 0
+    && (row.version === undefined || typeof row.version === 'number' && Number.isSafeInteger(row.version) && row.version >= 0)
     && (row.nextFollowUpDate === undefined || row.nextFollowUpDate === null || typeof row.nextFollowUpDate === 'string');
 }
 
@@ -68,24 +69,25 @@ export const followupsApi = {
     return request;
   },
 
-  async dismiss(id: string, snoozeDays = 7): Promise<string> {
+  async dismiss(id: string, snoozeDays = 7, expectedVersion?: number): Promise<{ nextFollowUpDate: string; version: number }> {
     const res = await fetch(`${API_BASE}/${id}/dismiss`, {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ snoozeDays })
+      body: JSON.stringify({ snoozeDays, expectedVersion })
     });
-    if (!res.ok) throw new Error('Unable to snooze this follow-up. Please try again.');
-    const json = await res.json() as { data?: { nextFollowUpDate?: string } };
+    const json = await res.json().catch(() => ({})) as { data?: { nextFollowUpDate?: string; version?: number }; error?: string };
+    if (!res.ok) throw new Error(json.error || 'Unable to snooze this follow-up. Please try again.');
     const date = json.data?.nextFollowUpDate;
-    if (!date || !Number.isFinite(Date.parse(date))) throw new Error('Could not confirm the new reminder date. Refresh and try again.');
-    return date;
+    const version = json.data?.version;
+    if (!date || !Number.isFinite(Date.parse(date)) || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) throw new Error('Could not confirm the new reminder date. Refresh and try again.');
+    return { nextFollowUpDate: date, version };
   },
 
-  async markSent(id: string, draftBody: string, requestId: string, expectedFollowUpCount: number): Promise<void> {
+  async markSent(id: string, draftBody: string, requestId: string, expectedFollowUpCount: number, expectedVersion?: number): Promise<void> {
     const res = await fetch(`${API_BASE}/${id}/sent`, {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ draftBody, requestId, expectedFollowUpCount })
+      body: JSON.stringify({ draftBody, requestId, expectedFollowUpCount, expectedVersion })
     });
     if (!res.ok) {
       const json = await res.json().catch(() => ({})) as { error?: string; message?: string };

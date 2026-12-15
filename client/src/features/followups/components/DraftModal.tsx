@@ -14,6 +14,7 @@ interface DraftModalProps {
   companyName: string;
   roleTitle: string;
   followUpCount: number;
+  applicationVersion?: number;
   threadId?: string;
   isOpen: boolean;
   onClose: () => void;
@@ -26,7 +27,7 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
   const [snapshot, setSnapshot] = useState<DraftSnapshot>(() => {
     const saved = draftWorkspace.read(props.applicationId);
     const value = saved
-      ?? { draft: templateDraft(props.companyName, props.roleTitle, 'polite_nudge', props.threadId), tone: 'polite_nudge' as const, edited: false, requestId: crypto.randomUUID(), expectedFollowUpCount: props.followUpCount };
+      ?? { draft: templateDraft(props.companyName, props.roleTitle, 'polite_nudge', props.threadId), tone: 'polite_nudge' as const, edited: false, requestId: crypto.randomUUID(), expectedFollowUpCount: props.followUpCount, expectedVersion: props.applicationVersion };
     draftWorkspace.save(props.applicationId, value);
     return value;
   });
@@ -101,7 +102,7 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
     if (busyRef.current || sent || !confirmed || !draft.body.trim() || !isCurrent()) return;
     busyRef.current = true; setBusy('sent'); setError(''); setNotice('');
     try {
-      await followupsApi.markSent(props.applicationId, draft.body, snapshot.requestId, snapshot.expectedFollowUpCount);
+      await followupsApi.markSent(props.applicationId, draft.body, snapshot.requestId, snapshot.expectedFollowUpCount, snapshot.expectedVersion);
       if (!isCurrent()) return;
       draftWorkspace.forget(props.applicationId); setSent(true);
       setNotice('Follow-up recorded. Your application stage is unchanged.');
@@ -113,7 +114,7 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
   const replacementPrompt = replace && <div className="draft-replace" role="group" aria-label="Confirm draft replacement"><p>This will replace your current text{replace.kind === 'ai' ? ' and request a new AI draft' : replace.kind === 'new' ? ' and start a separate follow-up confirmation' : ' with a basic template'}. Continue?</p><div><button type="button" className="draft-button" autoFocus onClick={() => {
     if (replace.kind === 'ai') void generate();
     else if (replace.kind === 'tone') selectTone(replace.tone);
-    else { persist({ ...snapshot, draft: templateDraft(props.companyName, props.roleTitle, snapshot.tone, draft.threadId || props.threadId), edited: false, requestId: crypto.randomUUID(), expectedFollowUpCount: props.followUpCount }); setReplace(null); setError(''); setNotice('A new follow-up template is ready.'); }
+    else { persist({ ...snapshot, draft: templateDraft(props.companyName, props.roleTitle, snapshot.tone, draft.threadId || props.threadId), edited: false, requestId: crypto.randomUUID(), expectedFollowUpCount: props.followUpCount, expectedVersion: props.applicationVersion }); setReplace(null); setError(''); setNotice('A new follow-up template is ready.'); }
   }}>Replace draft</button><button type="button" className="draft-button" onClick={() => setReplace(null)}>Keep my draft</button></div></div>;
   return <div className="modal-overlay draft-overlay">
     <div ref={dialog} className="draft-dialog" role="dialog" aria-modal="true" aria-labelledby="draft-heading" aria-describedby="draft-instructions" tabIndex={-1} aria-busy={Boolean(busy)}>
@@ -139,7 +140,7 @@ function DraftEditor(props: DraftModalProps & { applicationId: string }) {
         ] as const).map(item => <button type="button" key={item.id} aria-pressed={snapshot.tone === item.id} disabled={disabled || snapshot.tone === item.id} onClick={() => {
           if (snapshot.edited || draft.isAiGenerated) setReplace({ kind: 'tone', tone: item.id }); else selectTone(item.id);
         }}>{item.label}</button>)}</div>
-        {snapshot.expectedFollowUpCount !== props.followUpCount && !sent && <div className="draft-replace"><p>The follow-up count has changed since this draft was opened. Retrying Mark as sent will verify the original confirmation. Start a new follow-up only if you are preparing a different email.</p><button type="button" className="draft-button" disabled={disabled} onClick={() => setReplace({ kind: 'new' })}>Start a new follow-up</button></div>}
+        {(snapshot.expectedFollowUpCount !== props.followUpCount || snapshot.expectedVersion !== props.applicationVersion || Boolean(error && feedbackAction === 'sent')) && !sent && <div className="draft-replace"><p>This draft may refer to an older application state. Refresh the workspace before starting a new follow-up. Your edited message is kept until you confirm replacement.</p><button type="button" className="draft-button" disabled={disabled} onClick={() => setReplace({ kind: 'new' })}>Start a new follow-up</button></div>}
         {replace?.kind !== 'ai' && replacementPrompt}
         <label className="draft-field">Subject<input value={draft.subject} maxLength={300} disabled={disabled} onChange={event => persist({ ...snapshot, edited: true, draft: { ...draft, subject: event.target.value } })} /></label>
         <label className="draft-field">Message<textarea value={draft.body} maxLength={6000} disabled={disabled} onChange={event => persist({ ...snapshot, edited: true, draft: { ...draft, body: event.target.value } })} /></label>

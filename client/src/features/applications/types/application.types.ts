@@ -34,6 +34,7 @@ export interface Application {
   nextFollowUpDate?: string | null;
   followUpCount: number;
   hasReply: boolean;
+  lastInboundDate?: string | null;
   notes?: string | null;
   timeline?: TimelineEvent[];
 }

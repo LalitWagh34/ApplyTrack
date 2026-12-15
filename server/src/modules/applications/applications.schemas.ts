@@ -56,6 +56,7 @@ export const updateApplicationSchema = {
     properties: {
       expectedVersion: { type: 'integer', minimum: 0 },
       companyName: { type: 'string', minLength: 1 },
+      nextFollowUpDate: { type: ['string', 'null'], format: 'date-time' },
       companyDomain: { type: 'string' },
       roleTitle: { type: 'string', minLength: 1 },
       location: { type: 'string' },

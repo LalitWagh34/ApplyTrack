@@ -8,6 +8,7 @@ export interface DraftSnapshot {
   edited: boolean;
   requestId: string;
   expectedFollowUpCount: number;
+  expectedVersion?: number;
 }
 let owner: ReturnType<typeof applicationsCache.getSession> = null;
 const drafts = new Map<string, DraftSnapshot>();

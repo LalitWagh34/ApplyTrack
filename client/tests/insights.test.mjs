@@ -31,6 +31,14 @@ const now = new Date(2026, 10, 29, 12).getTime();
 const date = (days, hour = 10) => { const value = new Date(now); value.setDate(value.getDate() - days); value.setHours(hour, 0, 0, 0); return value.toISOString(); };
 const app = (id, changes = {}) => ({ id, companyName: id, roleTitle: 'Developer', status: 'APPLIED', priority: 'MEDIUM', appliedDate: date(2), hasReply: false, followUpCount: 0, ...changes });
 
+test('Insights reminder totals exclude closed and completed tasks while retaining explicit post-reply check-ins', () => {
+  const rows = ['OFFER', 'REJECTED', 'GHOSTED'].map(status => app(status, { status, nextFollowUpDate: '2020-01-01' }));
+  rows.push(app('completed', { status: 'OA_TEST', assessmentSubmittedAt: '2020-01-01', nextFollowUpDate: '2020-01-02' }));
+  assert.equal(getInsightsActions(rows, now).dueFollowUps, 0);
+  rows.push(app('scheduled', { hasReply: true, lastInboundDate: '2020-01-01', nextFollowUpDate: '2020-01-02' }));
+  assert.equal(getInsightsActions(rows, now).dueFollowUps, 1);
+});
+
 test('every stage including Ghosted contributes to the same total and bar chart cohort', () => {
   const stages = ['APPLIED', 'OA_TEST', 'INTERVIEW', 'OFFER', 'REJECTED', 'GHOSTED'];
   const rows = stages.map((status, index) => app(status, { status, appliedDate: date(index + 1), hasReply: index < 2 }));
