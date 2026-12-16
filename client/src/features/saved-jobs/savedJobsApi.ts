@@ -2,7 +2,8 @@ import { API_ENDPOINTS } from '../../config/api.config.js';
 import { applicationsCache } from '../applications/cache/applicationsCache.js';
 import { savedJobsCache } from './savedJobsCache.js';
 import { isSavedJobMatch, isSavedJobSummary, SavedJob, SavedJobInput, SavedJobMatch, SavedJobSummary } from './savedJobs.types.js';
-import { isJobPreview, JobPreview } from './jobCapture.js';
+import { isJobPreview, JobPreview, isJobAiPreview, JobAiPreview } from './jobCapture.js';
+import { aiSettings } from '../ai/aiSettings.js';
 
 export class SavedJobsApiError extends Error {
   constructor(message: string, public readonly status: number, public readonly matches: SavedJobMatch[] = []) { super(message); }
@@ -40,14 +41,36 @@ export const savedJobsApi = {
     const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 20_000);
     try {
       const result = await request<unknown>('/preview', 'POST', { jobUrl }, snapshot, abort.signal);
-      if (!isJobPreview(result)) throw new SavedJobsApiError('The job details could not be read. You can still save the link manually.', 502);
+      if (!isJobPreview(result)) throw new SavedJobsApiError('The job details could not be read.', 502);
       return result;
     } catch (error: unknown) {
       if (signal?.aborted || !savedJobsCache.sameSession(snapshot)) throw error;
-      if (timedOut) throw new SavedJobsApiError('Getting job details took too long. Try again, or fill in the fields manually. Your link and edits are kept.', 408);
+      if (timedOut) throw new SavedJobsApiError('Getting job details took too long. Try again later.', 408);
       if (error instanceof SavedJobsApiError) throw error;
-      throw new SavedJobsApiError('The lookup could not reach ApplyTrack. Try again, or fill in the fields manually. Your link and edits are kept.', 503);
+      throw new SavedJobsApiError('The lookup could not reach ApplyTrack. Try again later.', 503);
     } finally { clearTimeout(timeout); signal?.removeEventListener('abort', cancel); }
+  },
+  async previewTextWithAi(text: string, signal?: AbortSignal): Promise<JobAiPreview> {
+    const snapshot = savedJobsCache.capture();
+    const ai = aiSettings.get();
+    if (ai.mode === 'template') throw new SavedJobsApiError('Choose Shared AI or your own provider in Profile settings, or use the local extractor.', 400);
+    const abort = new AbortController(); let timedOut = false;
+    const cancel = () => abort.abort();
+    if (signal?.aborted) cancel(); else signal?.addEventListener('abort', cancel, { once: true });
+    const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 45000);
+    try {
+      const result = await request<unknown>('/preview/ai', 'POST', { text, ai, consent: true }, snapshot, abort.signal);
+      if (!isJobAiPreview(result)) throw new SavedJobsApiError('AI returned invalid suggestions. Your edits are kept; use local extraction or enter the details.', 502);
+      return result;
+    } catch (error: unknown) {
+      if (signal?.aborted || !savedJobsCache.sameSession(snapshot)) throw error;
+      if (timedOut) throw new SavedJobsApiError('AI extraction timed out. Your edits are kept. The request may still use your AI allowance; it will not retry automatically.', 408);
+      if (error instanceof SavedJobsApiError) throw error;
+      throw new SavedJobsApiError('AI extraction could not reach ApplyTrack. Your edits are kept; use the local extractor.', 503);
+    } finally {
+      clearTimeout(timeout); signal?.removeEventListener('abort', cancel);
+      if (ai.mode === 'free' && savedJobsCache.sameSession(snapshot)) aiSettings.notifyUsageUpdated();
+    }
   },
   list(): Promise<SavedJobSummary[]> {
     const snapshot = savedJobsCache.capture();

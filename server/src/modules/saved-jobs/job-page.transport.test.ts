@@ -3,8 +3,9 @@ import test from 'node:test';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 import { EventEmitter } from 'node:events';
+import { gzipSync, deflateSync, brotliCompressSync } from 'node:zlib';
 import type { IncomingMessage } from 'node:http';
-import { fetchJobPage, validateJobPageUrl, isPublicJobPageAddress, JobPageError } from './job-page.transport.js';
+import { fetchJobPage, fetchJobJson, validateJobPageUrl, isPublicJobPageAddress, JobPageError } from './job-page.transport.js';
 
 test('NAT64 accepts only the well-known prefix with a public embedded IPv4 target', () => {
   for (const address of ['8.8.8.8', '64:ff9b::808:808', '64:ff9b::8.8.8.8', '0064:ff9b:0:0:0:0:d1b1:a941', '2606:4700:4700::1111']) {
@@ -25,7 +26,7 @@ test('job links reject private hosts, non-HTTPS schemes, embedded credentials an
 });
 test('job transport pins public DNS, validates each redirect and bounds response size and time', async t => {
   let addresses = [{ address: '127.0.0.1', family: 4 }]; let calls = 0; let destroyed = 0; let lookups = 0;
-  let responses: Array<{ status: number; headers: Record<string, string>; body?: string; timeout?: boolean }> = [];
+  let responses: Array<{ status: number; headers: Record<string, string>; body?: string | Buffer; timeout?: boolean }> = [];
   t.mock.method(dns, 'lookup', (async () => { lookups++; return addresses; }) as unknown as typeof dns.lookup);
   t.mock.method(https, 'request', ((url: URL, options: https.RequestOptions, receive: (response: IncomingMessage) => void) => {
     calls++; assert.equal(options.method, 'GET'); assert.equal(options.agent, false); assert.equal(url.protocol, 'https:');
@@ -74,4 +75,32 @@ test('job transport pins public DNS, validates each redirect and bounds response
   await assert.rejects(fetchJobPage('https://company.example/slow'), error => error instanceof JobPageError && error.reason === 'timeout'); assert.ok(destroyed >= 2);
   responses = [{ status: 302, headers: { location: '/loop' } }];
   await assert.rejects(fetchJobPage('https://company.example/loop'), /repeatedly/);
+  for (const [encoding, compress] of [['gzip', gzipSync], ['deflate', deflateSync], ['br', brotliCompressSync]] as const) {
+    responses = [{ status: 200, headers: { 'content-type': 'text/html', 'content-encoding': encoding }, body: compress(Buffer.from('<h1>Ingénieur</h1>')) }];
+    assert.equal(await fetchJobPage('https://company.example/compressed'), '<h1>Ingénieur</h1>');
+    responses = [{ status: 200, headers: { 'content-type': 'text/html', 'content-encoding': encoding }, body: compress(Buffer.from('x'.repeat(1_000_001))) }];
+    await assert.rejects(fetchJobPage('https://company.example/expanded'), error => error instanceof JobPageError && error.reason === 'too-large');
+  }
+  responses = [{ status: 200, headers: { 'content-type': 'text/html', 'content-encoding': 'gzip' }, body: 'not a gzip stream' }];
+  await assert.rejects(fetchJobPage('https://company.example/corrupt'), error => error instanceof JobPageError && error.reason === 'format');
+  responses = [{ status: 200, headers: { 'content-type': 'text/html; charset=windows-1252' }, body: Buffer.from('<h1>Développeur</h1>', 'latin1') }];
+  assert.equal(await fetchJobPage('https://company.example/charset'), '<h1>Développeur</h1>');
+  responses = [{ status: 200, headers: { 'content-type': 'text/html' }, body: Buffer.from('<meta charset="windows-1252"><h1>Développeur</h1>', 'latin1') }];
+  assert.match(await fetchJobPage('https://company.example/meta-charset'), /Développeur/);
+  responses = [{ status: 200, headers: { 'content-type': 'text/html; charset=unknown-charset' }, body: '<h1>Role</h1>' }];
+  await assert.rejects(fetchJobPage('https://company.example/bad-charset'), error => error instanceof JobPageError && error.reason === 'format');
+  const payload = { id: 123, content: '<meta charset="windows-1252">Développeur' };
+  responses = [{ status: 200, headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' }, body: gzipSync(Buffer.from(JSON.stringify(payload))) }];
+  assert.deepEqual(await fetchJobJson('https://boards-api.greenhouse.io/v1/boards/example/jobs/123'), payload);
+  responses = [{ status: 200, headers: { 'content-type': 'application/json' }, body: '{broken' }];
+  await assert.rejects(fetchJobJson('https://company.example/bad-json'), error => error instanceof JobPageError && error.reason === 'format');
+  responses = [{ status: 200, headers: { 'content-type': 'text/html' }, body: JSON.stringify(payload) }];
+  await assert.rejects(fetchJobJson('https://company.example/wrong-format'), error => error instanceof JobPageError && error.reason === 'format');
+  responses = [{ status: 302, headers: { location: 'https://other.example/job' } }];
+  const beforeRedirect = calls;
+  await assert.rejects(fetchJobJson('https://company.example/redirect-json'), error => error instanceof JobPageError && error.reason === 'redirect');
+  assert.equal(calls - beforeRedirect, 1);
+  const beforeExpired = calls;
+  await assert.rejects(fetchJobJson('https://company.example/expired-budget', Date.now() - 1), error => error instanceof JobPageError && error.reason === 'timeout');
+  assert.equal(calls, beforeExpired);
 });

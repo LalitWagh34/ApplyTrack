@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import Module from 'node:module';
 import test from 'node:test';
 import Fastify from 'fastify';
+import { jobAiPreviewSchema } from './job-ai-preview.js';
+import { AiError } from '../../services/ai-provider.service.js';
 
 test('wishlist routes require authentication, validate input, scope owners and sanitize failures', async t => {
   const calls: Array<{ method: string; owner: string; args: unknown[] }> = [];
@@ -18,6 +20,11 @@ test('wishlist routes require authentication, validate input, scope owners and s
   const previewId = require.resolve('./job-preview.service.js'); const previousPreview = require.cache[previewId];
   const previewReplacement = new Module(previewId); previewReplacement.filename = previewId; previewReplacement.loaded = true;
   previewReplacement.exports = { JobPreviewError, jobPreviewService: { preview: method('preview') } }; require.cache[previewId] = previewReplacement;
+  const aiId = require.resolve('./job-ai-preview.js'); const previousAi = require.cache[aiId];
+  const aiReplacement = new Module(aiId); aiReplacement.filename = aiId; aiReplacement.loaded = true;
+  aiReplacement.exports = { jobAiPreviewService: { preview: async (owner: string, input: unknown) => { jobAiPreviewSchema.parse(input); return method('ai-preview')(owner, input); } } };
+  require.cache[aiId] = aiReplacement;
+  t.after(() => { if (previousAi) require.cache[aiId] = previousAi; else Reflect.deleteProperty(require.cache, aiId); });
   t.after(() => { if (previousPreview) require.cache[previewId] = previousPreview; else Reflect.deleteProperty(require.cache, previewId); });
   const routeId = require.resolve('./saved-jobs.routes.js'); const previousRoutes = require.cache[routeId]; Reflect.deleteProperty(require.cache, routeId);
   t.after(() => { if (previousService) require.cache[serviceId] = previousService; else Reflect.deleteProperty(require.cache, serviceId); if (previousRoutes) require.cache[routeId] = previousRoutes; else Reflect.deleteProperty(require.cache, routeId); });
@@ -55,4 +62,16 @@ test('wishlist routes require authentication, validate input, scope owners and s
   failure = new Error('secret database connection string');
   const unavailable = await app.inject({ method: 'GET', url: '/saved', headers });
   assert.equal(unavailable.statusCode, 503); assert.equal(unavailable.body.includes('secret'), false); assert.equal(unavailable.headers['cache-control'], 'no-store');
+  failure = null;
+  const aiPayload = { text: 'Company: Example. Role: Software Engineer.', consent: true, ai: { mode: 'free' } };
+  assert.equal((await app.inject({ method: 'POST', url: '/saved/preview/ai', payload: aiPayload })).statusCode, 401);
+  for (const invalid of [{ ...aiPayload, consent: false }, { ...aiPayload, userId: 'other' }, { ...aiPayload, ai: { mode: 'unknown' } }]) {
+    assert.equal((await app.inject({ method: 'POST', url: '/saved/preview/ai', headers, payload: invalid })).statusCode, 400);
+  }
+  const aiPreview = await app.inject({ method: 'POST', url: '/saved/preview/ai', headers, payload: aiPayload });
+  assert.equal(aiPreview.statusCode, 200); assert.equal(aiPreview.headers['cache-control'], 'no-store');
+  assert.deepEqual(calls.at(-1), { method: 'ai-preview', owner: 'owner', args: [aiPayload] });
+  failure = new AiError('AI allowance reached', 429);
+  const limitedAi = await app.inject({ method: 'POST', url: '/saved/preview/ai', headers, payload: aiPayload });
+  assert.equal(limitedAi.statusCode, 429); assert.match(limitedAi.body, /AI allowance reached/);
 });

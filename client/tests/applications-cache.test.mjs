@@ -28,6 +28,7 @@ const { applicationsApi, ApplicationConflictError } = await import(moduleUrl('..
   ["from '../../../config/api.config.js'", `from '${configUrl}'`]
 ]));
 const aiSettingsUrl = moduleUrl('../src/features/ai/aiSettings.ts', [["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`]]);
+const { aiSettings } = await import(aiSettingsUrl);
 const savedTypesUrl = moduleUrl('../src/features/saved-jobs/savedJobs.types.ts');
 const jobCaptureUrl = moduleUrl('../src/features/saved-jobs/jobCapture.ts', [["from './savedJobs.types.js'", `from '${savedTypesUrl}'`]]);
 const jobTextCaptureUrl = moduleUrl('../src/features/saved-jobs/jobTextCapture.ts', [["from './savedJobs.types.js'", `from '${savedTypesUrl}'`]]);
@@ -39,6 +40,7 @@ const savedCacheUrl = moduleUrl('../src/features/saved-jobs/savedJobsCache.ts', 
 const { savedJobsCache } = await import(savedCacheUrl);
 const { savedJobsApi } = await import(moduleUrl('../src/features/saved-jobs/savedJobsApi.ts', [
   ["from './jobCapture.js'", `from '${jobCaptureUrl}'`],
+  ["from '../ai/aiSettings.js'", `from '${aiSettingsUrl}'`],
   ["from '../../config/api.config.js'", `from '${configUrl}'`],
   ["from '../applications/cache/applicationsCache.js'", `from '${cacheUrl}'`],
   ["from './savedJobsCache.js'", `from '${savedCacheUrl}'`],
@@ -273,7 +275,8 @@ test('browser connection failures have a useful message without exposing raw dia
 
 async function jobEditorHarness(t, initial = {}) {
   const storage = browser(t); savedJobsCache.clearAll();
-  const fixture = { slots: [], cursor: 0, creates: [], saved: 0, preview: async () => ({}),
+  const fixture = { slots: [], cursor: 0, creates: [], saved: 0, preview: async () => ({}), aiCalls: [],
+    previewTextWithAi: async () => ({}),
     create: async (input, id) => { fixture.creates.push({ input, id }); return { id: 'saved-fixture' }; } };
   const previous = Object.getOwnPropertyDescriptor(globalThis, '__jobEditorFixture');
   Object.defineProperty(globalThis, '__jobEditorFixture', { configurable: true, value: fixture });
@@ -288,7 +291,7 @@ async function jobEditorHarness(t, initial = {}) {
     ["from 'react'", `from '${hooks}'`],
     ["from 'lucide-react'", `from '${import.meta.resolve('lucide-react')}'`],
     ["from '../../hooks/useDialogFocus.js'", `from '${asModule('export const useDialogFocus=()=>({current:null});')}'`],
-    ["from './savedJobsApi.js'", `from '${asModule('export class SavedJobsApiError extends Error{};export const savedJobsApi={preview:(...args)=>globalThis.__jobEditorFixture.preview(...args),create:(...args)=>globalThis.__jobEditorFixture.create(...args)};')}'`],
+    ["from './savedJobsApi.js'", `from '${asModule('export class SavedJobsApiError extends Error{};export const savedJobsApi={preview:(...args)=>globalThis.__jobEditorFixture.preview(...args),previewTextWithAi:(...args)=>{globalThis.__jobEditorFixture.aiCalls.push(args);return globalThis.__jobEditorFixture.previewTextWithAi(...args)},create:(...args)=>globalThis.__jobEditorFixture.create(...args)};')}'`],
     ["from './savedJobsCache.js'", `from '${savedCacheUrl}'`],
     ["from './jobCapture.js'", `from '${jobCaptureUrl}'`],
     ["from './jobTextCapture.js'", `from '${jobTextCaptureUrl}'`],
@@ -322,6 +325,176 @@ test('the job editor shows the actual preview outcome, retains manual edits and 
   await Promise.resolve(); await Promise.resolve(); tree = render();
   assert.equal(elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.disabled, false);
   assert.equal(text(elements(tree).find(node => node.props?.role === 'status')), 'Getting job details took too long. Try again.');
+});
+
+test('changing the posting clears old pasted text, suggestions and coverage but preserves manual entries', async t => {
+  const { render, elements, text } = await jobEditorHarness(t);
+  let tree = render();
+  elements(tree).find(node => node.type === 'button' && text(node) === 'Paste job details instead').props.onClick();
+  tree = render();
+  elements(tree).find(node => node.props?.id === 'saved-job-pasted-text').props.onChange({ target: { value: 'Company: Old employer\nJob title: Old Engineer\nLocation: Old town' } });
+  tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Use pasted details').props.onClick();
+  tree = render();
+  assert.ok(text(tree).includes('Found: Company, Role, Location, Description'));
+  assert.ok(text(tree).includes('Not found: Salary, Deadline'));
+  elements(tree).find(node => node.type === 'input' && node.props.value === 'Old employer').props.onChange({ target: { value: 'My company edit' } });
+  tree = render();
+  elements(tree).find(node => node.type === 'input' && node.props.type === 'url').props.onChange({ target: { value: 'https://example.com/another-job' } });
+  tree = render();
+  assert.equal(elements(tree).find(node => node.props?.id === 'saved-job-pasted-text').props.value, '');
+  assert.equal(elements(tree).find(node => node.type === 'button' && text(node) === 'Use pasted details').props.disabled, true);
+  assert.ok(elements(tree).some(node => node.type === 'input' && node.props.value === 'My company edit'));
+  assert.ok(!elements(tree).some(node => node.props?.value === 'Old Engineer' || node.props?.value === 'Old town'));
+  assert.ok(!elements(tree).some(node => node.props?.['aria-label'] === 'Imported job fields'));
+  assert.ok(elements(tree).some(node => node.type === 'textarea' && node.props.value === 'Private notes'));
+});
+
+test('a link change fences a late result and only the current page-content preview is applied', async t => {
+  const { fixture, render, elements, text } = await jobEditorHarness(t);
+  const gate = deferred(); let signal;
+  fixture.preview = (_url, incoming) => { signal = incoming; return gate.promise; };
+  let tree = render();
+  elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.onClick();
+  tree = render(); elements(tree).find(node => node.type === 'input' && node.props.type === 'url').props.onChange({ target: { value: 'https://example.com/new-job' } });
+  assert.equal(signal.aborted, true);
+  gate.resolve({ status: 'partial', source: 'page-content', fields: { roleTitle: 'Wrong old role' }, message: 'Old page' });
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  assert.ok(!text(tree).includes('Old page'));
+  assert.ok(!elements(tree).some(node => node.props?.value === 'Wrong old role'));
+  fixture.preview = async () => ({ status: 'partial', source: 'page-content', fields: { jobUrl: 'https://example.com/new-job', roleTitle: 'New Engineer' }, message: 'Some details found (1/6 fields).' });
+  elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.onClick();
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  assert.ok(elements(tree).some(node => node.props?.value === 'New Engineer'));
+  assert.ok(text(tree).includes('Found: Role'));
+  assert.ok(elements(tree).some(node => node.props?.id === 'saved-job-pasted-text'));
+});
+
+test('preview validation accepts generic HTML results and rejects unknown extraction sources', async t => {
+  browser(t);
+  const result = { status: 'partial', source: 'page-content', fields: { jobUrl: 'https://example.com/job', roleTitle: 'Engineer' }, message: 'Review the details.' };
+  t.mock.method(globalThis, 'fetch', async () => response(result));
+  assert.equal((await savedJobsApi.preview('https://example.com/job')).source, 'page-content');
+  result.source = 'platform-data';
+  assert.equal((await savedJobsApi.preview('https://example.com/job')).source, 'platform-data');
+  result.source = 'unknown-source';
+  await assert.rejects(savedJobsApi.preview('https://example.com/job'), /could not be read/);
+});
+
+test('blocked imports expose safe original links and manual entry without losing pasted text', async t => {
+  const url = 'https://careers.example/job/123?source=shared';
+  const { fixture, render, elements, text } = await jobEditorHarness(t, { jobUrl: url });
+  fixture.preview = async () => ({ status: 'unavailable', source: 'link', fields: { jobUrl: url }, message: 'The website restricted this lookup. Your link is kept.' });
+  let tree = render();
+  const original = elements(tree).find(node => node.type === 'a' && text(node).includes('Open original posting'));
+  assert.equal(original.props.href, url); assert.equal(original.props.target, '_blank');
+  assert.equal(original.props.rel, 'noopener noreferrer');
+  assert.ok(!elements(tree).some(node => node.type === 'button' && text(node) === 'Enter details manually'));
+  elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.onClick();
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  assert.ok(elements(tree).some(node => node.props?.id === 'saved-job-pasted-text'));
+  assert.ok(!text(tree).includes('Found: None'));
+  elements(tree).find(node => node.props?.id === 'saved-job-pasted-text').props.onChange({ target: { value: 'Text kept when switching to manual entry.' } });
+  tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Enter details manually').props.onClick();
+  tree = render(); assert.ok(!elements(tree).some(node => node.props?.id === 'saved-job-pasted-text'));
+  elements(tree).find(node => node.type === 'button' && text(node) === 'Paste job details instead').props.onClick();
+  tree = render(); assert.equal(elements(tree).find(node => node.props?.id === 'saved-job-pasted-text').props.value, 'Text kept when switching to manual entry.');
+  assert.equal(fixture.creates.length, 0);
+  elements(tree).find(node => node.type === 'input' && node.props.type === 'url').props.onChange({ target: { value: 'javascript:alert(1)' } });
+  tree = render(); assert.ok(!elements(tree).some(node => node.type === 'a' && text(node).includes('Open original posting')));
+  assert.ok(!elements(tree).some(node => node.type === 'button' && text(node) === 'Enter details manually'));
+});
+
+test('partial imports offer manual entry while retaining found fields and original draft values', async t => {
+  const { fixture, render, elements, text } = await jobEditorHarness(t);
+  fixture.preview = async () => ({ status: 'partial', source: 'page-content', fields: { jobUrl: 'https://example.com/job', roleTitle: 'Engineer' }, message: 'Some details found (1/6 fields).' });
+  let tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Get job details').props.onClick();
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  assert.ok(elements(tree).some(node => node.type === 'button' && text(node) === 'Enter details manually'));
+  assert.ok(elements(tree).some(node => node.props?.value === 'Engineer'));
+  assert.ok(elements(tree).some(node => node.props?.value === 'Private notes'));
+  assert.match(text(tree), /Other details are optional/);
+  assert.equal(fixture.creates.length, 0);
+});
+
+test('AI extraction is explicit, sends only selected job text and preserves manual fields without saving', async t => {
+  const raw = 'Acme is hiring an Engineer. Build reliable software with our team.';
+  const { fixture, render, elements, text } = await jobEditorHarness(t, { jobDescription: raw, location: 'Imported location' });
+  let tree = render();
+  assert.equal(fixture.aiCalls.length, 0);
+  assert.match(text(tree), /sends the pasted text/); assert.match(text(tree), /may charge/);
+  elements(tree).find(node => node.type === 'input' && node.props.value === 'Shared company').props.onChange({ target: { value: 'My company edit' } });
+  const gate = deferred(); fixture.previewTextWithAi = () => gate.promise;
+  tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Use AI for missing details').props.onClick();
+  tree = render(); assert.equal(fixture.aiCalls.length, 1); assert.equal(fixture.aiCalls[0][0], raw);
+  assert.ok(!fixture.aiCalls[0][0].includes('Private notes')); assert.match(text(tree), /Extracting with AI/);
+  gate.resolve({ status: 'extracted', source: 'ai-text', fields: { companyName: 'Acme', roleTitle: 'Engineer', location: 'Different AI location', jobDescription: raw }, message: 'Review AI suggestions.' });
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  assert.ok(elements(tree).some(node => node.props?.value === 'My company edit'));
+  assert.ok(elements(tree).some(node => node.props?.value === 'Engineer'));
+  assert.ok(elements(tree).some(node => node.props?.value === 'Imported location'));
+  assert.ok(elements(tree).some(node => node.props?.value === 'Private notes'));
+  assert.equal(fixture.creates.length, 0);
+});
+
+test('editing pasted text cancels AI and late suggestions cannot replace the new text', async t => {
+  const { fixture, render, elements, text } = await jobEditorHarness(t);
+  let tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Paste job details instead').props.onClick();
+  tree = render(); elements(tree).find(node => node.props?.id === 'saved-job-pasted-text').props.onChange({ target: { value: 'Old posting with enough text for extraction.' } });
+  const gate = deferred(); fixture.previewTextWithAi = () => gate.promise;
+  tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Use AI for missing details').props.onClick();
+  const signal = fixture.aiCalls[0][1];
+  tree = render(); elements(tree).find(node => node.props?.id === 'saved-job-pasted-text').props.onChange({ target: { value: 'New posting text that should be kept.' } });
+  assert.equal(signal.aborted, true);
+  gate.resolve({ status: 'partial', source: 'ai-text', fields: { roleTitle: 'Wrong old role' }, message: 'Old result' });
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  assert.ok(!elements(tree).some(node => node.props?.value === 'Wrong old role'));
+  assert.ok(elements(tree).some(node => node.props?.value === 'New posting text that should be kept.'));
+  assert.equal(fixture.creates.length, 0);
+});
+
+test('AI errors preserve the draft, release the controls and permit local extraction without retrying AI', async t => {
+  const raw = 'Company: Acme\nJob title: Engineer\nBuild reliable software with our team.';
+  const { fixture, render, elements, text } = await jobEditorHarness(t);
+  let tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Paste job details instead').props.onClick();
+  tree = render(); elements(tree).find(node => node.props?.id === 'saved-job-pasted-text').props.onChange({ target: { value: raw } });
+  fixture.previewTextWithAi = async () => { throw new Error('AI allowance reached. Use the local extractor.'); };
+  tree = render(); elements(tree).find(node => node.type === 'button' && text(node) === 'Use AI for missing details').props.onClick();
+  await Promise.resolve(); await Promise.resolve(); tree = render();
+  assert.equal(fixture.aiCalls.length, 1); assert.match(text(tree), /AI allowance reached/);
+  assert.ok(elements(tree).some(node => node.props?.value === raw));
+  assert.equal(elements(tree).find(node => node.type === 'button' && text(node) === 'Use AI for missing details').props.disabled, false);
+  elements(tree).find(node => node.type === 'button' && text(node) === 'Use pasted details').props.onClick();
+  tree = render(); assert.ok(elements(tree).some(node => node.props?.value === 'Engineer'));
+  assert.equal(fixture.aiCalls.length, 1); assert.equal(fixture.creates.length, 0);
+});
+
+test('AI API requests respect template mode, validate responses, keep caches intact and never retry', async t => {
+  const storage = browser(t); savedJobsCache.clearAll();
+  aiSettings.set({ mode: 'template' });
+  let calls = 0; let updates = 0;
+  t.mock.method(aiSettings, 'notifyUsageUpdated', () => { updates++; });
+  const originalFetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    calls++;
+    const body = JSON.parse(options.body);
+    assert.equal(body.consent, true); assert.deepEqual(body.ai, { mode: 'free' });
+    assert.equal(body.text, 'Job posting text that needs extraction.'); assert.equal(body.notes, undefined);
+    return response({ status: 'partial', source: 'ai-text', fields: { roleTitle: 'Engineer' }, message: 'Review' });
+  });
+  await assert.rejects(savedJobsApi.previewTextWithAi('Job posting text that needs extraction.'), /local extractor/);
+  assert.equal(calls, 0);
+  aiSettings.set({ mode: 'free' });
+  const session = applicationsCache.getSession(); applicationsCache.write(session, { applications: [application('one')], totalCount: 1 });
+  await savedJobsApi.previewTextWithAi('Job posting text that needs extraction.');
+  assert.equal(calls, 1); assert.equal(updates, 1); assert.ok(applicationsCache.isCurrent(session));
+  originalFetch.mock.mockImplementation(async () => { calls++; return response({ status: 'partial', source: 'ai-text', fields: { notes: 'Unsupported' }, message: 'Review' }); });
+  await assert.rejects(savedJobsApi.previewTextWithAi('Job posting text that needs extraction.'), /invalid suggestions/);
+  assert.equal(calls, 2);
+  const gate = deferred(); originalFetch.mock.mockImplementation(async () => gate.promise);
+  const pending = savedJobsApi.previewTextWithAi('Job posting text that needs extraction.');
+  const rejected = assert.rejects(pending, /Account changed/);
+  storage.setItem('applytrack_token', token('other-account'));
+  gate.resolve(response({ status: 'partial', source: 'ai-text', fields: { roleTitle: 'Old account role' }, message: 'Review' }));
+  await rejected;
 });
 
 test('a blocked link exposes local paste capture, fences a late lookup and saves only after review', async t => {

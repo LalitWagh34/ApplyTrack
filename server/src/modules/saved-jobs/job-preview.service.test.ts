@@ -34,6 +34,7 @@ test('lookup failures explain the cause without exposing diagnostics or claiming
     assert.deepEqual(result.fields, { jobUrl: 'https://company.example/job' });
     assert.match(result.message, expected);
     assert.match(result.message, /link is kept/);
+    assert.ok(result.message.length < 120, 'recovery guidance belongs in the UI rather than a long error message');
     assert.doesNotMatch(result.message, /private-host-or-transport-diagnostic/);
     if (reason !== 'blocked') assert.doesNotMatch(result.message, /sign-in/);
   }

@@ -343,8 +343,13 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1
 .saved-jobs-page { padding: 26px 24px 32px; }
 .saved-jobs-capture-hint { margin-top: 12px; color: var(--text-secondary); font-size: .74rem; line-height: 1.6; }
 .saved-job-link-capture { padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid var(--border-color); }
-.saved-job-link-capture > button { margin-bottom: 10px; }
-.saved-job-paste-toggle { margin-left: 8px; }
+.saved-job-import-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.saved-job-paste-toggle { margin-left: 0; }
+.saved-job-open-posting { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 8px 11px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--bg-surface); color: var(--accent); font-size: .75rem; line-height: 1.4; text-decoration: none; }
+.saved-job-open-posting:hover { background: var(--bg-subtle); }
+.saved-job-open-posting:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.saved-job-recovery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; font-size: .77rem; line-height: 1.6; color: var(--text-secondary); }
+.saved-job-recovery p { flex: 1 1 220px; margin: 0; }
 .saved-job-provider { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; color: var(--text-muted); font-size: .72rem; }
 .saved-job-provider > span { padding: 3px 8px; border: 1px solid var(--accent-border); border-radius: 6px; background: var(--accent-subtle); color: var(--accent); font-weight: 600; }
 .saved-job-pasted-details { margin-top: 14px; padding: 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-subtle); }

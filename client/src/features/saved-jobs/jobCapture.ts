@@ -5,15 +5,32 @@ import type { PriorityLevel } from '../applications/types/application.types.js';
 export interface JobFormFields { companyName: string; roleTitle: string; jobUrl: string; location: string; salaryRange: string; deadline: string; priority: PriorityLevel; jobDescription: string; notes: string }
 export type JobFieldSuggestions = Partial<Pick<JobFormFields, 'companyName' | 'roleTitle' | 'location' | 'salaryRange' | 'deadline' | 'jobDescription'>>;
 export interface JobPreview {
-  status: 'extracted' | 'partial' | 'unavailable'; source: 'structured-data' | 'page-title' | 'link'; message: string;
+  status: 'extracted' | 'partial' | 'unavailable'; source: 'structured-data' | 'platform-data' | 'page-content' | 'page-title' | 'link'; message: string;
   fields: JobFieldSuggestions & { jobUrl: string };
+}
+export interface JobAiPreview {
+  status: 'extracted' | 'partial'; source: 'ai-text'; message: string; fields: JobFieldSuggestions;
+}
+export function isJobAiPreview(value: unknown): value is JobAiPreview {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Record<string, unknown>;
+  if (!['extracted', 'partial'].includes(String(item.status)) || item.source !== 'ai-text' || typeof item.message !== 'string' || item.message.length > 1000
+    || !item.fields || typeof item.fields !== 'object' || Array.isArray(item.fields)) return false;
+  const limits: Record<string, number> = { companyName: 200, roleTitle: 300, location: 300, salaryRange: 200, deadline: 10, jobDescription: 20000 };
+  return Object.entries(item.fields).every(([key, field]) => Object.prototype.hasOwnProperty.call(limits, key) && typeof field === 'string' && field.length <= limits[key]);
 }
 export function isJobPreview(value: unknown): value is JobPreview {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>; const fields = item.fields as Record<string, unknown> | null;
-  return ['extracted', 'partial', 'unavailable'].includes(String(item.status)) && ['structured-data', 'page-title', 'link'].includes(String(item.source))
+  return ['extracted', 'partial', 'unavailable'].includes(String(item.status)) && ['structured-data', 'platform-data', 'page-content', 'page-title', 'link'].includes(String(item.source))
     && typeof item.message === 'string' && item.message.length <= 1000 && Boolean(fields && typeof fields === 'object' && safeSavedJobUrl(fields.jobUrl))
     && Object.entries({ companyName: 200, roleTitle: 300, location: 300, salaryRange: 200, deadline: 10, jobDescription: 20000 }).every(([key, limit]) => fields?.[key] === undefined || typeof fields[key] === 'string' && fields[key].length <= limit);
+}
+export function jobPreviewCoverage(fields: JobFieldSuggestions): { found: string[]; missing: string[] } {
+  const labels: Record<keyof JobFieldSuggestions, string> = { companyName: 'Company', roleTitle: 'Role', location: 'Location', salaryRange: 'Salary', deadline: 'Deadline', jobDescription: 'Description' };
+  const found: string[] = []; const missing: string[] = [];
+  for (const key of Object.keys(labels) as Array<keyof JobFieldSuggestions>) (fields[key]?.trim() ? found : missing).push(labels[key]);
+  return { found, missing };
 }
 /** Apply suggestions only to untouched fields; notes and priority are never imported. */
 export function mergeJobPreview(current: JobFormFields, preview: { fields: JobFieldSuggestions }, dirty: ReadonlySet<keyof JobFormFields>): JobFormFields {
