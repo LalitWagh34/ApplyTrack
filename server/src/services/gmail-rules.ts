@@ -16,6 +16,10 @@ export function transactionalEmail(from: string, subject: string): boolean {
   return /\b(?:verification code|security alert|password reset|reset (?:your )?password|one.time (?:code|password)|otp|new sign.in|new device|payment receipt|order confirmed|bank statement|newsletter|weekly digest)\b/i.test(subject)
     || /(?:accounts\.google\.com|noreply@github\.com|notifications@github\.com|security@|billing@|auth@)/i.test(from);
 }
+function conditionalMay(text: string): boolean {
+  // "may receive" is tentative; a date such as "May 4" is not.
+  return /\bmay\s+(?:receive|be|get|have|offer|extend|issue|send|prepare|proceed|progress|move|advance|schedule|result|lead|consider|decide|make)\b/i.test(text);
+}
 /** Explicit next-stage decisions can name just "assessment", without an
  * invitation, link or task instruction. Conditional process descriptions do
  * not establish that the recipient has actually advanced. */
@@ -23,22 +27,81 @@ function assessmentAdvancement(text: string): boolean {
   const progression = /\b(?:(?:mov(?:e|ing|ed)|proceed(?:ing|ed)?|progress(?:ing|ed)?|advanc(?:e|ing|ed))(?:\s+(?:you|your (?:application|candidacy)))?(?:\s+(?:forward|ahead))?\s+(?:to|for|with|into)\s+(?:(?:the|an?|our|your|next)\s+)?(?:(?:online|technical|coding|skills?)\s+)?assessment|(?:selected|shortlisted|invited)(?:\s+you)?\s+(?:for|to)\s+(?:(?:the|an?|our|your|next)\s+)?assessment)\b/i;
   return text.split(/[.!?\n]+/).some(sentence => {
     if (!/\b(?:we|i|you|your|please)\b/i.test(sentence) || !progression.test(sentence)) return false;
-    if (/\b(?:if|unless|once|when|should|assuming|only (?:the )?(?:shortlisted|selected|successful)|may|might|could|can|not|never|cannot|can['’]t|won['’]t|(?:isn|aren|wasn|weren|don|doesn|didn|haven|hasn|hadn|wouldn|couldn|mustn)['’]t|unable|pending|possible|potential|considering|whether)\b/i.test(sentence)) return false;
+    if (/\b(?:if|unless|once|when|should|assuming|only (?:the )?(?:shortlisted|selected|successful)|might|could|can|not|never|cannot|can['’]t|won['’]t|(?:isn|aren|wasn|weren|don|doesn|didn|haven|hasn|hadn|wouldn|couldn|mustn)['’]t|unable|pending|possible|potential|considering|whether)\b/i.test(sentence) || conditionalMay(sentence)) return false;
     return !/\bwould\b/i.test(sentence) || /\b(?:we|i)\s+would\s+like\s+to\b/i.test(sentence);
   });
 }
+function currentReplySnippet(snippet: string): string {
+  return snippet.split(/(?:\r?\n\s*(?:>|&gt;)|\bOn\s+(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?|\d{1,2})(?:\s|,)[\s\S]{0,300}?\bwrote:|[-–—]{2,}\s*Original Message\s*[-–—]{2,})/i)[0];
+}
+/** A new interview invitation outranks mentions of an earlier assessment.
+ * Recognisable reply-history separators keep old invitations out of this
+ * higher-confidence path; metadata-only sync still never reads mail bodies. */
+function interviewAdvancement(subject: string, snippet: string): boolean {
+  const currentSnippet = currentReplySnippet(snippet);
+  const text = `${subject} ${currentSnippet}`;
+  const currentInstructions = currentSnippet.trim() || subject;
+  // An instruction to take the assessment remains the current task, even if
+  // the message also describes interviews later in the hiring process.
+  if (/\b(?:complete|take|submit)\s+(?:(?:the|your|an?|our)\s+)?(?:(?:online|coding|technical|skills?)\s+)?assessment\b/i.test(currentInstructions)) return false;
+  if (assessmentAdvancement(currentInstructions) && !/\b(?:completed|passed|finished|submitted)\b.{0,60}\bassessment\b/i.test(currentInstructions)) return false;
+  const invitation = /\b(?:interview invitation|invitation (?:to|for) (?:an? |your )?interview|(?:invite you|invited) (?:to|for) (?:an? |your |the )?interview|(?:schedule|reschedule)(?:d|ing)? (?:your |an? |the )?interview|(?:your |the )?interview (?:is |has been )?(?:scheduled|confirmed))\b/i;
+  return text.split(/[.!?\n]+/).some(sentence => {
+    if (!invitation.test(sentence)) return false;
+    if (/\b(?:if|unless|once|when|only (?:the )?(?:shortlisted|selected|successful)|might|could|not|never|cannot|can['’]t|won['’]t|(?:isn|aren|wasn|weren|don|doesn|didn|haven|hasn|hadn|wouldn|couldn|mustn)['’]t|unable|pending|possible|potential)\b/i.test(sentence) || conditionalMay(sentence)) return false;
+    return !/\bwould\b/i.test(sentence) || /\bwould\s+like\s+to\b/i.test(sentence);
+  });
+}
+function uncertainDecision(text: string): boolean {
+  return /\b(?:if|unless|might|could|pending|awaiting|potential|possible|not yet|not currently)\b/i.test(text)
+    || conditionalMay(text)
+    || /\b(?:after|once|when|until)\s+(?:(?:final|internal|hr|management)\s+)?(?:approval|approved)\b/i.test(text)
+    || /\b(?:will|would)\s+(?:be\s+)?(?:prepared|prepare|sent|send|received|receive|issued|issue|shared|share)\b/i.test(text);
+}
+/** Classify actual employer decisions, not references to a possible offer.
+ * Current reply text is authoritative over a reused subject or quoted history. */
+function finalHiringDecision(subject: string, snippet: string): ApplicationStatus | null {
+  const offerNoun = /\b(?:offer letter|job offer|offer of employment|formal (?:job |employment )?offer)\b/i;
+  const rejection = /\b(?:not (?:be )?(?:moving|proceeding) forward|unable to (?:move|proceed|go) forward with your (?:application|candidacy)|will not be proceeding with your application|not to (?:progress|proceed) with your application|not be taking your application further|pursu(?:e|ing) other (?:candidates|applicants)|regret to inform|position has been filled|application (?:was |has been )?(?:rejected|unsuccessful)|decided to move forward with other|(?:unable to|cannot|can['’]t|will not|won['’]t)\s+(?:(?:extend|make|provide|issue)\s+(?:you\s+)?(?:(?:a|an|the|any)\s+)?(?:job\s+)?offer|offer\s+you\s+(?:(?:a|an|the)\s+)?(?:(?:[\p{L}\p{N}'’+&/-]+)\s+){0,10}(?:position|role|employment|internship|job)))\b/iu;
+  const directOffer = /\b(?:(?:pleased|happy|delighted|excited|would like|want) to offer|we (?:are offering|offer|have offered))\s+you\s+(?:(?:the|a|an)\s+)?(?:[\p{L}\p{N}'’+&/-]+\s+){0,10}(?:position|role|employment|internship|job)\b/iu;
+  const sentences = snippet.split(/[.!?\n]+/).filter(sentence => sentence.trim());
+  const rejected = sentences.some(sentence => {
+    const match = rejection.exec(sentence);
+    if (!match || /\b(?:yet|pending|awaiting)\b/i.test(sentence) || /\bnot (?:be )?moving forward with other (?:candidates|applicants)\b/i.test(sentence)) return false;
+    return !uncertainDecision(sentence.slice(0, match.index));
+  });
+  const offered = sentences.some(sentence => {
+    if (uncertainDecision(sentence) || /\b(?:no|not|never|cannot|can['’]t|won['’]t|unable|(?:isn|aren|wasn|weren|don|doesn|didn|haven|hasn|wouldn|couldn)['’]t)\b/i.test(sentence)) return false;
+    const direct = directOffer.exec(sentence);
+    if (direct && !/\b(?:interview|assessment|test|course|training|bootcamp|webinar)\b/i.test(direct[0])) return true;
+    return offerNoun.test(sentence) && /\b(?:attached|enclosed|issued|extended|available|ready|accept|review|sign|please find|here is|here['’]s)\b/i.test(sentence);
+  });
+  if (rejected && !offered) return ApplicationStatus.REJECTED;
+  if (offered && !rejected) return ApplicationStatus.OFFER;
+  if (rejected || offered) return null; // Leave conflicting current decisions unclassified.
+  if (uncertainDecision(snippet) || /\b(?:not|no|never|cannot|unable)\b/i.test(snippet)) return null;
+  // A fresh subject can carry the decision. Re:/Fwd: subjects may describe an
+  // older decision, so their current text must establish it independently.
+  if (/^(?:re|fw|fwd)\s*:/i.test(subject.trim()) || uncertainDecision(subject)) return null;
+  if (rejection.test(subject)) return ApplicationStatus.REJECTED;
+  if (offerNoun.test(subject) && !/\b(?:no|not|never|cannot|unable)\b/i.test(subject)) return ApplicationStatus.OFFER;
+  return null;
+}
 export function emailStage(subject: string, snippet: string): ApplicationStatus | null {
+  snippet = currentReplySnippet(snippet);
   const text = `${subject} ${snippet}`;
   if (nonRecruitmentContent(subject, snippet)) return null;
-  if (/\b(?:offer letter|job offer|offer of employment|formal (?:job |employment )?offer|pleased to offer you (?:the |a |an )?(?:position|role|employment))\b/i.test(text)) return ApplicationStatus.OFFER;
-  if (/\b(?:not (?:be )?(?:moving|proceeding) forward|unable to (?:move|proceed|go) forward with your (?:application|candidacy)|will not be proceeding with your application|not to (?:progress|proceed) with your application|not be taking your application further|pursu(?:e|ing) other (?:candidates|applicants)|regret to inform|position has been filled|application (?:was |has been )?(?:rejected|unsuccessful)|decided to move forward with other)\b/i.test(text)) return ApplicationStatus.REJECTED;
+  const decision = finalHiringDecision(subject, snippet);
+  if (decision) return decision;
   const assessmentAdvanced = assessmentAdvancement(text);
+  const interviewAdvanced = interviewAdvancement(subject, snippet);
   if (applicationAcknowledgement(subject, snippet)) {
     const directInvitation = /\b(?:interview invitation|invitation (?:to|for) (?:an? |your )?interview|(?:schedule|reschedule|confirm)(?:d|ing)? (?:your |an? |the )?interview|your interview (?:is|has been)|assessment invitation|complete (?:the |your )?assessment|your (?:coding|online) test (?:link|is))\b/i;
     // Acknowledgements often describe a possible future hiring process.
     const actionable = text.split(/[.!?\n]+/).filter(sentence => !/\b(?:only (?:the )?(?:shortlisted|selected|successful) candidates|if you (?:are|have been)|if selected|if shortlisted|may be (?:contacted|invited)|should you be (?:selected|shortlisted))\b/i.test(sentence)).join('. ');
-    if (!directInvitation.test(actionable) && !assessmentAdvanced) return null;
+    if (!directInvitation.test(actionable) && !assessmentAdvanced && !interviewAdvanced) return null;
   }
+  if (interviewAdvanced) return ApplicationStatus.INTERVIEW;
   if (assessmentAdvanced || /\b(?:online assessment|assessment invitation|complete (?:the |your )?assessment|coding (?:test|challenge)|technical assessment|take.home|hackerrank|codility|codesignal|test link|online test|screening test|hiring challenge)\b/i.test(text)) return ApplicationStatus.OA_TEST;
   if (/\b(?:interview|technical round|coding round|managerial round|discussion round|schedule a (?:call|chat)|phone screen|face.to.face)\b/i.test(text)) return ApplicationStatus.INTERVIEW;
   return null;

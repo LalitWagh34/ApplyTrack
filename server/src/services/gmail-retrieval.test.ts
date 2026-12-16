@@ -60,6 +60,7 @@ test('explicit assessment advancement is recognised without requiring an invitat
     'Like your profile we are moving forward for the assessment lhase',
     'We like your profile. We are moving forward to the assessment phase.',
     'We are moving your application forward to the assessment round.',
+    'We are moving forward for the assessment phase on May 4.',
     'We would like to proceed to the assessment.',
     'Please proceed with your assessment.',
     'We have shortlisted you for the assessment round.'
@@ -79,11 +80,56 @@ test('explicit assessment advancement is recognised without requiring an invitat
   assert.equal(emailStage(subject, 'We are not moving forward for the assessment phase.'), 'REJECTED');
 });
 
-test('the cold-mail assessment reply advances its existing card once and cannot regress a later stage', async t => {
+test('interview scheduling takes precedence over a completed or quoted assessment', () => {
+  const subject = 'Re: Application for Intern: Lalit wagh';
+  for (const snippet of [
+    'like to schedule interview for monday',
+    'You have successfully completed the assessment. We would like to schedule your interview for Monday.',
+    'You have successfully completed the online assessment. We would like to schedule your interview for Monday.',
+    'You have successfully completed the online assessment. We would like to schedule your interview for May 4.',
+    'like to schedule interview for monday. On Thursday the recruiter wrote: Like your profile we are moving forward for the assessment lhase'
+  ]) assert.equal(emailStage(subject, snippet), 'INTERVIEW', snippet);
+  assert.equal(emailStage('Re: Online assessment invitation', 'We would like to schedule your interview for Monday.'), 'INTERVIEW');
+  assert.equal(emailStage('Re: Complete your online assessment', 'We would like to schedule your interview for Monday.'), 'INTERVIEW');
+  assert.equal(emailStage(subject, 'Please complete your online assessment. If you pass, we will schedule your interview.'), 'OA_TEST');
+  assert.equal(emailStage(subject, 'Please complete your assessment before we schedule your interview.'), 'OA_TEST');
+  assert.equal(emailStage(subject, 'We are moving forward for the assessment. We will schedule your interview later.'), 'OA_TEST');
+  assert.equal(emailStage(subject, 'Please complete your online assessment. On Thursday the recruiter wrote: We would like to schedule your interview.'), 'OA_TEST');
+  assert.equal(emailStage(subject, 'We cannot schedule your interview yet. Complete your online assessment.'), 'OA_TEST');
+  assert.equal(emailStage(subject, 'We are not moving forward with your application after the online assessment. Your interview invitation is cancelled.'), 'REJECTED');
+});
+
+test('final hiring decisions are not confused with conditional, negated or quoted offers', async t => {
+  const subject = 'Re: Application for Intern: Lalit wagh';
+  for (const snippet of [
+    'We are pleased to offer you the position of Intern.',
+    'We are pleased to offer you the Intern position.',
+    'We are happy to offer you an internship with Acme.',
+    'We are pleased to offer you the Intern position starting May 4, 2027.',
+    'Following your assessment and interview, please find your offer letter attached.'
+  ]) await t.test(snippet, () => assert.equal(emailStage(subject, snippet), 'OFFER'));
+  for (const snippet of [
+    'Following your interview, we will not be moving forward with your application.',
+    'We are unable to extend a job offer following your interview.',
+    'We cannot offer you the position following your interview.',
+    'We will not be moving forward with your application. On Thursday the recruiter wrote: Your job offer is attached.'
+  ]) await t.test(snippet, () => assert.equal(emailStage(subject, snippet), 'REJECTED'));
+  for (const snippet of [
+    'If approved, you may receive a job offer.',
+    'We are not yet able to send the offer letter.',
+    'The offer letter will be prepared after final approval.'
+  ]) await t.test(snippet, () => assert.equal(emailStage(subject, snippet), null));
+  assert.equal(emailStage('Job offer – Intern', 'Please review the attached document.'), 'OFFER');
+  assert.equal(emailStage('Re: Job offer – Intern', 'We are unable to extend a job offer.'), 'REJECTED');
+  assert.equal(emailStage(subject, 'We are pleased to offer you the Intern position. On Thursday the recruiter wrote: We are not moving forward with your application.'), 'OFFER');
+  assert.equal(emailStage(subject, 'Your interview is scheduled for Monday. On Thursday the recruiter wrote: Your job offer is attached.'), 'INTERVIEW');
+});
+
+test('the cold-mail card progresses through assessment, interview and either final outcome without duplicate or backward updates', async t => {
   const app = { id: 'cold-mail', userId: 'owner', companyName: 'Acme', companyDomain: 'acme.test', roleTitle: 'Intern',
     status: 'APPLIED', version: 0, gmailThreadId: 'cold-thread', appliedDate: new Date('2026-12-15T09:00:00Z'),
     lastInboundDate: null as Date | null, nextFollowUpDate: new Date('2026-12-22'), hasReply: false,
-    assessmentSubmittedAt: null, interviewCompletedAt: null, interviewFollowUpAt: null, stageDueDate: null, isArchived: false };
+    assessmentSubmittedAt: null as Date | null, interviewCompletedAt: null as Date | null, interviewFollowUpAt: null as Date | null, stageDueDate: null as Date | null, isArchived: false };
   interface Event { id: string; eventType: string; createdAt: Date; description: string; metadata: Record<string, unknown> }
   const events = new Map<string, Event>(); const threads = gmailThreadStore();
   const transaction = {
@@ -125,9 +171,51 @@ test('the cold-mail assessment reply advances its existing card once and cannot 
   assert.deepEqual([...events.values()][0].metadata, { source: 'gmail', previousStage: 'APPLIED', newStage: 'OA_TEST' });
   await service.processInboundStageProgression('owner', 'me@example.test', reply, cached);
   assert.equal(app.version, 1); assert.equal(events.size, 1);
-  app.status = 'INTERVIEW';
+  app.assessmentSubmittedAt = new Date('2026-12-17T10:00:00Z'); app.version++;
+  events.set('completed-assessment', { id: 'completed-assessment', eventType: 'ASSESSMENT_SUBMITTED', createdAt: app.assessmentSubmittedAt, description: 'Assessment marked as submitted', metadata: { source: 'manual' } });
+  const interviewReply = { ...reply, messageId: 'interview-reply', date: new Date('2026-12-17T11:00:00Z'),
+    snippet: 'You have successfully completed the online assessment. We would like to schedule your interview for Monday.' };
+  const interview = await service.processInboundStageProgression('owner', 'me@example.test', interviewReply, cached);
+  assert.equal(interview.stageChanged, true); assert.equal(app.status, 'INTERVIEW');
+  assert.equal(app.assessmentSubmittedAt, null); assert.equal(app.version, 3); assert.equal(events.size, 3);
+  assert.deepEqual(events.get(gmailEventId('owner', interviewReply.messageId))?.metadata, { source: 'gmail', previousStage: 'OA_TEST', newStage: 'INTERVIEW' });
+  await service.processInboundStageProgression('owner', 'me@example.test', interviewReply, cached);
+  assert.equal(app.version, 3); assert.equal(events.size, 3);
   await service.processInboundStageProgression('owner', 'me@example.test', { ...reply, messageId: 'later-assessment-copy', date: new Date('2026-12-18T09:00:00Z') }, cached);
   assert.equal(app.status, 'INTERVIEW');
+  app.interviewCompletedAt = new Date('2026-12-18T10:00:00Z');
+  app.interviewFollowUpAt = new Date('2026-12-22T09:00:00Z'); app.stageDueDate = new Date('2026-12-18T09:00:00Z');
+  app.version++;
+  events.set('completed-interview', { id: 'completed-interview', eventType: 'INTERVIEW_COMPLETED', createdAt: app.interviewCompletedAt,
+    description: 'Interview marked completed', metadata: { source: 'manual' } });
+  const pendingDecision = await service.processInboundStageProgression('owner', 'me@example.test', {
+    ...reply, messageId: 'possible-offer', date: new Date('2026-12-18T11:00:00Z'), snippet: 'If approved, you may receive a job offer.'
+  }, cached);
+  assert.equal(pendingDecision.stageChanged, false); assert.equal(app.status, 'INTERVIEW'); assert.ok(app.interviewCompletedAt);
+  const completedInterview = { ...app }; const interviewEvents = [...events.entries()];
+  for (const outcome of ['OFFER', 'REJECTED'] as const) {
+    Object.assign(app, completedInterview); events.clear();
+    for (const [id, event] of interviewEvents) events.set(id, event);
+    const decision = { ...reply, messageId: `final-${outcome}`, date: new Date('2026-12-19T09:00:00Z'), snippet: outcome === 'OFFER'
+      ? 'Following your interview, we are pleased to offer you the Intern position.'
+      : 'Following your interview, we are unable to extend a job offer.' };
+    const final = await service.processInboundStageProgression('owner', 'me@example.test', decision, cached);
+    assert.equal(final.stageChanged, true); assert.equal(app.status, outcome);
+    assert.equal(app.interviewCompletedAt, null); assert.equal(app.interviewFollowUpAt, null); assert.equal(app.stageDueDate, null); assert.equal(app.nextFollowUpDate, null);
+    assert.deepEqual(events.get(gmailEventId('owner', decision.messageId))?.metadata, { source: 'gmail', previousStage: 'INTERVIEW', newStage: outcome });
+    const version: number = app.version; const eventCount: number = events.size;
+    await service.processInboundStageProgression('owner', 'me@example.test', decision, cached);
+    assert.equal(app.version, version); assert.equal(events.size, eventCount);
+    const older = { ...interviewReply, messageId: `older-after-${outcome}`, date: new Date('2026-12-17T12:00:00Z') };
+    await service.processInboundStageProgression('owner', 'me@example.test', older, cached);
+    assert.equal(app.status, outcome); assert.equal(app.version, version); assert.equal(events.size, eventCount);
+    await service.processInboundStageProgression('owner', 'me@example.test', { ...interviewReply, messageId: `newer-after-${outcome}`, date: new Date('2026-12-20T09:00:00Z') }, cached);
+    assert.equal(app.status, outcome, 'closed cards require a user decision to reopen');
+    const outbound = { ...decision, messageId: `outgoing-${outcome}`, from: 'me@example.test', labels: ['SENT'], date: new Date('2026-12-21T09:00:00Z') };
+    const beforeOutbound = app.version;
+    await service.processInboundStageProgression('owner', 'me@example.test', outbound, cached);
+    assert.equal(app.status, outcome); assert.equal(app.version, beforeOutbound);
+  }
 });
 
 test('bounded retrieval retries failures, resumes pages, checks archived mail and stops at 500 initial messages', async t => {
