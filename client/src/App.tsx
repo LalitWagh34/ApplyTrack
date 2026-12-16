@@ -7,7 +7,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { ThemeProvider } from './context/ThemeContext.js';
 import { Sidebar, ActiveNavView } from './components/Sidebar.js';
 import { Navbar } from './components/Navbar.js';
-import { GmailSyncFeedback, GmailSyncFeedbackState } from './components/GmailSyncFeedback.js';
+import { GmailSyncFeedback, GmailSyncFeedbackState, formatGmailSyncMessage } from './components/GmailSyncFeedback.js';
 import { GmailReviewPanel } from './features/applications/components/GmailReviewPanel.js';
 import { gmailReviewApi } from './features/applications/sync/gmailReviewApi.js';
 import { MobileBottomNav } from './components/MobileBottomNav.js';
@@ -324,12 +324,12 @@ export function AppContent() {
     syncInFlight.current = session;
     setIsSyncing(true);
     setGmailSyncError(null);
-    if (trigger === 'manual') setGmailSyncFeedback({ kind: 'progress', message: 'Looking for new applications and stage updates.' });
+    if (trigger === 'manual') setGmailSyncFeedback({ kind: 'progress', message: 'Looking for updates…' });
     try {
       const result = await applicationsApi.syncGmail(trigger);
       if (!applicationsCache.isSameSession(session)) return;
       if (result.reason === 'busy') {
-        if (trigger === 'manual') setGmailSyncFeedback({ kind: 'busy', message: 'Gmail is already being checked. You can keep using ApplyTrack.' });
+        if (trigger === 'manual') setGmailSyncFeedback({ kind: 'busy', message: 'Please wait a moment.' });
         return;
       }
       if (result.nextAutoSyncAt) {
@@ -343,9 +343,9 @@ export function AppContent() {
       if (!result.skipped) {
         await fetchData();
         if (applicationsCache.isSameSession(session)) window.dispatchEvent(new Event('applytrack-applications-changed'));
-        if (applicationsCache.isSameSession(session)) setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : result.needsReview ? 'review' : 'success', message: result.message, needsReview: result.needsReview });
+        if (applicationsCache.isSameSession(session)) setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : result.needsReview ? 'review' : 'success', message: formatGmailSyncMessage(result), needsReview: result.needsReview });
       } else if (trigger === 'manual') {
-        setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : result.needsReview ? 'review' : 'success', message: result.message, needsReview: result.needsReview });
+        setGmailSyncFeedback({ kind: result.partial || result.hasMore ? 'partial' : result.needsReview ? 'review' : 'success', message: formatGmailSyncMessage(result), needsReview: result.needsReview });
       }
     } catch (error: unknown) {
       if (!applicationsCache.isSameSession(session)) return;

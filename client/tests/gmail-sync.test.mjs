@@ -25,7 +25,7 @@ const imports = [
 ];
 const statusUrl = componentModule('../src/components/GmailSyncStatus.tsx', imports);
 const { GmailSyncStatus } = await import(statusUrl);
-const { GmailSyncFeedback } = await import(componentModule('../src/components/GmailSyncFeedback.tsx', imports));
+const { GmailSyncFeedback, formatGmailSyncMessage } = await import(componentModule('../src/components/GmailSyncFeedback.tsx', imports));
 const { Navbar } = await import(componentModule('../src/components/Navbar.tsx', [
   ...imports,
   ["from '../context/ThemeContext.js'", `from '${dataModule("export const useTheme = () => ({theme: 'light', toggleTheme: () => {}});")}'`],
@@ -48,9 +48,44 @@ test('unmatched status emails show a review notice and an explicit action to add
   let additions = 0;
   const tree = GmailSyncFeedback({ feedback: { kind: 'review', message: 'One email needs matching.' }, onDismiss() {}, onSettings() {}, onReview: () => { additions++; } });
   assert.ok(text(tree).includes('Some emails need matching'));
-  assert.equal(text(tree).includes('Gmail is up to date'), false);
+  assert.equal(text(tree).includes('Gmail synced'), false);
   elements(tree).find(element => element.type === 'button' && text(element) === 'Review emails').props.onClick();
   assert.equal(additions, 1);
+});
+
+const syncResult = overrides => ({ syncedCount: 0, message: '', completedAt: null, ...overrides });
+
+test('sync summary shows only nonzero counts and omits verbose application lists', () => {
+  const message = formatGmailSyncMessage(syncResult({
+    syncedCount: 6, createdCount: 3, statusChangedCount: 2, linkedCount: 0, replyCount: 1,
+    message: 'Gmail check completed. Recent applications: Private Company — Private role (INTERVIEW).'
+  }));
+  assert.equal(message, '3 new · 2 updates · 1 reply.');
+  assert.equal(formatGmailSyncMessage(syncResult({ linkedCount: 1, replyCount: 2 })), '1 linked · 2 replies.');
+  assert.equal(formatGmailSyncMessage(syncResult({ syncedCount: 1 })), '1 update.');
+  assert.equal(formatGmailSyncMessage(syncResult({})), 'No new updates.');
+});
+
+test('compact summaries retain partial, retry, reconnect and review instructions', () => {
+  const message = formatGmailSyncMessage(syncResult({
+    createdCount: 1, partial: true, failedCount: 2, hasMore: true, needsReview: true, unmatchedCount: 1,
+    failures: [{ category: 'access', count: 2, message: 'Verbose backend diagnostic.' }]
+  }));
+  assert.equal(message, '1 new. 2 emails failed. Sync again to retry. More emails remain. Sync again to continue. Reconnect Gmail in Settings. 1 email needs review.');
+  assert.match(formatGmailSyncMessage(syncResult({ partial: true })), /Some emails could not be processed/);
+  assert.match(formatGmailSyncMessage(syncResult({ needsReview: true, unmatchedCount: 3 })), /3 emails need review/);
+  assert.match(formatGmailSyncMessage(syncResult({ needsReview: true })), /Some emails need review/);
+  const tree = GmailSyncFeedback({ feedback: { kind: 'partial', message, needsReview: true }, onDismiss() {}, onSettings() {}, onReview() {} });
+  assert.ok(text(tree).includes('Sync incomplete'));
+  assert.ok(elements(tree).some(element => element.type === 'button' && text(element) === 'Review emails'));
+  assert.equal(text(tree).includes('Gmail synced'), false);
+});
+
+test('initial import limits and skipped syncs remain explicit without long server messages', () => {
+  assert.equal(formatGmailSyncMessage(syncResult({ message: 'Initial import checked up to 500 messages and only imported applications from the last 45 days.' })),
+    'No new updates. Initial import: last 45 days, up to 500 emails.');
+  assert.equal(formatGmailSyncMessage(syncResult({ skipped: true, reason: 'cooldown' })), 'Checked recently. Try again shortly.');
+  assert.equal(formatGmailSyncMessage(syncResult({ skipped: true, reason: 'busy' })), 'Already syncing.');
 });
 
 test('expired Gmail permissions offer reconnect even while the account remains linked', () => {

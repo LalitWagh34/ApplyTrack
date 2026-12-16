@@ -1,5 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import { Check, CircleAlert, RefreshCw, X } from 'lucide-react';
+import type { GmailSyncResult } from '../features/applications/api/applicationsApi.js';
+
+export function formatGmailSyncMessage(result: GmailSyncResult): string {
+  if (result.skipped) return result.reason === 'busy' ? 'Already syncing.' : 'Checked recently. Try again shortly.';
+  const parts: string[] = [];
+  const add = (count: number | undefined, singular: string, plural = singular) => {
+    if (count !== undefined && Number.isSafeInteger(count) && count > 0) parts.push(`${count} ${count === 1 ? singular : plural}`);
+  };
+  add(result.createdCount, 'new');
+  add(result.statusChangedCount, 'update', 'updates');
+  add(result.linkedCount, 'linked');
+  add(result.replyCount, 'reply', 'replies');
+  if (!parts.length) add(result.syncedCount, 'update', 'updates');
+  const lines = [parts.length ? `${parts.join(' · ')}.` : 'No new updates.'];
+  if (result.partial || (result.failedCount || 0) > 0) {
+    const count = result.failedCount;
+    lines.push(count && Number.isSafeInteger(count) && count > 0
+      ? `${count} email${count === 1 ? '' : 's'} failed. Sync again to retry.`
+      : 'Some emails could not be processed. Sync again to retry.');
+  }
+  if (result.hasMore) lines.push('More emails remain. Sync again to continue.');
+  if (result.failures?.some(failure => failure.category === 'access')) lines.push('Reconnect Gmail in Settings.');
+  if (result.needsReview || (result.unmatchedCount || 0) > 0) {
+    const count = result.unmatchedCount;
+    lines.push(count && Number.isSafeInteger(count) && count > 0 ? `${count} email${count === 1 ? ' needs' : 's need'} review.` : 'Some emails need review.');
+  }
+  if (result.message.includes('Initial import checked up to 500 messages')) lines.push('Initial import: last 45 days, up to 500 emails.');
+  return lines.join(' ');
+}
 
 export interface GmailSyncFeedbackState {
   kind: 'progress' | 'busy' | 'success' | 'error' | 'partial' | 'review';
@@ -26,11 +55,11 @@ export function GmailSyncFeedback({ feedback, onDismiss, onSettings, onReview }:
     const timer = window.setTimeout(onDismiss, 220);
     return () => window.clearTimeout(timer);
   }, [leaving, onDismiss]);
-  const title = kind === 'progress' ? 'Checking your Gmail'
-    : kind === 'busy' ? 'Sync in progress'
+  const title = kind === 'progress' ? 'Checking Gmail'
+    : kind === 'busy' ? 'Already syncing'
       : kind === 'review' ? 'Some emails need matching'
-      : kind === 'partial' ? 'Gmail check needs another step'
-        : kind === 'success' ? 'Gmail is up to date' : 'Gmail needs attention';
+      : kind === 'partial' ? 'Sync incomplete'
+        : kind === 'success' ? 'Gmail synced' : 'Gmail needs attention';
 
   return <aside className={`gmail-feedback gmail-feedback--${kind}${leaving ? ' gmail-feedback--leaving' : ''}`}
     role={kind === 'error' ? 'alert' : 'status'} aria-live={kind === 'error' ? 'assertive' : 'polite'} aria-atomic="true">
