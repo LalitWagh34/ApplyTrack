@@ -54,6 +54,82 @@ test('contests and interview courses are excluded while actual employer hiring m
   assert.equal(nonRecruitmentContent('Application for Software Engineer', 'I completed a bootcamp and would like to join your team.'), false);
 });
 
+test('explicit assessment advancement is recognised without requiring an invitation or test link', () => {
+  const subject = 'Re: Application for Intern: Lalit wagh';
+  for (const snippet of [
+    'Like your profile we are moving forward for the assessment lhase',
+    'We like your profile. We are moving forward to the assessment phase.',
+    'We are moving your application forward to the assessment round.',
+    'We would like to proceed to the assessment.',
+    'Please proceed with your assessment.',
+    'We have shortlisted you for the assessment round.'
+  ]) assert.equal(emailStage(subject, snippet), 'OA_TEST', snippet);
+  assert.equal(emailStage('Application received', 'Thank you for your application. We are moving forward for the assessment phase.'), 'OA_TEST');
+  for (const snippet of [
+    'We like your profile and are moving forward.',
+    'If selected, we will move forward for the assessment phase.',
+    'Only shortlisted candidates will proceed to the assessment phase.',
+    'We may move forward for the assessment.',
+    'We have not yet decided to proceed to the assessment.',
+    "We aren't moving forward for the assessment.",
+    'When you are shortlisted, we will move forward for the assessment.',
+    'Should we proceed to the assessment?',
+    'We would proceed to the assessment if you are selected.'
+  ]) assert.equal(emailStage(subject, snippet), null, snippet);
+  assert.equal(emailStage(subject, 'We are not moving forward for the assessment phase.'), 'REJECTED');
+});
+
+test('the cold-mail assessment reply advances its existing card once and cannot regress a later stage', async t => {
+  const app = { id: 'cold-mail', userId: 'owner', companyName: 'Acme', companyDomain: 'acme.test', roleTitle: 'Intern',
+    status: 'APPLIED', version: 0, gmailThreadId: 'cold-thread', appliedDate: new Date('2026-12-15T09:00:00Z'),
+    lastInboundDate: null as Date | null, nextFollowUpDate: new Date('2026-12-22'), hasReply: false,
+    assessmentSubmittedAt: null, interviewCompletedAt: null, interviewFollowUpAt: null, stageDueDate: null, isArchived: false };
+  interface Event { id: string; eventType: string; createdAt: Date; description: string; metadata: Record<string, unknown> }
+  const events = new Map<string, Event>(); const threads = gmailThreadStore();
+  const transaction = {
+    applicationEmailThread: threads.applicationEmailThread,
+    $queryRaw: async () => [{ id: app.id }],
+    application: { findFirst: async () => ({ ...app }), update: async ({ data }: { data: Record<string, unknown> }) => {
+      const { version, ...fields } = data; Object.assign(app, fields);
+      if (version && typeof version === 'object' && 'increment' in version && typeof version.increment === 'number') app.version += version.increment;
+      return { ...app };
+    } },
+    timelineEvent: {
+      findUnique: async ({ where }: { where: { id: string } }) => events.get(where.id) || null,
+      findFirst: async ({ where }: { where: { eventType: { in: string[] } } }) => [...events.values()].filter(event => where.eventType.in.includes(event.eventType)).sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0] || null,
+      create: async ({ data }: { data: Event }) => { events.set(data.id, data); return data; }
+    }
+  };
+  const stubs: Array<[string, unknown]> = [
+    ['@applytrack/database', { prisma: { $transaction: async (fn: (value: typeof transaction) => Promise<unknown>) => fn(transaction) } }],
+    ['../config/env.js', { env: {} }],
+    ['./crypto.service.js', { cryptoService: { safeDecrypt: (value: string) => value, encrypt: (value: string) => value } }]
+  ];
+  for (const [specifier, exports] of stubs) {
+    const id = require.resolve(specifier), previous = require.cache[id], replacement = new Module(id);
+    replacement.filename = id; replacement.loaded = true; replacement.exports = exports; require.cache[id] = replacement;
+    t.after(() => { if (previous) require.cache[id] = previous; else Reflect.deleteProperty(require.cache, id); });
+  }
+  const id = require.resolve('./gmail.service.js'), previous = require.cache[id]; Reflect.deleteProperty(require.cache, id);
+  t.after(() => { if (previous) require.cache[id] = previous; else Reflect.deleteProperty(require.cache, id); });
+  const { GmailService } = require('./gmail.service.js') as typeof import('./gmail.service.js');
+  const service = new GmailService();
+  const cached: PreparedApplication[] = [{ ...app, status: 'APPLIED', decryptedCompanyName: 'Acme' }];
+  const reply: ExtractedEmailMetadata = { messageId: 'assessment-reply', threadId: 'cold-thread', from: 'recruiter@acme.test', to: 'me@example.test',
+    subject: 'Re: Application for Intern: Lalit wagh', snippet: 'Like your profile we are moving forward for the assessment lhase',
+    date: new Date('2026-12-17T09:00:00Z'), labels: ['INBOX'], automated: false, bulk: false, companyName: 'Acme', isLikelyJobApplication: true };
+  const result = await service.processInboundStageProgression('owner', 'me@example.test', reply, cached);
+  assert.equal(result.stageChanged, true); assert.equal(app.status, 'OA_TEST'); assert.equal(app.hasReply, true);
+  assert.equal(app.nextFollowUpDate, null); assert.equal(app.version, 1); assert.equal(events.size, 1);
+  assert.equal([...events.values()][0].eventType, 'STATUS_CHANGED');
+  assert.deepEqual([...events.values()][0].metadata, { source: 'gmail', previousStage: 'APPLIED', newStage: 'OA_TEST' });
+  await service.processInboundStageProgression('owner', 'me@example.test', reply, cached);
+  assert.equal(app.version, 1); assert.equal(events.size, 1);
+  app.status = 'INTERVIEW';
+  await service.processInboundStageProgression('owner', 'me@example.test', { ...reply, messageId: 'later-assessment-copy', date: new Date('2026-12-18T09:00:00Z') }, cached);
+  assert.equal(app.status, 'INTERVIEW');
+});
+
 test('bounded retrieval retries failures, resumes pages, checks archived mail and stops at 500 initial messages', async t => {
   const user = { id: 'a', email: 'a@example.test', encryptedGoogleToken: 'fixture', preferences: {} as Record<string, unknown> };
   let listCalls = 0;

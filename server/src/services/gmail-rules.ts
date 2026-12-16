@@ -16,18 +16,30 @@ export function transactionalEmail(from: string, subject: string): boolean {
   return /\b(?:verification code|security alert|password reset|reset (?:your )?password|one.time (?:code|password)|otp|new sign.in|new device|payment receipt|order confirmed|bank statement|newsletter|weekly digest)\b/i.test(subject)
     || /(?:accounts\.google\.com|noreply@github\.com|notifications@github\.com|security@|billing@|auth@)/i.test(from);
 }
+/** Explicit next-stage decisions can name just "assessment", without an
+ * invitation, link or task instruction. Conditional process descriptions do
+ * not establish that the recipient has actually advanced. */
+function assessmentAdvancement(text: string): boolean {
+  const progression = /\b(?:(?:mov(?:e|ing|ed)|proceed(?:ing|ed)?|progress(?:ing|ed)?|advanc(?:e|ing|ed))(?:\s+(?:you|your (?:application|candidacy)))?(?:\s+(?:forward|ahead))?\s+(?:to|for|with|into)\s+(?:(?:the|an?|our|your|next)\s+)?(?:(?:online|technical|coding|skills?)\s+)?assessment|(?:selected|shortlisted|invited)(?:\s+you)?\s+(?:for|to)\s+(?:(?:the|an?|our|your|next)\s+)?assessment)\b/i;
+  return text.split(/[.!?\n]+/).some(sentence => {
+    if (!/\b(?:we|i|you|your|please)\b/i.test(sentence) || !progression.test(sentence)) return false;
+    if (/\b(?:if|unless|once|when|should|assuming|only (?:the )?(?:shortlisted|selected|successful)|may|might|could|can|not|never|cannot|can['’]t|won['’]t|(?:isn|aren|wasn|weren|don|doesn|didn|haven|hasn|hadn|wouldn|couldn|mustn)['’]t|unable|pending|possible|potential|considering|whether)\b/i.test(sentence)) return false;
+    return !/\bwould\b/i.test(sentence) || /\b(?:we|i)\s+would\s+like\s+to\b/i.test(sentence);
+  });
+}
 export function emailStage(subject: string, snippet: string): ApplicationStatus | null {
   const text = `${subject} ${snippet}`;
   if (nonRecruitmentContent(subject, snippet)) return null;
   if (/\b(?:offer letter|job offer|offer of employment|formal (?:job |employment )?offer|pleased to offer you (?:the |a |an )?(?:position|role|employment))\b/i.test(text)) return ApplicationStatus.OFFER;
   if (/\b(?:not (?:be )?(?:moving|proceeding) forward|unable to (?:move|proceed|go) forward with your (?:application|candidacy)|will not be proceeding with your application|not to (?:progress|proceed) with your application|not be taking your application further|pursu(?:e|ing) other (?:candidates|applicants)|regret to inform|position has been filled|application (?:was |has been )?(?:rejected|unsuccessful)|decided to move forward with other)\b/i.test(text)) return ApplicationStatus.REJECTED;
+  const assessmentAdvanced = assessmentAdvancement(text);
   if (applicationAcknowledgement(subject, snippet)) {
     const directInvitation = /\b(?:interview invitation|invitation (?:to|for) (?:an? |your )?interview|(?:schedule|reschedule|confirm)(?:d|ing)? (?:your |an? |the )?interview|your interview (?:is|has been)|assessment invitation|complete (?:the |your )?assessment|your (?:coding|online) test (?:link|is))\b/i;
     // Acknowledgements often describe a possible future hiring process.
     const actionable = text.split(/[.!?\n]+/).filter(sentence => !/\b(?:only (?:the )?(?:shortlisted|selected|successful) candidates|if you (?:are|have been)|if selected|if shortlisted|may be (?:contacted|invited)|should you be (?:selected|shortlisted))\b/i.test(sentence)).join('. ');
-    if (!directInvitation.test(actionable)) return null;
+    if (!directInvitation.test(actionable) && !assessmentAdvanced) return null;
   }
-  if (/\b(?:online assessment|assessment invitation|complete (?:the |your )?assessment|coding (?:test|challenge)|technical assessment|take.home|hackerrank|codility|codesignal|test link|online test|screening test|hiring challenge)\b/i.test(text)) return ApplicationStatus.OA_TEST;
+  if (assessmentAdvanced || /\b(?:online assessment|assessment invitation|complete (?:the |your )?assessment|coding (?:test|challenge)|technical assessment|take.home|hackerrank|codility|codesignal|test link|online test|screening test|hiring challenge)\b/i.test(text)) return ApplicationStatus.OA_TEST;
   if (/\b(?:interview|technical round|coding round|managerial round|discussion round|schedule a (?:call|chat)|phone screen|face.to.face)\b/i.test(text)) return ApplicationStatus.INTERVIEW;
   return null;
 }
