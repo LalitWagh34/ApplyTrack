@@ -14,6 +14,7 @@ interface ProfileDropdownProps {
   onEditProfile: () => void;
   onLogout: () => void;
   onOpenHelp?: () => void;
+  triggerRef?: React.RefObject<HTMLButtonElement>;
 }
 
 export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
@@ -22,7 +23,8 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
   user,
   onEditProfile,
   onLogout,
-  onOpenHelp
+  onOpenHelp,
+  triggerRef
 }) => {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -31,7 +33,7 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
     if (!isOpen) return;
 
     const handleClickOutside = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node) && !triggerRef?.current?.contains(e.target as Node)) {
         onClose();
       }
     };
@@ -49,7 +51,7 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, triggerRef]);
 
   if (!isOpen) return null;
 

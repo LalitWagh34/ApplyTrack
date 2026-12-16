@@ -17,6 +17,7 @@ const react = import.meta.resolve('react');
 // Static element inspection needs no DOM; Navbar's dropdown starts closed.
 const hooks = dataModule(`export * from '${react}'; export { default } from '${react}';
   export const useState = initial => [initial, () => {}];
+  export const useRef = initial => ({current: initial});
   export const useEffect = () => {};`);
 const imports = [
   ["from 'react'", `from '${hooks}'`],

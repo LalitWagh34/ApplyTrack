@@ -642,7 +642,7 @@ export function AppContent() {
 
   const profileSettings = (
     <ProfilePopover
-      key={user?.id || 'signed-out'}
+      key={`profile-${user?.id || 'signed-out'}`}
       isOpen={isProfilePage || isProfileOpen || Boolean(user?.accountDeletionPending)}
       presentation={isProfilePage || user?.accountDeletionPending ? 'page' : 'modal'}
       onClose={isProfilePage ? closeProfilePage : () => setIsProfileOpen(false)}
@@ -919,7 +919,7 @@ export function AppContent() {
       {isShareChoiceOpen && <ShareOpportunityChoice title={shareInitialData?.roleTitle} onChoose={chooseSharedOpportunity} onClose={() => setIsShareChoiceOpen(false)} />}
 
       {profileSettings}
-      {user && <OnboardingGuide key={user.id} user={user}
+      {user && <OnboardingGuide key={`onboarding-${user.id}`} user={user}
         afterLogin={introduceAfterLogin.current} openRequest={tourOpenRequest}
         ready={!showWorkspaceLoading && !workspaceError && !isProfileOpen && !isProfilePage && !isShareChoiceOpen && !sharedSavedJob && !shareInitialData && !isNewModalOpen && !selectedApp && !draftModalData.isOpen && gmailReviewOwner !== user.id && !user.deletionReady && !user.accountDeletionPending}
         onAutomaticHandled={() => { introduceAfterLogin.current = false; }}

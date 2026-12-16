@@ -2,7 +2,7 @@
  * Main Top Navigation Bar
  * View switcher pills, search input, and quick actions matching Image 1
  */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { User } from '../features/auth/types/auth.types.js';
 import { ActiveNavView } from './Sidebar.js';
 import {
@@ -56,6 +56,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const { theme, toggleTheme } = useTheme();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const profileTriggerRef = useRef<HTMLButtonElement>(null);
   const hasActiveGmailWatch = isGmailWatchActive(user);
   const automaticTrackingInactive = Boolean(user?.hasGoogleLinked && user.gmailSyncMode !== 'activity' && !hasActiveGmailWatch);
 
@@ -217,6 +218,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         {user ? (
           <div style={{ position: 'relative' }}>
             <button
+              ref={profileTriggerRef}
               onClick={() => setIsDropdownOpen((prev) => !prev)}
               aria-expanded={isDropdownOpen}
               title={`${user.fullName || user.email} • Click for account options`}
@@ -288,6 +290,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* Step 1: Quick Profile Dropdown Popover (Image 2 Inspiration) */}
             <ProfileDropdown
+              triggerRef={profileTriggerRef}
               isOpen={isDropdownOpen}
               onClose={() => setIsDropdownOpen(false)}
               user={user}
