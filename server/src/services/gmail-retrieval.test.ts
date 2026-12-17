@@ -6,6 +6,20 @@ import { gmailEventId, emailStage, transactionalEmail, applicationAcknowledgemen
 import { retrievalState, publicPreferences } from './gmail-retrieval-state.js';
 import { gmailDeadline } from './gmail-deadline.js';
 import { gmailThreadStore } from '../test-utils/gmail-thread-store.js';
+import { gmailStageDiagnostic } from './gmail-diagnostics.js';
+
+test('stage diagnostics allow only decision fields and exclude private mail data', () => {
+  const input = {
+    previewLength: 0, detectedStage: null, confirmedStage: null,
+    currentStage: 'INTERVIEW', resultingStage: 'INTERVIEW', outcome: 'no_stage_detected',
+    subject: 'Private subject', snippet: 'Private body', from: 'private@example.test', messageId: 'private-id'
+  } as const;
+  assert.deepEqual(gmailStageDiagnostic(input), {
+    event: 'gmail_stage_decision', rulesVersion: '2026-12-17-offer-diagnostics-1',
+    previewPresent: false, previewLength: 0, detectedStage: null, confirmedStage: null,
+    currentStage: 'INTERVIEW', resultingStage: 'INTERVIEW', outcome: 'no_stage_detected'
+  });
+});
 
 test('email deadlines retain explicit years and offsets and reject invalid or ambiguous clock times', () => {
   const received = new Date('2026-12-28T12:00:00Z');
@@ -105,6 +119,7 @@ test('final hiring decisions are not confused with conditional, negated or quote
     'We are pleased to offer you the position of Intern.',
     'We are pleased to offer you the Intern position.',
     'We are happy to offer you an internship with Acme.',
+    'Following your interview, are pleased to offer you an internship with our company.\n\nYour monthly stipend will be Rs10,000. Please reply to confirm your acceptance.\n\nBest regards,\nHiring Team',
     'Hi Lalit,\nFollowing your interview, we are pleased to offer you an internship with our company.\nYour monthly stipend will be ₹10,000. Please reply to confirm your acceptance.\nBest regards,\nHiring Team',
     'Hi Lalit, Following your interview, we are pleased to offer you an internship with our company. Your monthly stipend will be ₹10,000. Please reply to confirm your acceptance. Best regards, Hiring Team',
     'We have reviewed your interview. We like offer you internship. Monthly stipend would be 10,000',
@@ -131,6 +146,8 @@ test('final hiring decisions are not confused with conditional, negated or quote
 });
 
 test('the cold-mail card progresses through assessment, interview and either final outcome without duplicate or backward updates', async t => {
+  const diagnostics: string[] = [];
+  t.mock.method(console, 'info', (value: string) => { diagnostics.push(value); });
   const app = { id: 'cold-mail', userId: 'owner', companyName: 'Acme', companyDomain: 'acme.test', roleTitle: 'Intern',
     status: 'APPLIED', version: 0, gmailThreadId: 'cold-thread', appliedDate: new Date('2026-12-15T09:00:00Z'),
     lastInboundDate: null as Date | null, nextFollowUpDate: new Date('2026-12-22'), hasReply: false,
@@ -199,6 +216,7 @@ test('the cold-mail card progresses through assessment, interview and either fin
   assert.equal(pendingDecision.stageChanged, false); assert.equal(app.status, 'INTERVIEW'); assert.ok(app.interviewCompletedAt);
   const completedInterview = { ...app }; const interviewEvents = [...events.entries()];
   const finalReplies = [
+    { status: 'OFFER', snippet: 'Following your interview, are pleased to offer you an internship with our company.\n\nYour monthly stipend will be Rs10,000. Please reply to confirm your acceptance.\n\nBest regards,\nHiring Team' },
     { status: 'OFFER', snippet: 'Following your interview, we are pleased to offer you the Intern position.' },
     { status: 'OFFER', snippet: 'Hi Lalit,\nFollowing your interview, we are pleased to offer you an internship with our company.\nYour monthly stipend will be ₹10,000. Please reply to confirm your acceptance.\nBest regards,\nHiring Team' },
     { status: 'OFFER', snippet: 'We have reviewed your interview. We like offer you internship. Monthly stipend would be 10,000' },
@@ -209,10 +227,14 @@ test('the cold-mail card progresses through assessment, interview and either fin
     Object.assign(app, completedInterview); events.clear();
     for (const [id, event] of interviewEvents) events.set(id, event);
     const decision = { ...reply, messageId: `final-${outcome}-${caseIndex}`, date: new Date('2026-12-19T09:00:00Z'), snippet: finalReply.snippet };
-    const final = await service.processInboundStageProgression('owner', 'me@example.test', decision, cached);
+    const final = await service.processGmailMessage({ id: 'owner', email: 'me@example.test', preferences: {} }, decision, cached, new Set<string>());
     assert.equal(final.stageChanged, true); assert.equal(app.status, outcome);
     assert.equal(app.interviewCompletedAt, null); assert.equal(app.interviewFollowUpAt, null); assert.equal(app.stageDueDate, null); assert.equal(app.nextFollowUpDate, null);
     assert.deepEqual(events.get(gmailEventId('owner', decision.messageId))?.metadata, { source: 'gmail', previousStage: 'INTERVIEW', newStage: outcome });
+    assert.ok(diagnostics.includes(JSON.stringify(gmailStageDiagnostic({
+      previewLength: decision.snippet.length, detectedStage: outcome, confirmedStage: null,
+      currentStage: 'INTERVIEW', resultingStage: outcome, outcome: 'stage_updated'
+    }))));
     const version: number = app.version; const eventCount: number = events.size;
     await service.processInboundStageProgression('owner', 'me@example.test', decision, cached);
     assert.equal(app.version, version); assert.equal(events.size, eventCount);
@@ -225,6 +247,22 @@ test('the cold-mail card progresses through assessment, interview and either fin
     const beforeOutbound = app.version;
     await service.processInboundStageProgression('owner', 'me@example.test', outbound, cached);
     assert.equal(app.status, outcome); assert.equal(app.version, beforeOutbound);
+  }
+  Object.assign(app, completedInterview); events.clear();
+  for (const [id, event] of interviewEvents) events.set(id, event);
+  const emptyPreview = await service.processGmailMessage({ id: 'owner', email: 'me@example.test', preferences: {} },
+    { ...reply, messageId: 'empty-preview', date: new Date('2026-12-19T12:00:00Z'), snippet: '' }, cached, new Set<string>());
+  assert.equal(emptyPreview.stageChanged, false); assert.equal(app.status, 'INTERVIEW');
+  assert.equal(diagnostics.at(-1), JSON.stringify(gmailStageDiagnostic({
+    previewLength: 0, detectedStage: null, confirmedStage: null,
+    currentStage: 'INTERVIEW', resultingStage: 'INTERVIEW', outcome: 'no_stage_detected'
+  })));
+  for (const outcome of ['duplicate', 'older_stage', 'terminal_preserved']) {
+    assert.ok(diagnostics.some(entry => entry.includes(`"outcome":"${outcome}"`)), outcome);
+  }
+  const serialized = diagnostics.join('\n');
+  for (const privateValue of [reply.subject, reply.from, reply.to, reply.messageId, reply.threadId, reply.snippet, ...finalReplies.map(item => item.snippet)]) {
+    assert.equal(serialized.includes(privateValue), false);
   }
 });
 

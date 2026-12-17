@@ -9,7 +9,7 @@ import { nextFollowUpDate } from './followup-cadence.js';
 import { prisma, Prisma, ApplicationStatus } from '@applytrack/database';
 import { gmailEventId, emailAddress, applicationAcknowledgement, transactionalEmail, emailStage, recruitmentMessage, roleMentioned, explicitApplicationRole, roleConflictsWithEmail, nonRecruitmentContent } from './gmail-rules.js';
 import { retrievalState, gmailRetrievalSchema, GmailRetrievalState, pruneGmailReview, queueLegacyGmailReviews } from './gmail-retrieval-state.js';
-import { classifyGmailFailure, gmailFailure, type GmailFailure, type GmailFailureCategory } from './gmail-diagnostics.js';
+import { classifyGmailFailure, gmailFailure, gmailStageDiagnostic, type GmailStageOutcome, type GmailFailure, type GmailFailureCategory } from './gmail-diagnostics.js';
 import { env } from '../config/env.js';
 import { cryptoService } from './crypto.service.js';
 import { shouldInitializeGoogleHistoryCursor } from './gmail-watch.utils.js';
@@ -659,7 +659,8 @@ export class GmailService {
   }
 
   public async applyReviewedStatus(transaction: Prisma.TransactionClient, userId: string, applicationId: string, meta: ExtractedEmailMetadata, confirmedStage?: ApplicationStatus): Promise<{ updated: boolean; stageChanged: boolean; handled?: boolean; linked?: boolean }> {
-    const detected = confirmedStage || this.classifyEmailStage(meta.subject, meta.snippet);
+    const classified = this.classifyEmailStage(meta.subject, meta.snippet);
+    const detected = confirmedStage || classified;
     const acknowledgement = applicationAcknowledgement(meta.subject, meta.snippet);
       const owner = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR SHARE`;
       if (!owner.length) throw new Error('This account is unavailable.');
@@ -667,19 +668,35 @@ export class GmailService {
       if (!locked.length) return { updated: false, stageChanged: false, handled: true };
       const fresh = await transaction.application.findFirst({ where: { id: applicationId, userId, isArchived: false } });
       if (!fresh) return { updated: false, stageChanged: false, handled: true };
+      const currentStage = fresh.status;
+      const report = (outcome: GmailStageOutcome, resultingStage: ApplicationStatus = currentStage) => {
+        console.info(JSON.stringify(gmailStageDiagnostic({
+          previewLength: meta.snippet.trim().length, detectedStage: classified, confirmedStage: confirmedStage || null,
+          currentStage, resultingStage, outcome
+        })));
+      };
       const eventId = gmailEventId(userId, meta.messageId);
-      if (await transaction.timelineEvent.findUnique({ where: { id: eventId }, select: { id: true } })) return { updated: false, stageChanged: false, handled: true };
-      if (meta.date < fresh.appliedDate) return { updated: false, stageChanged: false, handled: true };
+      if (await transaction.timelineEvent.findUnique({ where: { id: eventId }, select: { id: true } })) {
+        report('duplicate'); return { updated: false, stageChanged: false, handled: true };
+      }
+      if (meta.date < fresh.appliedDate) {
+        report('before_application'); return { updated: false, stageChanged: false, handled: true };
+      }
       // General replies do not establish stage chronology. A newer manual or
       // Gmail stage change does; read its timestamp while the application is locked.
       if (detected) {
         const latestStage = await transaction.timelineEvent.findFirst({ where: { applicationId: fresh.id, eventType: { in: ['STATUS_CHANGED', 'STAGE_CONFIRMED'] } }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
-        if (latestStage && meta.date < latestStage.createdAt) return { updated: false, stageChanged: false, handled: true };
-      } else if (!acknowledgement && fresh.lastInboundDate && meta.date < fresh.lastInboundDate) return { updated: false, stageChanged: false, handled: true };
+        if (latestStage && meta.date < latestStage.createdAt) {
+          report('older_stage'); return { updated: false, stageChanged: false, handled: true };
+        }
+      } else if (!acknowledgement && fresh.lastInboundDate && meta.date < fresh.lastInboundDate) {
+        report('older_reply'); return { updated: false, stageChanged: false, handled: true };
+      }
       if (!await linkGmailThread(transaction, userId, fresh.id, meta.threadId)) throw new GmailRetrievalError('This conversation already belongs to another application.', 409);
       if (!confirmedStage && !detected && acknowledgement) {
         await transaction.application.update({ where: { id: fresh.id }, data: { ...(!fresh.gmailThreadId && { gmailThreadId: meta.threadId }), version: { increment: 1 } } });
         await transaction.timelineEvent.create({ data: { id: eventId, applicationId: fresh.id, eventType: 'APPLICATION_ACKNOWLEDGED', description: cryptoService.encrypt('Application acknowledgement received via Gmail'), createdAt: meta.date, metadata: { source: 'gmail' } } });
+        report('acknowledgement');
         return { updated: false, stageChanged: false, handled: true, linked: true };
       }
       const ranks: Record<ApplicationStatus, number> = { APPLIED: 1, OA_TEST: 2, INTERVIEW: 3, OFFER: 4, REJECTED: 4, GHOSTED: 0 };
@@ -719,6 +736,7 @@ export class GmailService {
         description: cryptoService.encrypt(advance ? `Gmail updated the stage to ${detected}: ${meta.subject}` : `Recruiter reply: ${meta.subject}`),
         metadata: { source: confirmedStage ? 'gmail-review' : 'gmail', ...(confirmedStage ? { confirmedByUser: true } : {}), ...(advance && detected ? { previousStage: fresh.status, newStage: detected } : {}) }
       } });
+      report(advance ? 'stage_updated' : terminal ? 'terminal_preserved' : !detected ? 'no_stage_detected' : detected === fresh.status ? 'stage_confirmed' : 'lower_stage_preserved', advance && detected ? detected : fresh.status);
       return { updated: true, stageChanged: advance, handled: true, linked: true };
 
   }

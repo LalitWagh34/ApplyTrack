@@ -1,3 +1,28 @@
+import type { ApplicationStatus } from '@applytrack/database';
+import { GMAIL_STAGE_RULES_VERSION } from './gmail-rules.js';
+
+export type GmailStageOutcome = 'duplicate' | 'before_application' | 'older_stage' | 'older_reply'
+  | 'acknowledgement' | 'stage_updated' | 'terminal_preserved' | 'no_stage_detected' | 'stage_confirmed' | 'lower_stage_preserved';
+
+export interface GmailStageDiagnosticInput {
+  previewLength: number;
+  detectedStage: ApplicationStatus | null;
+  confirmedStage: ApplicationStatus | null;
+  currentStage: ApplicationStatus;
+  resultingStage: ApplicationStatus;
+  outcome: GmailStageOutcome;
+}
+
+/** Explicit allowlist: never accept message text, headers, addresses or IDs. */
+export function gmailStageDiagnostic(input: GmailStageDiagnosticInput) {
+  return {
+    event: 'gmail_stage_decision', rulesVersion: GMAIL_STAGE_RULES_VERSION,
+    previewPresent: input.previewLength > 0, previewLength: input.previewLength,
+    detectedStage: input.detectedStage, confirmedStage: input.confirmedStage,
+    currentStage: input.currentStage, resultingStage: input.resultingStage, outcome: input.outcome
+  };
+}
+
 export type GmailFailureCategory = 'access' | 'rate_limit' | 'gmail_unavailable' | 'database' | 'parsing' | 'review_capacity';
 export interface GmailFailure { category: GmailFailureCategory; count: number; message: string }
 const messages: Record<GmailFailureCategory, string> = {

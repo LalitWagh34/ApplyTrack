@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { ApplicationStatus } from '@applytrack/database';
 import { roleIdentity } from './application-identity.js';
 
+export const GMAIL_STAGE_RULES_VERSION = '2026-12-17-offer-diagnostics-1';
+
 export function gmailEventId(userId: string, messageId: string): string {
   const hash = createHash('sha256').update(`gmail-event:${userId}:${messageId}`).digest('hex');
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
