@@ -10,6 +10,7 @@ import { startQueueWorker } from './worker-lifecycle.js';
 import { gmailService } from '../services/gmail.service.js';
 import { shouldAdvanceHistoryCursor } from '../services/gmail-consistency.utils.js';
 import { withGmailDbSlot } from '../services/gmail-db.service.js';
+import { hasGmailReadAccess } from '../services/gmail-content.js';
 
 interface EmailIngestJobPayload {
   emailAddress: string;
@@ -47,6 +48,7 @@ export function createEmailIngestWorker(): Worker {
       if (!user || !user.encryptedGoogleToken) {
         return { status: 'user_skipped_no_google' };
       }
+      if (!hasGmailReadAccess(user.preferences)) return { status: 'user_needs_gmail_reconnect' };
 
       const startHistoryId = user.googleHistoryId || historyId;
 
@@ -56,7 +58,10 @@ export function createEmailIngestWorker(): Worker {
       const processChanges = async (changes: MessageChangeSet): Promise<void> => {
         const ids = [...new Set([...changes.sentMessageIds, ...changes.inboxMessageIds])];
         for (let offset = 0; offset < ids.length; offset += 6) {
-          const messages = await Promise.all(ids.slice(offset, offset + 6).map(id => gmailService.fetchMessageMetadata(user.id, id)));
+          const messages = await Promise.all(ids.slice(offset, offset + 6).map(async id => {
+            const meta = await gmailService.fetchMessageMetadata(user.id, id);
+            return meta ? gmailService.enrichMessageForClassification(user.id, user.email, meta) : null;
+          }));
           messages.sort((left, right) => (left?.date.getTime() || 0) - (right?.date.getTime() || 0));
           for (const meta of messages) {
             if (!meta) continue;
@@ -118,7 +123,7 @@ export function createEmailIngestWorker(): Worker {
   );
 
   worker.on('failed', (job, err) => {
-    console.error(`[BullMQ] Ingest job ${job?.id} failed:`, err);
+    console.error('[BullMQ] Ingest job failed:', { jobId: job?.id, errorType: err.name });
   });
   worker.on('error', error => console.error('[BullMQ] Ingest worker error:', error));
 

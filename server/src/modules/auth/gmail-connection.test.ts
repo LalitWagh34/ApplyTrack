@@ -3,7 +3,7 @@ import Module from 'node:module';
 import test, { TestContext } from 'node:test';
 import type Redis from 'ioredis';
 
-const gmailScope = 'https://www.googleapis.com/auth/gmail.metadata';
+const gmailScope = 'https://www.googleapis.com/auth/gmail.readonly';
 
 function setup(t: TestContext) {
   const state = {
@@ -13,8 +13,8 @@ function setup(t: TestContext) {
     updateOwners: [] as Record<string, unknown>[],
     owner: { id: 'owner', googleId: 'google-owner' as string | null, email: 'owner@example.test',
       githubId: null as string | null, encryptedGoogleToken: 'encrypted-old' as string | null,
-      fullName: 'Owner', avatarUrl: null, isArchived: false, deletionRequestedAt: null },
-    conflict: false
+      fullName: 'Owner', avatarUrl: null, isArchived: false, deletionRequestedAt: null, preferences: {} as Record<string, unknown> },
+    conflict: false, accessMarks: 0
   };
   class OAuth2 {
     refresh = false;
@@ -33,7 +33,7 @@ function setup(t: TestContext) {
       get: async () => ({ data: { id: auth.refresh ? state.refreshIdentity : state.identity, email: state.email,
         verified_email: state.verified, name: 'Provider Name' } })
     } }) } }],
-    ['@applytrack/database', { prisma: { user: {
+    ['@applytrack/database', { prisma: { $executeRaw: async () => { state.accessMarks++; state.owner.preferences.gmailReadAccessVersion = 1; return 1; }, user: {
       findUnique: async ({ where }: { where: { id?: string; googleId?: string; email?: string } }) => {
         if (where.id) return state.owner;
         if (where.googleId) return state.conflict ? { ...state.owner, id: 'another-owner' } : state.owner.googleId === where.googleId ? state.owner : null;
@@ -78,6 +78,7 @@ test('identity login and deletion URLs request no Gmail scope or offline consent
   assert.ok(params.get('scope')?.split(' ').includes(gmailScope));
   assert.equal(params.get('access_type'), 'offline');
   assert.equal(params.get('prompt'), 'consent');
+  assert.equal(params.get('scope')?.includes('gmail.metadata'), false);
 });
 
 test('basic sign-in and deletion verification never overwrite stored Gmail credentials', async t => {
@@ -87,6 +88,7 @@ test('basic sign-in and deletion verification never overwrite stored Gmail crede
   assert.equal(state.creates, 0);
   assert.ok(state.updates.every(data => !('encryptedGoogleToken' in data)));
   assert.equal(state.owner.encryptedGoogleToken, 'encrypted-old');
+  assert.equal(state.accessMarks, 0);
 });
 
 test('sign-in resolves by stable Google identity after a provider email change', async t => {
@@ -107,7 +109,11 @@ test('verified first-time identity creates no Gmail credential', async t => {
 
 test('explicit connection stores encrypted, refreshed and scope-checked authorization', async t => {
   const { service, state } = setup(t);
+  assert.equal((await service.getUserProfile('owner'))?.gmailNeedsReconnect, true);
   await service.connectGmail('code', 'owner');
+  assert.equal(state.accessMarks, 1);
+  assert.equal((await service.getUserProfile('owner'))?.gmailNeedsReconnect, false);
+  assert.equal('gmailReadAccessVersion' in (await service.getUserProfile('owner'))!.preferences, false);
   assert.deepEqual(state.updates, [{ googleId: 'google-owner', encryptedGoogleToken: 'encrypted:refresh-fixture' }]);
   assert.deepEqual(state.updateOwners, [{ id: 'owner', isArchived: false, deletionRequestedAt: null, AND: [{ googleId: 'google-owner' }] }]);
 });
@@ -131,11 +137,14 @@ test('denied Gmail scopes and unsuitable legacy refresh scopes cannot mark a mai
   const { service, state } = setup(t);
   state.scopes = ['openid'];
   await assert.rejects(service.connectGmail('code', 'owner'), /permission was not granted/);
+  state.scopes = ['https://www.googleapis.com/auth/gmail.metadata'];
+  await assert.rejects(service.connectGmail('code', 'owner'), /read-only permission/);
   state.scopes = [gmailScope]; state.refreshScopes = ['openid'];
   await assert.rejects(service.connectGmail('code', 'owner'), /does not match/);
   state.refreshScopes = [gmailScope]; state.refreshIdentity = 'other-mailbox';
   await assert.rejects(service.connectGmail('code', 'owner'), /does not match/);
   assert.deepEqual(state.updates, []);
+  assert.equal(state.accessMarks, 0);
 });
 
 test('a different account, unverified email, or conflicting provider identity cannot change credentials', async t => {

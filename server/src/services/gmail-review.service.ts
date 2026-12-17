@@ -1,6 +1,7 @@
 import { prisma, Prisma } from '@applytrack/database';
 import { z } from 'zod';
 import { gmailService, type ExtractedEmailMetadata, GmailRetrievalError } from './gmail.service.js';
+import { gmailDecisionText } from './gmail-content.js';
 import { retrievalState, pruneGmailReview, gmailRetrievalSchema, GMAIL_REVIEW_RETENTION_MS } from './gmail-retrieval-state.js';
 import { cryptoService } from './crypto.service.js';
 import { withGmailDbSlot, createGmailDatabaseLimiter } from './gmail-db.service.js';
@@ -88,7 +89,7 @@ export class GmailReviewService {
       items.push({ id, subject: meta?.subject.slice(0, 500) || 'Email unavailable', from: meta?.from.slice(0, 300) || '', snippet: meta?.snippet.slice(0, 1000) || '',
         ...(meta && { direction: outbound ? 'sent' as const : 'received' as const, threadId: meta.threadId }),
         receivedAt: meta?.date.toISOString() || null, expiresAt: new Date(Date.parse(state.unmatchedSeenAt![id]) + GMAIL_REVIEW_RETENTION_MS).toISOString(),
-        detectedStage: meta ? outbound || reason === 'unknown_company' ? 'APPLIED' : gmailService.classifyEmailStage(meta.subject, meta.snippet) || (reason === 'possible_duplicate' ? 'APPLIED' : null) : null,
+        detectedStage: meta ? outbound || reason === 'unknown_company' ? 'APPLIED' : gmailService.classifyEmailStage(meta.subject, gmailDecisionText(meta)) || (reason === 'possible_duplicate' ? 'APPLIED' : null) : null,
         companyName: reason === 'unknown_company' ? '' : recovering && suggested ? suggested.decryptedCompanyName : parsed?.companyName || suggested?.decryptedCompanyName || '',
         roleTitle: recovering && suggested ? cryptoService.safeDecrypt(suggested.roleTitle) || suggested.roleTitle : parsed?.roleTitle || (suggested ? cryptoService.safeDecrypt(suggested.roleTitle) || suggested.roleTitle : ''), suggestedApplicationId: suggested?.id || null, recovery: Boolean(recovering), reason, error });
     }
@@ -138,7 +139,7 @@ export class GmailReviewService {
       if (nonRecruitmentContent(meta.subject, meta.snippet)) throw new GmailReviewError('This email describes a contest or promotional course, not an application update. Ignore it or refresh review.');
       if (isOutboundGmail(meta, user.email)) {
         if (action.confirmedStage && action.confirmedStage !== 'APPLIED') throw new GmailReviewError('A sent email records an outbound message; it cannot establish an employer decision.');
-      } else if (!action.confirmedStage && !gmailService.classifyEmailStage(meta.subject, meta.snippet)) throw new GmailReviewError('The email preview does not show a clear decision. Confirm its status after reading the email in Gmail.');
+      } else if (!action.confirmedStage && !gmailService.classifyEmailStage(meta.subject, gmailDecisionText(meta))) throw new GmailReviewError('The email does not show a clear decision. Confirm its status after reading the email in Gmail.');
     }
     return withGmailDbSlot(() => prisma.$transaction(async transaction => {
       const owners = await transaction.$queryRaw<Array<{ id: string; gmailSyncLeaseUntil: Date | null }>>`SELECT "id", "gmailSyncLeaseUntil" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR UPDATE`;
@@ -167,8 +168,8 @@ export class GmailReviewService {
     if (action.action === 'ignore') return { applicationId: null, stageApplied: false };
     if (!meta) throw new GmailRetrievalError('Unable to read this email.', 502);
     const outbound = isOutboundGmail(meta, accountEmail);
-    const stage = outbound ? 'APPLIED' : action.confirmedStage || gmailService.classifyEmailStage(meta.subject, meta.snippet);
-    const acknowledgement = !outbound && applicationAcknowledgement(meta.subject, meta.snippet) && (!stage || stage === 'APPLIED');
+    const stage = outbound ? 'APPLIED' : action.confirmedStage || gmailService.classifyEmailStage(meta.subject, gmailDecisionText(meta));
+    const acknowledgement = !outbound && applicationAcknowledgement(meta.subject, gmailDecisionText(meta)) && (!stage || stage === 'APPLIED');
     let applicationId: string;
     if (action.action === 'link') {
       const locked = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Application" WHERE "id" = ${action.applicationId} AND "userId" = ${userId} AND "isArchived" = false FOR UPDATE`;

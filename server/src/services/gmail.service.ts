@@ -1,13 +1,13 @@
 /**
  * Gmail Service
  * Wraps Google Gmail API for users.watch registration, history inspection, and privacy-first metadata parsing
- * Strictly complies with least-privilege gmail.metadata (ZERO email body storage).
+ * Read-only Gmail access; relevant message text is processed only in memory.
  */
 import { google, gmail_v1 } from 'googleapis';
 import { createHash } from 'node:crypto';
 import { nextFollowUpDate } from './followup-cadence.js';
 import { prisma, Prisma, ApplicationStatus } from '@applytrack/database';
-import { gmailEventId, emailAddress, applicationAcknowledgement, transactionalEmail, emailStage, recruitmentMessage, roleMentioned, explicitApplicationRole, roleConflictsWithEmail, nonRecruitmentContent } from './gmail-rules.js';
+import { gmailEventId, emailAddress, applicationAcknowledgement, transactionalEmail, emailStage, recruitmentMessage, roleMentioned, explicitApplicationRole, roleConflictsWithEmail, nonRecruitmentContent, currentReplySnippet } from './gmail-rules.js';
 import { retrievalState, gmailRetrievalSchema, GmailRetrievalState, pruneGmailReview, queueLegacyGmailReviews } from './gmail-retrieval-state.js';
 import { classifyGmailFailure, gmailFailure, gmailStageDiagnostic, type GmailStageOutcome, type GmailFailure, type GmailFailureCategory } from './gmail-diagnostics.js';
 import { env } from '../config/env.js';
@@ -19,11 +19,13 @@ import { wasGmailApplicationDismissed } from './gmail-dismissal.js';
 import { matchOpportunityApplications, jobPostingUrl } from './application-identity.js';
 import { gmailDeadline } from './gmail-deadline.js';
 import { isOutboundGmail, gmailThreadOwner, linkGmailThread } from './gmail-threads.js';
+import { gmailMessageText, gmailDecisionText, hasGmailReadAccess, GMAIL_CONTENT_VERSION } from './gmail-content.js';
 export interface GmailMessageOutcome { created: boolean; updated: boolean; unmatchedStage?: boolean; linked?: boolean; stageChanged?: boolean; reviewReason?: 'possible_duplicate' | 'unknown_company'; applicationId?: string }
 export interface GmailSyncChange { applicationId: string; companyName: string; roleTitle: string; status: ApplicationStatus; kind: 'created' | 'status' | 'linked' | 'reply' }
 export interface MailboxSyncResult { syncedCount: number; scannedCount: number; failedCount: number; partial: boolean; hasMore: boolean; needsReview: boolean; unmatchedCount: number; failures: GmailFailure[]; message: string; createdCount?: number; statusChangedCount?: number; linkedCount?: number; replyCount?: number; skippedCount?: number; changes?: GmailSyncChange[] }
 export class GmailRetrievalError extends Error { constructor(message: string, public readonly statusCode: number) { super(message); } }
 function isGmailAuthorizationError(error: unknown): boolean {
+  if (error instanceof GmailRetrievalError && error.statusCode === 401) return true;
   if (!error || typeof error !== 'object') return false;
   const value = error as { code?: unknown; message?: unknown };
   return value.code === 401 || typeof value.message === 'string' && /invalid_grant|invalid credentials|insufficient.*permission|insufficient.*scope|access.*not.*configured/i.test(value.message);
@@ -44,6 +46,8 @@ export interface ExtractedEmailMetadata {
   companyDomain?: string;
   isLikelyJobApplication: boolean;
   snippet: string;
+  /** Transient classification input. Never persist or return this field to the client. */
+  classificationText?: string;
   labels: string[];
   automated: boolean;
   bulk: boolean;
@@ -263,7 +267,7 @@ export class GmailService {
   }
 
   /**
-   * Fetches message headers ONLY (gmail.metadata). Zero body reading or storage.
+   * Fetch headers first so unrelated messages never require a content fetch.
    */
   public async fetchMessageMetadata(
     userId: string,
@@ -322,16 +326,34 @@ export class GmailService {
   public async fetchReviewMetadata(userId: string, ids: string[]): Promise<Array<{ id: string; meta: ExtractedEmailMetadata | null; error: string | null }>> {
     if (ids.length > 10) throw new GmailRetrievalError('Review at most ten emails at a time.', 400);
     const gmail = await this.getAuthenticatedGmailClient(userId);
+    const owner = await withGmailDbSlot(() => prisma.user.findUnique({ where: { id: userId, isArchived: false }, select: { email: true, preferences: true } }));
+    if (!owner || !hasGmailReadAccess(owner.preferences)) throw new GmailRetrievalError('Reconnect Gmail to grant read-only access for application reply detection.', 401);
     const results: Array<{ id: string; meta: ExtractedEmailMetadata | null; error: string | null }> = [];
     for (let offset = 0; offset < ids.length; offset += 3) {
       results.push(...await Promise.all(ids.slice(offset, offset + 3).map(async id => {
-        try { return { id, meta: await this.fetchMessageMetadata(userId, id, gmail), error: null }; }
+        try {
+          const meta = await this.fetchMessageMetadata(userId, id, gmail);
+          return { id, meta: meta ? await this.enrichMessageForClassification(userId, owner.email, meta, undefined, gmail, true) : null, error: null };
+        }
         catch (error) {
           return { id, meta: null, error: isGmailHistoryExpired(error) ? 'This email is no longer available in Gmail. You can ignore it.' : gmailFailure(classifyGmailFailure(error, 'gmail')).message };
         }
       })));
     }
     return results;
+  }
+
+  public async enrichMessageForClassification(userId: string, userEmail: string, meta: ExtractedEmailMetadata,
+    applications?: PreparedApplication[], gmailClient?: gmail_v1.Gmail, reviewRequested = false): Promise<ExtractedEmailMetadata> {
+    if (isOutboundGmail(meta, userEmail) || meta.bulk || meta.labels.some(label => label === 'SPAM' || label === 'TRASH')
+      || transactionalEmail(meta.from, meta.subject) || nonRecruitmentContent(meta.subject, meta.snippet)) return meta;
+    const eligible = reviewRequested || recruitmentMessage(meta.subject, meta.snippet)
+      || Boolean(emailStage(meta.subject, meta.snippet)) || Boolean(await this.findMatchingApplication(userId, meta, applications));
+    if (!eligible) return meta;
+    const gmail = gmailClient || await this.getAuthenticatedGmailClient(userId);
+    const result = await gmail.users.messages.get({ userId: 'me', id: meta.messageId, format: 'full', fields: 'payload' },
+      { timeout: 15_000, maxContentLength: 1_048_576 }).catch(rethrowGmailError);
+    return { ...meta, classificationText: currentReplySnippet(gmailMessageText(result.data.payload)) };
   }
 
   public inferCompanyFromRecipient(to: string, subject: string): { companyName: string; companyDomain?: string } {
@@ -607,12 +629,12 @@ export class GmailService {
       where: { userId, isArchived: false },
       select: { id: true, companyName: true, companyDomain: true, roleTitle: true, status: true, gmailThreadId: true, emailThreads: { select: { threadId: true } } }
     }))).map(app => ({ ...app, gmailThreadIds: app.emailThreads?.map(link => link.threadId) || [], decryptedCompanyName: cryptoService.safeDecrypt(app.companyName) || app.companyName }));
-    const explicitRole = explicitApplicationRole(meta.subject, meta.snippet);
+    const explicitRole = explicitApplicationRole(meta.subject, gmailDecisionText(meta));
     const compatible = (app: PreparedApplication) => !roleConflictsWithEmail(cryptoService.safeDecrypt(app.roleTitle) || app.roleTitle, app.decryptedCompanyName, explicitRole);
     const exact = rows.filter(app => app.gmailThreadId === meta.threadId || app.gmailThreadIds?.includes(meta.threadId));
     if (exact.length) return exact.length === 1 && compatible(exact[0]) ? exact[0] : null;
     const domain = emailAddress(meta.from).split('@')[1] || '';
-    const text = `${meta.subject} ${meta.snippet}`;
+    const text = `${meta.subject} ${gmailDecisionText(meta)}`;
     const candidates = rows.filter(app => {
       if (!compatible(app)) return false;
       const ownDomain = app.companyDomain?.toLowerCase().replace(/^www\./, '');
@@ -622,7 +644,7 @@ export class GmailService {
         || firm.length >= 3 && normalized.includes(' ' + firm + ' ');
     });
     const roles = candidates.filter(app => roleMentioned(cryptoService.safeDecrypt(app.roleTitle) || app.roleTitle, text));
-    const acknowledgement = applicationAcknowledgement(meta.subject, meta.snippet);
+    const acknowledgement = applicationAcknowledgement(meta.subject, gmailDecisionText(meta));
     if (roles.length === 1 && (!acknowledgement || !roles[0].gmailThreadId)) return roles[0];
     if (!acknowledgement && candidates.length === 1 && recruitmentMessage(meta.subject, meta.snippet)) return candidates[0];
     return null; // Ambiguous messages must never choose an arbitrary role.
@@ -647,8 +669,8 @@ export class GmailService {
     if (isOutboundGmail(meta, userEmail)) return { updated: false, stageChanged: false };
     const app = await this.findMatchingApplication(userId, meta, cachedApps);
     if (!app) return { updated: false, stageChanged: false };
-    const detected = this.classifyEmailStage(meta.subject, meta.snippet);
-    const acknowledgement = applicationAcknowledgement(meta.subject, meta.snippet);
+    const detected = this.classifyEmailStage(meta.subject, gmailDecisionText(meta));
+    const acknowledgement = applicationAcknowledgement(meta.subject, gmailDecisionText(meta));
     const sameThread = app.gmailThreadId === meta.threadId || Boolean(app.gmailThreadIds?.includes(meta.threadId));
     if (meta.bulk || !detected && !acknowledgement && (meta.automated || !emailAddress(meta.from) || !sameThread && !recruitmentMessage(meta.subject, meta.snippet))) {
       return { updated: false, stageChanged: false, handled: true };
@@ -659,9 +681,9 @@ export class GmailService {
   }
 
   public async applyReviewedStatus(transaction: Prisma.TransactionClient, userId: string, applicationId: string, meta: ExtractedEmailMetadata, confirmedStage?: ApplicationStatus): Promise<{ updated: boolean; stageChanged: boolean; handled?: boolean; linked?: boolean }> {
-    const classified = this.classifyEmailStage(meta.subject, meta.snippet);
+    const classified = this.classifyEmailStage(meta.subject, gmailDecisionText(meta));
     const detected = confirmedStage || classified;
-    const acknowledgement = applicationAcknowledgement(meta.subject, meta.snippet);
+    const acknowledgement = applicationAcknowledgement(meta.subject, gmailDecisionText(meta));
       const owner = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "id" = ${userId} AND "isArchived" = false AND "deletionRequestedAt" IS NULL FOR SHARE`;
       if (!owner.length) throw new Error('This account is unavailable.');
       const locked = await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Application" WHERE "id" = ${applicationId} AND "userId" = ${userId} AND "isArchived" = false FOR UPDATE`;
@@ -671,12 +693,16 @@ export class GmailService {
       const currentStage = fresh.status;
       const report = (outcome: GmailStageOutcome, resultingStage: ApplicationStatus = currentStage) => {
         console.info(JSON.stringify(gmailStageDiagnostic({
-          previewLength: meta.snippet.trim().length, detectedStage: classified, confirmedStage: confirmedStage || null,
+          previewLength: meta.snippet.trim().length, contentLength: meta.classificationText?.trim().length, detectedStage: classified, confirmedStage: confirmedStage || null,
           currentStage, resultingStage, outcome
         })));
       };
       const eventId = gmailEventId(userId, meta.messageId);
-      if (await transaction.timelineEvent.findUnique({ where: { id: eventId }, select: { id: true } })) {
+      const existingEvent = await transaction.timelineEvent.findUnique({ where: { id: eventId }, select: { id: true, applicationId: true, eventType: true, metadata: true } });
+      const recoverReply = existingEvent?.applicationId === fresh.id && existingEvent.eventType === 'REPLY_RECEIVED' && Boolean(detected)
+        && existingEvent.metadata && typeof existingEvent.metadata === 'object' && !Array.isArray(existingEvent.metadata)
+        && existingEvent.metadata.source === 'gmail';
+      if (existingEvent && !recoverReply) {
         report('duplicate'); return { updated: false, stageChanged: false, handled: true };
       }
       if (meta.date < fresh.appliedDate) {
@@ -702,6 +728,9 @@ export class GmailService {
       const ranks: Record<ApplicationStatus, number> = { APPLIED: 1, OA_TEST: 2, INTERVIEW: 3, OFFER: 4, REJECTED: 4, GHOSTED: 0 };
       const terminal = fresh.status === 'OFFER' || fresh.status === 'REJECTED';
       const advance = Boolean(detected && !terminal && detected !== fresh.status && (detected === 'REJECTED' || ranks[detected] > ranks[fresh.status]));
+      if (existingEvent && !advance) {
+        report('duplicate'); return { updated: false, stageChanged: false, handled: true };
+      }
       const data: Prisma.ApplicationUpdateInput = { version: { increment: 1 }, hasReply: true, lastInboundDate: fresh.lastInboundDate && fresh.lastInboundDate > meta.date ? fresh.lastInboundDate : meta.date, nextFollowUpDate: null };
       // Keep a check-in that the user deliberately scheduled after this email.
       if (fresh.interviewCompletedAt && meta.date >= fresh.interviewCompletedAt && fresh.interviewFollowUpAt) {
@@ -713,10 +742,10 @@ export class GmailService {
       }
       const newInterviewInvitation = fresh.status === 'INTERVIEW' && fresh.interviewCompletedAt
         && meta.date > fresh.interviewCompletedAt && detected === 'INTERVIEW'
-        && /\b(?:interview invitation|invited to|invite you to|schedule (?:your |an? |the )?interview|interview (?:is |has been )?(?:scheduled|confirmed)|next (?:interview|round)|(?:second|third|final) (?:interview|round)|reschedul(?:e|ed|ing))\b/i.test(meta.subject + ' ' + meta.snippet);
+        && /\b(?:interview invitation|invited to|invite you to|schedule (?:your |an? |the )?interview|interview (?:is |has been )?(?:scheduled|confirmed)|next (?:interview|round)|(?:second|third|final) (?:interview|round)|reschedul(?:e|ed|ing))\b/i.test(meta.subject + ' ' + gmailDecisionText(meta));
       if (newInterviewInvitation) {
         data.interviewCompletedAt = null;
-        data.stageDueDate = this.extractDueDateFromEmail(meta.subject + ' ' + meta.snippet, meta.date);
+        data.stageDueDate = this.extractDueDateFromEmail(meta.subject + ' ' + gmailDecisionText(meta), meta.date);
       }
       if (!fresh.gmailThreadId && meta.threadId) data.gmailThreadId = meta.threadId;
       if (advance && detected) {
@@ -724,18 +753,20 @@ export class GmailService {
         data.assessmentSubmittedAt = null;
         data.interviewCompletedAt = null;
         data.interviewFollowUpAt = null;
-        data.stageDueDate = detected === 'OA_TEST' || detected === 'INTERVIEW' ? this.extractDueDateFromEmail(`${meta.subject} ${meta.snippet}`, meta.date) : null;
+        data.stageDueDate = detected === 'OA_TEST' || detected === 'INTERVIEW' ? this.extractDueDateFromEmail(`${meta.subject} ${gmailDecisionText(meta)}`, meta.date) : null;
       } else if (!terminal && (!detected || detected === fresh.status) &&
         (fresh.status === 'INTERVIEW' && !fresh.interviewCompletedAt || fresh.status === 'OA_TEST' && !fresh.assessmentSubmittedAt)) {
-        const due = this.extractDueDateFromEmail(`${meta.subject} ${meta.snippet}`, meta.date);
+        const due = this.extractDueDateFromEmail(`${meta.subject} ${gmailDecisionText(meta)}`, meta.date);
         if (due) data.stageDueDate = due;
       }
       await transaction.application.update({ where: { id: fresh.id }, data });
-      await transaction.timelineEvent.create({ data: { id: eventId, applicationId: fresh.id, createdAt: meta.date,
+      const eventData = { applicationId: fresh.id, createdAt: meta.date,
         eventType: advance ? 'STATUS_CHANGED' : detected === fresh.status ? 'STAGE_CONFIRMED' : 'REPLY_RECEIVED',
         description: cryptoService.encrypt(advance ? `Gmail updated the stage to ${detected}: ${meta.subject}` : `Recruiter reply: ${meta.subject}`),
         metadata: { source: confirmedStage ? 'gmail-review' : 'gmail', ...(confirmedStage ? { confirmedByUser: true } : {}), ...(advance && detected ? { previousStage: fresh.status, newStage: detected } : {}) }
-      } });
+      };
+      if (existingEvent) await transaction.timelineEvent.update({ where: { id: eventId }, data: eventData });
+      else await transaction.timelineEvent.create({ data: { id: eventId, ...eventData } });
       report(advance ? 'stage_updated' : terminal ? 'terminal_preserved' : !detected ? 'no_stage_detected' : detected === fresh.status ? 'stage_confirmed' : 'lower_stage_preserved', advance && detected ? detected : fresh.status);
       return { updated: true, stageChanged: advance, handled: true, linked: true };
 
@@ -757,7 +788,7 @@ export class GmailService {
   ): Promise<GmailMessageOutcome> {
     const receipt = retrievalState(user.preferences)?.reviewResolutions?.find(item => item.id === meta.messageId);
     if (receipt && (receipt.action === 'ignore' || !receipt.needsStatusReview)) return { created: false, updated: false };
-    if (meta.bulk || nonRecruitmentContent(meta.subject, meta.snippet) || meta.labels.some(label => label === 'SPAM' || label === 'TRASH') || this.isTransactionalOrSpam(meta.from, meta.subject)) return { created: false, updated: false };
+    if (meta.bulk || nonRecruitmentContent(meta.subject, gmailDecisionText(meta)) || meta.labels.some(label => label === 'SPAM' || label === 'TRASH') || this.isTransactionalOrSpam(meta.from, meta.subject)) return { created: false, updated: false };
     if (archivedThreads?.has(meta.threadId)) return { created: false, updated: false };
     if (!archivedThreads && (await withGmailDbSlot(() => gmailThreadOwner(prisma, user.id, meta.threadId)))?.isArchived) return { created: false, updated: false };
     if (receipt?.needsStatusReview) {
@@ -770,7 +801,7 @@ export class GmailService {
         if (!locked.length) return { created: false, updated: false };
         const app = await transaction.application.findFirst({ where: { id: receipt.applicationId, userId: user.id, isArchived: false } });
         if (!app || app.status !== 'APPLIED') return { created: false, updated: false };
-        const stage = this.classifyEmailStage(meta.subject, meta.snippet);
+        const stage = this.classifyEmailStage(meta.subject, gmailDecisionText(meta));
         // Legacy detail edits did not always record a stage event. Defer any
         // card edited after its receipt to explicit review rather than guessing.
         if (stage !== 'REJECTED' || app.updatedAt > new Date(receipt.at) || roleConflictsWithEmail(cryptoService.safeDecrypt(app.roleTitle) || app.roleTitle, cryptoService.safeDecrypt(app.companyName) || app.companyName, explicitApplicationRole(meta.subject, meta.snippet))) return { created: false, updated: false, unmatchedStage: true };
@@ -779,8 +810,8 @@ export class GmailService {
       }));
     }
     const outbound = isOutboundGmail(meta, user.email);
-    const portal = !outbound ? this.parsePortalApplication(meta.from, meta.to, meta.subject, meta.snippet) : null;
-    const confirmation = !this.classifyEmailStage(meta.subject, meta.snippet) && Boolean(portal?.isApplication || applicationAcknowledgement(meta.subject, meta.snippet));
+    const portal = !outbound ? this.parsePortalApplication(meta.from, meta.to, meta.subject, gmailDecisionText(meta)) : null;
+    const confirmation = !this.classifyEmailStage(meta.subject, gmailDecisionText(meta)) && Boolean(portal?.isApplication || applicationAcknowledgement(meta.subject, gmailDecisionText(meta)));
     if (confirmation && (!portal?.isApplication || !portal.companyName)) {
       const inbound = await this.processInboundStageProgression(user.id, user.email, meta, applications);
       return { created: false, updated: inbound.updated, stageChanged: inbound.stageChanged, applicationId: inbound.applicationId };
@@ -789,7 +820,7 @@ export class GmailService {
       const inbound = await this.processInboundStageProgression(user.id, user.email, meta, applications);
       if (inbound.handled) return { created: false, updated: inbound.updated, stageChanged: inbound.stageChanged, applicationId: inbound.applicationId };
       // An unmatched status email must not become an invented new application.
-      if (this.classifyEmailStage(meta.subject, meta.snippet)) return { created: false, updated: false, unmatchedStage: true };
+      if (this.classifyEmailStage(meta.subject, gmailDecisionText(meta))) return { created: false, updated: false, unmatchedStage: true };
     }
     const parsed = outbound
       ? { isApplication: this.evaluateJobApplicationSignals(meta.subject), ...this.inferCompanyFromRecipient(meta.to, meta.subject), roleTitle: meta.subject }
@@ -886,6 +917,7 @@ export class GmailService {
       where: { id: userId, isArchived: false }, select: { id: true, email: true, encryptedGoogleToken: true, preferences: true }
     }));
     if (!user?.encryptedGoogleToken) throw new GmailRetrievalError('Connect Gmail before syncing.', 400);
+    if (!hasGmailReadAccess(user.preferences)) throw new GmailRetrievalError('Reconnect Gmail to grant read-only access for application reply detection.', 401);
     const gmail = await this.getAuthenticatedGmailClient(userId);
     let state = retrievalState(user.preferences);
     const save = async () => {
@@ -899,11 +931,11 @@ export class GmailService {
     const initialize = async (): Promise<GmailRetrievalState> => {
       const profile = await gmail.users.getProfile({ userId: 'me' }, { timeout: 15_000 }).catch(rethrowGmailError);
       if (!profile.data.historyId) throw new GmailRetrievalError('Gmail did not return a retrieval cursor.', 502);
-      return { cursor: String(profile.data.historyId), cutoff: new Date(Date.now() - 45 * 86_400_000).toISOString(), classificationVersion: 2, snapshotPages: 0, snapshotComplete: false };
+      return { cursor: String(profile.data.historyId), cutoff: new Date(Date.now() - 45 * 86_400_000).toISOString(), classificationVersion: GMAIL_CONTENT_VERSION, snapshotPages: 0, snapshotComplete: false };
     };
     if (!state) { state = await initialize(); await save(); }
     state = pruneGmailReview(state); await save();
-    const recheckOlderClassification = state.classificationVersion !== 2;
+    const recheckOlderClassification = state.classificationVersion !== GMAIL_CONTENT_VERSION;
     const rows = await withGmailDbSlot(() => prisma.application.findMany({
       where: { userId }, select: { id: true, companyName: true, companyDomain: true, roleTitle: true, status: true, gmailThreadId: true, isArchived: true, emailThreads: { select: { threadId: true } } }
     }));
@@ -926,7 +958,12 @@ export class GmailService {
       const failed: string[] = [];
       for (let offset = 0; offset < batch.length; offset += 6) {
         await Promise.all(batch.slice(offset, offset + 6).map(async id => {
-          try { const meta = await this.fetchMessageMetadata(userId, id, gmail); if (meta) metadata.push(meta); }
+          try {
+            const meta = await this.fetchMessageMetadata(userId, id, gmail);
+            if (meta && !archived.has(meta.threadId) && (meta.date.getTime() >= Date.parse(state!.cutoff) || state!.unmatchedIds?.includes(id))) {
+              metadata.push(await this.enrichMessageForClassification(userId, user.email, meta, applications, gmail));
+            }
+          }
           catch (error) {
             if (isGmailAuthorizationError(error)) throw new GmailRetrievalError('Gmail permission expired. Reconnect Gmail and try again.', 401);
             if (!isGmailHistoryExpired(error)) { failed.push(id); recordFailure(classifyGmailFailure(error, 'gmail')); }
@@ -1028,13 +1065,13 @@ export class GmailService {
     if (recheckOlderClassification) {
       // Recheck previously skipped emails once after upgrading the classifier.
       // Complete any saved page first, preserving its IDs and history cursor.
-      state.classificationVersion = 2; state.snapshotPages = 0; state.snapshotComplete = false;
+      state.classificationVersion = GMAIL_CONTENT_VERSION; state.snapshotPages = 0; state.snapshotComplete = false;
       state.snapshotPageToken = undefined; state.initialLimitReached = false;
       state.cutoff = new Date(Date.now() - 45 * 86_400_000).toISOString();
       await save();
     }
     if (!state.snapshotComplete) {
-      // gmail.metadata does not support search queries. Filter dates after fetching metadata.
+      // Bound the recovery scan to 500 messages; dates are checked before processing.
       const page = await gmail.users.messages.list({ userId: 'me', includeSpamTrash: false, maxResults: 100, pageToken: state.snapshotPageToken }, { timeout: 15_000 }).catch(rethrowGmailError);
       state.pending = { kind: 'snapshot', ids: [...new Set((page.data.messages || []).flatMap(message => message.id ? [message.id] : []))], nextPageToken: page.data.nextPageToken || undefined };
       await save();

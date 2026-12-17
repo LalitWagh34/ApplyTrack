@@ -63,6 +63,11 @@ export function GmailSyncStatus({
     message = 'Gmail is not connected.';
     actionLabel = 'Connect Gmail';
     onAction = onConnect;
+  } else if (user.gmailNeedsReconnect) {
+    icon = <CircleAlert size={16} style={{ color: 'var(--stage-oa)' }} />;
+    message = 'Reconnect Gmail to enable assessment, interview and offer detection with read-only access. Email bodies are not stored.';
+    actionLabel = 'Reconnect Gmail';
+    onAction = onConnect;
   } else if (user.gmailSyncMode === 'activity') {
     message = 'Gmail syncs when you open or return to ApplyTrack, up to once every 15 minutes. Sync now checks immediately.';
   } else if (!activeWatch) {

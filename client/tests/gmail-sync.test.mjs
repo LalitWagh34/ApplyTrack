@@ -117,6 +117,22 @@ test('navbar Sync uses manual sync for linked Gmail regardless of watch status',
   }
 });
 
+test('legacy Gmail connections explain read-only consent and route both sync controls to reconnect', () => {
+  let connections = 0;
+  const user = { id: 'a', email: 'owner@example.test', hasGoogleLinked: true, gmailNeedsReconnect: true, gmailSyncMode: 'activity' };
+  const status = GmailSyncStatus({ user, isSyncing: false, lastManualSyncAt: null, error: null,
+    onConnect: () => { connections++; }, onSync: () => assert.fail('Must reconnect before sync') });
+  assert.match(text(status), /read-only access/);
+  assert.match(text(status), /bodies are not stored/);
+  elements(status).find(element => element.type === 'button').props.onClick();
+  const navbar = Navbar({ activeView: 'board', setActiveView() {}, pendingFollowUpsCount: 0, totalApplicationsCount: 0,
+    searchQuery: '', setSearchQuery() {}, onOpenNewModal() {}, user, isSyncing: false,
+    onConnectGmail: () => { connections++; }, onSyncGmail: () => assert.fail('Must reconnect before sync') });
+  const reconnect = elements(navbar).find(element => element.type === 'button' && element.props.title === 'Reconnect Gmail to enable reply detection');
+  assert.ok(reconnect); reconnect.props.onClick();
+  assert.equal(connections, 2);
+});
+
 test('primary action restores its readable filled-button colour after hovering', () => {
   const tree = Navbar({ activeView: 'analytics', setActiveView() {}, pendingFollowUpsCount: 0, totalApplicationsCount: 0,
     searchQuery: '', setSearchQuery() {}, onOpenNewModal() {}, user: null, onOpenLogin() {}, onLogout() {} });

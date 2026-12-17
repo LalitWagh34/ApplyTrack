@@ -537,8 +537,8 @@ export const ProfilePopover: React.FC<ProfilePopoverProps> = ({
               <span className="profile-connection-badge" data-connected={Boolean(user.googleId)}>{user.googleId ? 'Linked' : 'Not linked'}</span>
             </div>
             <div className="profile-connection-row">
-              <div><strong>Gmail</strong><p>Optional metadata access for application tracking. Manual Sync checks your mailbox when you choose Sync now.</p></div>
-              <span className="profile-connection-badge" data-connected={Boolean(user.hasGoogleLinked)}>{user.hasGoogleLinked ? 'Connected' : 'Not connected'}</span>
+              <div><strong>Gmail</strong><p>Optional read-only access to detect application emails and stage changes. Relevant reply text is processed temporarily and is not stored. Manual Sync checks when you choose Sync now.</p></div>
+              <span className="profile-connection-badge" data-connected={Boolean(user.hasGoogleLinked && !user.gmailNeedsReconnect)}>{user.gmailNeedsReconnect ? 'Reconnect needed' : user.hasGoogleLinked ? 'Connected' : 'Not connected'}</span>
             </div>
             {gmailConnectionResult && <p role={gmailConnectionResult.connected ? 'status' : 'alert'} className="profile-section-description">{gmailConnectionResult.message}</p>}
             <GmailSyncStatus user={user} {...gmailSync} />

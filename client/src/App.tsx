@@ -358,9 +358,9 @@ export function AppContent() {
   }, [fetchData, user?.id]);
 
   useEffect(() => {
-    if (!user?.hasGoogleLinked || user.gmailSyncMode !== 'activity' || user.deletionReady || user.accountDeletionPending) return;
+    if (!user?.hasGoogleLinked || user.gmailNeedsReconnect || user.gmailSyncMode !== 'activity' || user.deletionReady || user.accountDeletionPending) return;
     return subscribeToActivitySync(() => { void fetchData(); void handleSyncGmail('auto'); });
-  }, [user?.id, user?.hasGoogleLinked, user?.gmailSyncMode, user?.deletionReady, user?.accountDeletionPending, handleSyncGmail]);
+  }, [user?.id, user?.hasGoogleLinked, user?.gmailNeedsReconnect, user?.gmailSyncMode, user?.deletionReady, user?.accountDeletionPending, handleSyncGmail]);
 
   // Handle OAuth Token and Error from Redirect Callback URL
   useEffect(() => {

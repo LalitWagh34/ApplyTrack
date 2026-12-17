@@ -95,7 +95,7 @@ export class AuthController {
       request.log.error({ errorType: error instanceof Error ? error.name : 'unknown' }, 'Google callback error:');
       if (context?.purpose === 'gmail-connect' && context.userId) {
         return this.finishGmailConnection(request, reply, context.userId, false,
-          'Gmail could not be connected. Use the Google account linked to this account (or the same verified email for a first connection), grant Gmail metadata access, and retry.');
+          'Gmail could not be connected. Use the Google account linked to this account (or the same verified email for a first connection), grant Gmail read-only access, and retry.');
       }
       return reply.redirect(buildClientRedirectUrl(`/?error=${encodeURIComponent(getErrorMessage(error, 'Failed to authenticate with Google'))}`));
     }

@@ -131,11 +131,11 @@ export const PrivacyPolicyPage: React.FC = () => {
             </div>
             <p style={{ margin: '0 0 12px 0' }}>
               We respect the confidentiality of your correspondence. ApplyTrack uses restricted Google OAuth scopes
-              (<code>gmail.metadata</code>) solely to detect job application activity.
+              (<code>gmail.readonly</code>) to detect job application activity and stage changes. Gmail access is optional and separate from sign-in.
             </p>
             <ul style={{ margin: 0, paddingLeft: '20px' }}>
-              <li><strong>We NEVER read or store email body content:</strong> We do not log, parse, or keep the text of your personal emails.</li>
-              <li><strong>Metadata Only:</strong> We inspect only message headers: sender address, recipient address, subject line, message/thread ID, and timestamp.</li>
+              <li><strong>No permanent email body storage:</strong> Relevant message text is processed temporarily in memory to detect assessments, interviews, offers and rejections. Raw bodies are not saved in our database, caches or logs, and are not sent to AI providers.</li>
+              <li><strong>Read-only access:</strong> We first inspect message headers and previews. We read content for linked applications and potential job-related messages or messages you explicitly review. ApplyTrack does not use this permission to send, modify or delete email, or separately download attachments.</li>
               <li><strong>Noise Blocker:</strong> Promotional emails, automated alerts (e.g. GitHub, LinkedIn notifications), and personal correspondence are ignored immediately.</li>
             </ul>
           </section>

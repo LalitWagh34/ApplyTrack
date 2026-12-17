@@ -10,6 +10,7 @@ import type Redis from 'ioredis';
 import { env } from '../../config/env.js';
 import { cryptoService } from '../../services/crypto.service.js';
 import { AuthProvider, OAuthUserProfile, UserSessionPayload } from './auth.types.js';
+import { GMAIL_READ_SCOPE, hasGmailReadAccess } from '../../services/gmail-content.js';
 
 const OAUTH_STATE_TTL_SECONDS = 10 * 60;
 const AUTH_EXCHANGE_TTL_SECONDS = 5 * 60;
@@ -17,7 +18,6 @@ export type GoogleAuthPurpose = 'sign-in' | 'gmail-connect' | 'delete';
 export interface OAuthContext { provider: AuthProvider; purpose?: 'delete' | 'gmail-connect'; userId?: string }
 export interface GmailConnectionResult { userId: string; connected: boolean; message: string }
 const GOOGLE_IDENTITY_SCOPES = ['openid', 'https://www.googleapis.com/auth/userinfo.email', 'https://www.googleapis.com/auth/userinfo.profile'];
-const GMAIL_METADATA_SCOPE = 'https://www.googleapis.com/auth/gmail.metadata';
 
 function hashSingleUseValue(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -58,7 +58,7 @@ export class AuthService {
       access_type: purpose === 'gmail-connect' ? 'offline' : 'online',
       ...(purpose === 'gmail-connect' ? { prompt: 'consent' } : purpose === 'delete' ? { prompt: 'select_account' } : {}),
       state,
-      scope: purpose === 'gmail-connect' ? [...GOOGLE_IDENTITY_SCOPES, GMAIL_METADATA_SCOPE] : GOOGLE_IDENTITY_SCOPES
+      scope: purpose === 'gmail-connect' ? [...GOOGLE_IDENTITY_SCOPES, GMAIL_READ_SCOPE] : GOOGLE_IDENTITY_SCOPES
     });
   }
 
@@ -130,7 +130,7 @@ export class AuthService {
     if (identityOwner && identityOwner.id !== userId) throw new Error('This Google account is already linked to another ApplyTrack account.');
     if (!tokens.access_token) throw new Error('Reconnect Gmail and grant the requested mailbox permission.');
     const grant = await client.getTokenInfo(tokens.access_token);
-    if (!grant.scopes.includes(GMAIL_METADATA_SCOPE)) throw new Error('Gmail permission was not granted. Reconnect Gmail to enable sync.');
+    if (!grant.scopes.includes(GMAIL_READ_SCOPE)) throw new Error('Gmail read-only permission was not granted. Reconnect Gmail to detect application replies.');
 
     const refreshToken = tokens.refresh_token || (owner.encryptedGoogleToken ? cryptoService.decrypt(owner.encryptedGoogleToken) : null);
     if (!refreshToken) throw new Error('Reconnect Gmail to allow access for future Manual Sync requests.');
@@ -141,13 +141,17 @@ export class AuthService {
     if (!access.token) throw new Error('Reconnect Gmail: refresh authorization is unavailable.');
     const refreshGrant = await refreshClient.getTokenInfo(access.token);
     const refreshedProfile = await google.oauth2({ version: 'v2', auth: refreshClient }).userinfo.get();
-    if (!refreshGrant.scopes.includes(GMAIL_METADATA_SCOPE) || refreshedProfile.data.id !== profile.id) {
+    if (!refreshGrant.scopes.includes(GMAIL_READ_SCOPE) || refreshedProfile.data.id !== profile.id) {
       throw new Error('Reconnect Gmail: the saved authorization does not match this mailbox.');
     }
     await prisma.user.update({ where: { id: userId, isArchived: false, deletionRequestedAt: null, AND: [{ googleId: owner.googleId }] }, data: {
       googleId: profile.id,
       ...(tokens.refresh_token ? { encryptedGoogleToken: cryptoService.encrypt(tokens.refresh_token) } : {})
     } });
+    // Merge only the private access marker; never replace concurrent preferences or sync state.
+    const marked = await prisma.$executeRaw`UPDATE "User" SET "preferences" = jsonb_set(COALESCE("preferences", '{}'::jsonb), '{gmailReadAccessVersion}', '1'::jsonb)
+      WHERE "id" = ${userId} AND "googleId" = ${profile.id} AND "isArchived" = false AND "deletionRequestedAt" IS NULL`;
+    if (!marked) throw new Error('This account cannot connect Gmail right now.');
   }
 
   public async createGmailConnectionResult(redis: Redis, result: GmailConnectionResult): Promise<string> {
@@ -382,6 +386,7 @@ export class AuthService {
       fullName: user.fullName,
       avatarUrl: user.avatarUrl,
       hasGoogleLinked: Boolean(user.encryptedGoogleToken),
+      gmailNeedsReconnect: Boolean(user.encryptedGoogleToken) && !hasGmailReadAccess(user.preferences),
       googleWatchExpiry: user.googleWatchExpiry,
       gmailLastSyncAt: user.gmailLastSyncAt,
       gmailSyncMode: env.GMAIL_SYNC_MODE,

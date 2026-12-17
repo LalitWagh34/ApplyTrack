@@ -50,9 +50,9 @@ test('legacy recovery queues only unchecked reviews of owned Applied cards and r
 test('review is owner-scoped, atomic and idempotent; creates encrypt fields, links respect chronology, and ignore never calls Gmail', async t => {
   const encode = (value: string) => `vault:${value}`;
   const owner = 'review-owner';
-  const user = { id: owner, email: 'owner@example.test', encryptedGoogleToken: 'fixture', preferences: { targetRole: 'Engineer', gmailRetrieval: {} as GmailRetrievalState } };
+  const user = { id: owner, email: 'owner@example.test', encryptedGoogleToken: 'fixture', preferences: { gmailReadAccessVersion: 1, targetRole: 'Engineer', gmailRetrieval: {} as GmailRetrievalState } };
   const now = new Date(); const mailDate = new Date(now.getTime() - 2 * 86_400_000); const appliedDate = new Date(now.getTime() - 10 * 86_400_000).toISOString().slice(0, 10);
-  user.preferences.gmailRetrieval = { cursor: '100', cutoff: new Date(now.getTime() - 45 * 86_400_000).toISOString(), classificationVersion: 2, snapshotComplete: true, snapshotPages: 5, unmatchedIds: ['ignore', 'create', 'link', 'foreign', 'archived', 'busy', 'rollback'] };
+  user.preferences.gmailRetrieval = { cursor: '100', cutoff: new Date(now.getTime() - 45 * 86_400_000).toISOString(), classificationVersion: 3, snapshotComplete: true, snapshotPages: 5, unmatchedIds: ['ignore', 'create', 'link', 'foreign', 'archived', 'busy', 'rollback'] };
   interface Row { id: string; userId: string; companyName: string; roleTitle: string; companyDomain: string | null; gmailThreadId: string | null; status: string; appliedDate: Date; updatedAt: Date; isArchived: boolean; lastInboundDate: Date | null; lastOutboundDate: Date | null; hasReply: boolean; nextFollowUpDate: Date | null; version: number }
   interface Event { id: string; applicationId: string; eventType: string; createdAt: Date; description: string; metadata?: unknown }
   interface Where { id?: string; userId?: string; gmailThreadId?: string; isArchived?: boolean }
@@ -177,6 +177,7 @@ test('review is owner-scoped, atomic and idempotent; creates encrypt fields, lin
   );
   user.preferences.gmailRetrieval.pending = { kind: 'history', ids: ['saved-page-failure'], nextCursor: 'saved-cursor' };
   const reads = new Map<string, number>(); let failSavedPage = true;
+  t.mock.method(gmailService, 'enrichMessageForClassification', async (_id: string, _email: string, message: ExtractedEmailMetadata) => message);
   t.mock.method(gmailService, 'fetchMessageMetadata', async (_owner: string, id: string) => {
     reads.set(id, (reads.get(id) || 0) + 1); if (id === 'saved-page-failure' && failSavedPage) throw new Error('Temporary Gmail failure'); return meta(id);
   });

@@ -19,6 +19,7 @@ export interface ProfileResponse {
   fullName: string | null;
   avatarUrl: string | null;
   hasGoogleLinked: boolean;
+  gmailNeedsReconnect?: boolean;
   googleWatchExpiry: Date | null;
   gmailLastSyncAt?: Date | null;
   gmailSyncMode?: 'activity' | 'push';

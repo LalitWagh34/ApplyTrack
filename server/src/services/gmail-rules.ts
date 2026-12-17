@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { ApplicationStatus } from '@applytrack/database';
 import { roleIdentity } from './application-identity.js';
 
-export const GMAIL_STAGE_RULES_VERSION = '2026-12-17-offer-diagnostics-1';
+export const GMAIL_STAGE_RULES_VERSION = '2026-12-17-readonly-content-1';
 
 export function gmailEventId(userId: string, messageId: string): string {
   const hash = createHash('sha256').update(`gmail-event:${userId}:${messageId}`).digest('hex');
@@ -33,12 +33,12 @@ function assessmentAdvancement(text: string): boolean {
     return !/\bwould\b/i.test(sentence) || /\b(?:we|i)\s+would\s+like\s+to\b/i.test(sentence);
   });
 }
-function currentReplySnippet(snippet: string): string {
+export function currentReplySnippet(snippet: string): string {
   return snippet.split(/(?:\r?\n\s*(?:>|&gt;)|\bOn\s+(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?|\d{1,2})(?:\s|,)[\s\S]{0,300}?\bwrote:|[-–—]{2,}\s*Original Message\s*[-–—]{2,})/i)[0];
 }
 /** A new interview invitation outranks mentions of an earlier assessment.
  * Recognisable reply-history separators keep old invitations out of this
- * higher-confidence path; metadata-only sync still never reads mail bodies. */
+ * higher-confidence path; reply text is processed transiently without body storage. */
 function interviewAdvancement(subject: string, snippet: string): boolean {
   const currentSnippet = currentReplySnippet(snippet);
   const text = `${subject} ${currentSnippet}`;

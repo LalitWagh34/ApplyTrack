@@ -221,7 +221,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {user?.hasGoogleLinked ? (
             <>
               <CheckCircle2 size={13} style={{ color: 'var(--stage-offer)' }} />
-              <span>Gmail connected</span>
+              <span>{user.gmailNeedsReconnect ? 'Reconnect Gmail' : 'Gmail connected'}</span>
             </>
           ) : (
             <>

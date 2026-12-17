@@ -15,7 +15,7 @@ const examples = [
 
 const questions = [
   { question: 'Can I track applications without Gmail?', answer: 'Yes. Add applications yourself, save interesting job postings, and manage your pipeline. Gmail sync is available when your account has a Google connection.' },
-  { question: 'How does Gmail sync work?', answer: 'Use Sync Gmail to check for recent application emails and replies. ApplyTrack uses email metadata to help match messages to applications. Uncertain matches can be reviewed before you link them.' },
+  { question: 'How does Gmail sync work?', answer: 'Connect Gmail with optional read-only access, then use Sync Gmail to check application emails and replies. Relevant reply text is processed temporarily to detect stage changes; email bodies are not stored. Uncertain matches can be reviewed before you link them.' },
   { question: 'Does ApplyTrack send follow-up emails for me?', answer: 'You stay in control. Prepare a draft, edit it, then open Gmail and send it yourself. Mark it as sent in ApplyTrack to keep your timeline up to date.' },
   { question: 'What happens when I apply to a saved job?', answer: 'Mark the saved job as applied. If an application may already exist, review the matches and choose whether to link one or create a separate application.' }
 ];

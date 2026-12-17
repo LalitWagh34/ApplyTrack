@@ -151,9 +151,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Sync Gmail Button */}
         <button
-          onClick={user?.hasGoogleLinked ? onSyncGmail : user ? onConnectGmail : onOpenLogin}
+          onClick={user?.gmailNeedsReconnect ? onConnectGmail : user?.hasGoogleLinked ? onSyncGmail : user ? onConnectGmail : onOpenLogin}
           disabled={isSyncing}
-          title={automaticTrackingInactive ? 'Scan Gmail manually; automatic tracking is inactive' : user?.hasGoogleLinked ? 'Scan Gmail for new applications' : 'Connect Gmail in Connections'}
+          title={user?.gmailNeedsReconnect ? 'Reconnect Gmail to enable reply detection' : automaticTrackingInactive ? 'Scan Gmail manually; automatic tracking is inactive' : user?.hasGoogleLinked ? 'Scan Gmail for new applications' : 'Connect Gmail in Connections'}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -178,8 +178,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               animation: isSyncing ? 'spin 1s linear infinite' : 'none'
             }}
           />
-          <span className="desktop-only workspace-sync-label">{isSyncing ? 'Syncing...' : user?.hasGoogleLinked ? 'Sync Gmail' : 'Connect Gmail'}</span>
-          <span className="mobile-only">{isSyncing ? '...' : 'Sync'}</span>
+          <span className="desktop-only workspace-sync-label">{isSyncing ? 'Syncing...' : user?.gmailNeedsReconnect ? 'Reconnect Gmail' : user?.hasGoogleLinked ? 'Sync Gmail' : 'Connect Gmail'}</span>
+          <span className="mobile-only">{isSyncing ? '...' : user?.gmailNeedsReconnect ? 'Reconnect' : 'Sync'}</span>
         </button>
 
         {user?.hasGoogleLinked && onReview && <button type="button" className="workspace-review-button" onClick={onReview}

@@ -8,6 +8,7 @@ export interface User {
   fullName?: string | null;
   avatarUrl?: string | null;
   hasGoogleLinked?: boolean;
+  gmailNeedsReconnect?: boolean;
   googleWatchExpiry?: string | null;
   gmailLastSyncAt?: string | null;
   gmailSyncMode?: 'activity' | 'push';

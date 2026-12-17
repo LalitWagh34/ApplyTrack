@@ -13,7 +13,7 @@ export function ProfileIdentity({ user, onConnections }: { user: User; onConnect
     <div className="profile-identity-details">
       <h2>{name}</h2><p>{user.email}</p>
       <div className="profile-identity-badges">
-        <span data-connected={Boolean(user.hasGoogleLinked)}><Mail size={12} />{user.hasGoogleLinked ? 'Gmail connected' : 'Gmail not connected'}</span>
+        <span data-connected={Boolean(user.hasGoogleLinked && !user.gmailNeedsReconnect)}><Mail size={12} />{user.gmailNeedsReconnect ? 'Reconnect Gmail' : user.hasGoogleLinked ? 'Gmail connected' : 'Gmail not connected'}</span>
         {user.hasGithubLinked && <span data-connected="true"><Github size={12} />GitHub linked</span>}
         {user.accountDeletionPending && <span>Deletion pending</span>}
       </div>

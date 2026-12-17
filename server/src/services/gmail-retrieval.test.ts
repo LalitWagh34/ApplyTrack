@@ -7,6 +7,8 @@ import { retrievalState, publicPreferences } from './gmail-retrieval-state.js';
 import { gmailDeadline } from './gmail-deadline.js';
 import { gmailThreadStore } from '../test-utils/gmail-thread-store.js';
 import { gmailStageDiagnostic } from './gmail-diagnostics.js';
+import { gmailMessageText, hasGmailReadAccess, MAX_GMAIL_TEXT } from './gmail-content.js';
+import type { gmail_v1 } from 'googleapis';
 
 test('stage diagnostics allow only decision fields and exclude private mail data', () => {
   const input = {
@@ -15,10 +17,31 @@ test('stage diagnostics allow only decision fields and exclude private mail data
     subject: 'Private subject', snippet: 'Private body', from: 'private@example.test', messageId: 'private-id'
   } as const;
   assert.deepEqual(gmailStageDiagnostic(input), {
-    event: 'gmail_stage_decision', rulesVersion: '2026-12-17-offer-diagnostics-1',
+    event: 'gmail_stage_decision', rulesVersion: '2026-12-17-readonly-content-1',
     previewPresent: false, previewLength: 0, detectedStage: null, confirmedStage: null,
     currentStage: 'INTERVIEW', resultingStage: 'INTERVIEW', outcome: 'no_stage_detected'
   });
+});
+
+test('MIME extraction handles plain and HTML replies without attachments, quoted decisions or unbounded input', () => {
+  const part = (mimeType: string, text: string): gmail_v1.Schema$MessagePart => ({ mimeType, body: { data: Buffer.from(text).toString('base64url') } });
+  assert.equal(gmailMessageText({ mimeType: 'multipart/alternative', parts: [
+    part('text/html', '<p>Old HTML</p>'), part('text/plain', 'We are pleased to offer you an internship.')
+  ] }), 'We are pleased to offer you an internship.');
+  const html = gmailMessageText(part('text/html', '<style>bad</style><p>Please complete your assessment.</p><div class="gmail_quote">Your job offer is attached.</div>'));
+  assert.equal(emailStage('Re: Application', html), 'OA_TEST');
+  assert.equal(html.includes('offer'), false); assert.equal(html.includes('bad'), false);
+  assert.equal(gmailMessageText(part('text/html', '<p>We&#39;re pleased &amp; happy.</p>')), "We're pleased & happy.");
+  assert.equal(gmailMessageText({ mimeType: 'multipart/mixed', parts: [
+    { ...part('text/plain', 'Job offer'), filename: 'offer.txt' }, part('text/plain', 'Current reply')
+  ] }), 'Current reply');
+  assert.equal(gmailMessageText({ mimeType: 'text/plain', body: { attachmentId: 'not-downloaded' } }), '');
+  assert.equal(gmailMessageText(part('text/plain', 'x'.repeat(30_000))).length, MAX_GMAIL_TEXT);
+  assert.equal(gmailMessageText(part('text/plain', 'x'.repeat(300_000))), '');
+  assert.equal(hasGmailReadAccess({ gmailReadAccessVersion: 1 }), true);
+  assert.equal(hasGmailReadAccess({ gmailRetrieval: { classificationVersion: 3 } }), false);
+  assert.equal(hasGmailReadAccess(null), false);
+  assert.deepEqual(publicPreferences({ gmailReadAccessVersion: 1, gmailRetrieval: {}, targetRole: 'Intern' }), { targetRole: 'Intern' });
 });
 
 test('email deadlines retain explicit years and offsets and reject invalid or ambiguous clock times', () => {
@@ -152,7 +175,7 @@ test('the cold-mail card progresses through assessment, interview and either fin
     status: 'APPLIED', version: 0, gmailThreadId: 'cold-thread', appliedDate: new Date('2026-12-15T09:00:00Z'),
     lastInboundDate: null as Date | null, nextFollowUpDate: new Date('2026-12-22'), hasReply: false,
     assessmentSubmittedAt: null as Date | null, interviewCompletedAt: null as Date | null, interviewFollowUpAt: null as Date | null, stageDueDate: null as Date | null, isArchived: false };
-  interface Event { id: string; eventType: string; createdAt: Date; description: string; metadata: Record<string, unknown> }
+  interface Event { id: string; applicationId?: string; eventType: string; createdAt: Date; description: string; metadata: Record<string, unknown> }
   const events = new Map<string, Event>(); const threads = gmailThreadStore();
   const transaction = {
     applicationEmailThread: threads.applicationEmailThread,
@@ -165,7 +188,10 @@ test('the cold-mail card progresses through assessment, interview and either fin
     timelineEvent: {
       findUnique: async ({ where }: { where: { id: string } }) => events.get(where.id) || null,
       findFirst: async ({ where }: { where: { eventType: { in: string[] } } }) => [...events.values()].filter(event => where.eventType.in.includes(event.eventType)).sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0] || null,
-      create: async ({ data }: { data: Event }) => { events.set(data.id, data); return data; }
+      create: async ({ data }: { data: Event }) => { events.set(data.id, data); return data; },
+      update: async ({ where, data }: { where: { id: string }; data: Omit<Event, 'id'> }) => {
+        const updated = { ...data, id: where.id }; events.set(where.id, updated); return updated;
+      }
     }
   };
   const stubs: Array<[string, unknown]> = [
@@ -186,7 +212,31 @@ test('the cold-mail card progresses through assessment, interview and either fin
   const reply: ExtractedEmailMetadata = { messageId: 'assessment-reply', threadId: 'cold-thread', from: 'recruiter@acme.test', to: 'me@example.test',
     subject: 'Re: Application for Intern: Lalit wagh', snippet: 'Like your profile we are moving forward for the assessment lhase',
     date: new Date('2026-12-17T09:00:00Z'), labels: ['INBOX'], automated: false, bulk: false, companyName: 'Acme', isLikelyJobApplication: true };
-  const result = await service.processInboundStageProgression('owner', 'me@example.test', reply, cached);
+  let wireMessage = reply;
+  let bodyReads = 0;
+  let htmlReply = false;
+  let contentPermissionDenied = false;
+  const gmail = { users: { messages: { get: async (args: { format: string; id: string; fields?: string }) => {
+    assert.equal(args.id, wireMessage.messageId);
+    if (args.format === 'full') {
+      bodyReads++; assert.equal(args.fields, 'payload');
+      if (contentPermissionDenied) throw { code: 403, message: 'Insufficient authentication scopes' };
+      const text = htmlReply ? `<p>${wireMessage.snippet}</p><div class="gmail_quote">We are not moving forward with your application.</div>` : wireMessage.snippet;
+      return { data: { payload: { mimeType: htmlReply ? 'text/html' : 'text/plain', body: { data: Buffer.from(text).toString('base64url') } } } };
+    }
+    assert.equal(args.format, 'metadata');
+    return { data: { snippet: '', threadId: wireMessage.threadId, labelIds: wireMessage.labels,
+      internalDate: String(wireMessage.date.getTime()), payload: { headers: [
+        { name: 'From', value: wireMessage.from }, { name: 'To', value: wireMessage.to }, { name: 'Subject', value: wireMessage.subject }
+      ] } } };
+  } } } } as unknown as gmail_v1.Gmail;
+  const fetched = async (message: ExtractedEmailMetadata) => {
+    wireMessage = message;
+    const metadata = await service.fetchMessageMetadata('owner', message.messageId, gmail);
+    assert.ok(metadata); assert.equal(metadata.snippet, '');
+    return service.enrichMessageForClassification('owner', 'me@example.test', metadata, cached, gmail);
+  };
+  const result = await service.processGmailMessage({ id: 'owner', email: 'me@example.test', preferences: {} }, await fetched(reply), cached, new Set<string>());
   assert.equal(result.stageChanged, true); assert.equal(app.status, 'OA_TEST'); assert.equal(app.hasReply, true);
   assert.equal(app.nextFollowUpDate, null); assert.equal(app.version, 1); assert.equal(events.size, 1);
   assert.equal([...events.values()][0].eventType, 'STATUS_CHANGED');
@@ -197,7 +247,9 @@ test('the cold-mail card progresses through assessment, interview and either fin
   events.set('completed-assessment', { id: 'completed-assessment', eventType: 'ASSESSMENT_SUBMITTED', createdAt: app.assessmentSubmittedAt, description: 'Assessment marked as submitted', metadata: { source: 'manual' } });
   const interviewReply = { ...reply, messageId: 'interview-reply', date: new Date('2026-12-17T11:00:00Z'),
     snippet: 'You have successfully completed the online assessment. We would like to schedule your interview for Monday.' };
-  const interview = await service.processInboundStageProgression('owner', 'me@example.test', interviewReply, cached);
+  htmlReply = true;
+  const interview = await service.processGmailMessage({ id: 'owner', email: 'me@example.test', preferences: {} }, await fetched(interviewReply), cached, new Set<string>());
+  htmlReply = false;
   assert.equal(interview.stageChanged, true); assert.equal(app.status, 'INTERVIEW');
   assert.equal(app.assessmentSubmittedAt, null); assert.equal(app.version, 3); assert.equal(events.size, 3);
   assert.deepEqual(events.get(gmailEventId('owner', interviewReply.messageId))?.metadata, { source: 'gmail', previousStage: 'OA_TEST', newStage: 'INTERVIEW' });
@@ -227,12 +279,12 @@ test('the cold-mail card progresses through assessment, interview and either fin
     Object.assign(app, completedInterview); events.clear();
     for (const [id, event] of interviewEvents) events.set(id, event);
     const decision = { ...reply, messageId: `final-${outcome}-${caseIndex}`, date: new Date('2026-12-19T09:00:00Z'), snippet: finalReply.snippet };
-    const final = await service.processGmailMessage({ id: 'owner', email: 'me@example.test', preferences: {} }, decision, cached, new Set<string>());
+    const final = await service.processGmailMessage({ id: 'owner', email: 'me@example.test', preferences: {} }, await fetched(decision), cached, new Set<string>());
     assert.equal(final.stageChanged, true); assert.equal(app.status, outcome);
     assert.equal(app.interviewCompletedAt, null); assert.equal(app.interviewFollowUpAt, null); assert.equal(app.stageDueDate, null); assert.equal(app.nextFollowUpDate, null);
     assert.deepEqual(events.get(gmailEventId('owner', decision.messageId))?.metadata, { source: 'gmail', previousStage: 'INTERVIEW', newStage: outcome });
     assert.ok(diagnostics.includes(JSON.stringify(gmailStageDiagnostic({
-      previewLength: decision.snippet.length, detectedStage: outcome, confirmedStage: null,
+      previewLength: 0, contentLength: decision.snippet.trim().length, detectedStage: outcome, confirmedStage: null,
       currentStage: 'INTERVIEW', resultingStage: outcome, outcome: 'stage_updated'
     }))));
     const version: number = app.version; const eventCount: number = events.size;
@@ -257,6 +309,33 @@ test('the cold-mail card progresses through assessment, interview and either fin
     previewLength: 0, detectedStage: null, confirmedStage: null,
     currentStage: 'INTERVIEW', resultingStage: 'INTERVIEW', outcome: 'no_stage_detected'
   })));
+  const beforeRecovery = events.size;
+  const recoveryReply = { ...reply, messageId: 'empty-preview', date: new Date('2026-12-19T12:00:00Z'), snippet: finalReplies[0].snippet };
+  const recovered = await service.processGmailMessage({ id: 'owner', email: 'me@example.test', preferences: {} }, await fetched(recoveryReply), cached, new Set<string>());
+  assert.equal(recovered.stageChanged, true); assert.equal(app.status, 'OFFER');
+  assert.equal(events.size, beforeRecovery, 'recovery updates the old reply event without adding a duplicate');
+  assert.equal(events.get(gmailEventId('owner', 'empty-preview'))?.eventType, 'STATUS_CHANGED');
+  const recoveredVersion = app.version;
+  await service.processInboundStageProgression('owner', 'me@example.test', await fetched(recoveryReply), cached);
+  assert.equal(app.version, recoveredVersion);
+  // An existing reply cannot override a newer stage explicitly chosen by the user.
+  Object.assign(app, completedInterview); events.clear();
+  events.set('manual-stage', { id: 'manual-stage', eventType: 'STATUS_CHANGED', createdAt: new Date('2026-12-20T12:00:00Z'), description: 'User chose Interview', metadata: { source: 'manual' } });
+  const recoveryId = gmailEventId('owner', recoveryReply.messageId);
+  events.set(recoveryId, { id: recoveryId, applicationId: app.id, eventType: 'REPLY_RECEIVED', createdAt: recoveryReply.date, description: 'Recruiter reply', metadata: { source: 'gmail' } });
+  const manualVersion = app.version;
+  const manualProtected = await service.processInboundStageProgression('owner', 'me@example.test', await fetched(recoveryReply), cached);
+  assert.equal(manualProtected.stageChanged, false); assert.equal(app.status, 'INTERVIEW');
+  assert.equal(app.version, manualVersion); assert.equal(events.get(recoveryId)?.eventType, 'REPLY_RECEIVED');
+  const readsBeforeNoise = bodyReads;
+  await service.enrichMessageForClassification('owner', 'me@example.test', { ...reply, from: 'me@example.test', labels: ['SENT'] }, cached, gmail);
+  await service.enrichMessageForClassification('owner', 'me@example.test', { ...reply, bulk: true }, cached, gmail);
+  await service.enrichMessageForClassification('owner', 'me@example.test', { ...reply, threadId: 'personal', subject: 'Dinner', snippet: 'See you soon' }, [], gmail);
+  assert.equal(bodyReads, readsBeforeNoise, 'outgoing, bulk and unrelated content is never fetched');
+  contentPermissionDenied = true;
+  wireMessage = reply;
+  await assert.rejects(service.enrichMessageForClassification('owner', 'me@example.test', { ...reply, snippet: '' }, cached, gmail), /Reconnect Gmail/);
+  contentPermissionDenied = false;
   for (const outcome of ['duplicate', 'older_stage', 'terminal_preserved']) {
     assert.ok(diagnostics.some(entry => entry.includes(`"outcome":"${outcome}"`)), outcome);
   }
@@ -267,7 +346,7 @@ test('the cold-mail card progresses through assessment, interview and either fin
 });
 
 test('bounded retrieval retries failures, resumes pages, checks archived mail and stops at 500 initial messages', async t => {
-  const user = { id: 'a', email: 'a@example.test', encryptedGoogleToken: 'fixture', preferences: {} as Record<string, unknown> };
+  const user = { id: 'a', email: 'a@example.test', encryptedGoogleToken: 'fixture', preferences: { gmailReadAccessVersion: 1 } as Record<string, unknown> };
   let listCalls = 0;
   let historyCalls = 0;
   let failMetadata = true;
@@ -309,6 +388,7 @@ test('bounded retrieval retries failures, resumes pages, checks archived mail an
   t.after(() => { if (previous) require.cache[id] = previous; else Reflect.deleteProperty(require.cache, id); });
   const { GmailService } = require('./gmail.service.js') as typeof import('./gmail.service.js');
   const service = new GmailService();
+  t.mock.method(service, 'enrichMessageForClassification', async (_id: string, _email: string, meta: ExtractedEmailMetadata) => meta);
   t.mock.method(service, 'fetchMessageMetadata', async (_user: string, messageId: string) => {
     metadataReads.set(messageId, (metadataReads.get(messageId) || 0) + 1);
     if (failMetadata && messageId === 'p1-0') throw new Error('Temporary Gmail failure');
@@ -322,6 +402,10 @@ test('bounded retrieval retries failures, resumes pages, checks archived mail an
     processed.push(message.messageId);
     return { created: false, updated: false, unmatchedStage: defer || unmatchedMode && message.messageId.startsWith('archived-') && !apps?.length };
   });
+  user.preferences.gmailReadAccessVersion = 0;
+  await assert.rejects(service.syncMailbox('a', 'lease'), /Reconnect Gmail.*read-only/);
+  assert.equal(listCalls, 0); assert.equal(historyCalls, 0);
+  user.preferences.gmailReadAccessVersion = 1;
   const first = await service.syncMailbox('a', 'lease');
   assert.equal(first.partial, true); assert.equal(first.hasMore, true); assert.equal(historyCalls, 0);
   assert.equal(retrievalState(user.preferences)?.cursor, '100');
@@ -368,7 +452,7 @@ test('bounded retrieval retries failures, resumes pages, checks archived mail an
   const beforeUpgrade = listCalls;
   await service.syncMailbox('a', 'lease');
   assert.equal(listCalls, beforeUpgrade + 1);
-  assert.equal(retrievalState(user.preferences)?.classificationVersion, 2);
+  assert.equal(retrievalState(user.preferences)?.classificationVersion, 3);
   assert.equal(retrievalState(user.preferences)?.snapshotPages, 1);
   await service.syncMailbox('a', 'lease');
   assert.equal(retrievalState(user.preferences)?.snapshotPages, 2);

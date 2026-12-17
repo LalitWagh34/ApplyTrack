@@ -54,6 +54,6 @@ export function retrievalState(preferences: unknown): GmailRetrievalState | null
 }
 export function publicPreferences(preferences: unknown): Record<string, unknown> {
   if (!preferences || typeof preferences !== 'object' || Array.isArray(preferences)) return {};
-  const { gmailRetrieval: _privateState, ...rest } = preferences as Record<string, unknown>;
+  const { gmailRetrieval: _privateState, gmailReadAccessVersion: _privateAccess, ...rest } = preferences as Record<string, unknown>;
   return rest;
 }

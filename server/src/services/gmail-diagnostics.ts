@@ -6,6 +6,7 @@ export type GmailStageOutcome = 'duplicate' | 'before_application' | 'older_stag
 
 export interface GmailStageDiagnosticInput {
   previewLength: number;
+  contentLength?: number;
   detectedStage: ApplicationStatus | null;
   confirmedStage: ApplicationStatus | null;
   currentStage: ApplicationStatus;
@@ -18,6 +19,7 @@ export function gmailStageDiagnostic(input: GmailStageDiagnosticInput) {
   return {
     event: 'gmail_stage_decision', rulesVersion: GMAIL_STAGE_RULES_VERSION,
     previewPresent: input.previewLength > 0, previewLength: input.previewLength,
+    ...(input.contentLength !== undefined && { contentPresent: input.contentLength > 0, contentLength: input.contentLength }),
     detectedStage: input.detectedStage, confirmedStage: input.confirmedStage,
     currentStage: input.currentStage, resultingStage: input.resultingStage, outcome: input.outcome
   };
@@ -35,8 +37,8 @@ const messages: Record<GmailFailureCategory, string> = {
 };
 export function gmailFailure(category: GmailFailureCategory, count = 1): GmailFailure { return { category, count, message: messages[category] }; }
 export function classifyGmailFailure(error: unknown, phase: 'gmail' | 'processing'): GmailFailureCategory {
-  const value = error && typeof error === 'object' ? error as { code?: unknown; name?: unknown; message?: unknown; response?: { status?: unknown } } : {};
-  const code = value.code ?? value.response?.status;
+  const value = error && typeof error === 'object' ? error as { code?: unknown; statusCode?: unknown; name?: unknown; message?: unknown; response?: { status?: unknown } } : {};
+  const code = value.code ?? value.response?.status ?? value.statusCode;
   if (typeof code === 'string' && /^P\d{4}$/.test(code) || typeof value.name === 'string' && value.name.startsWith('Prisma')) return 'database';
   if (code === 429 || code === 403 && typeof value.message === 'string' && /quota|rate.?limit/i.test(value.message)) return 'rate_limit';
   if (code === 401 || code === 403 || typeof value.message === 'string' && /invalid_grant|insufficient.*scope/i.test(value.message)) return 'access';

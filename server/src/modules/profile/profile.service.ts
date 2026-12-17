@@ -7,6 +7,7 @@ import { prisma, Prisma } from '@applytrack/database';
 import pdf from 'pdf-parse';
 import { z } from 'zod';
 import { publicPreferences } from '../../services/gmail-retrieval-state.js';
+import { hasGmailReadAccess } from '../../services/gmail-content.js';
 import type { AiOptions } from '../../services/ai-provider.service.js';
 import { generateAiJson } from '../../services/ai-generation.service.js';
 import { env } from '../../config/env.js';
@@ -65,6 +66,7 @@ export class ProfileService {
       fullName: user.fullName,
       avatarUrl: user.avatarUrl,
       hasGoogleLinked: Boolean(user.encryptedGoogleToken),
+      gmailNeedsReconnect: Boolean(user.encryptedGoogleToken) && !hasGmailReadAccess(user.preferences),
       googleWatchExpiry: user.googleWatchExpiry,
       gmailLastSyncAt: user.gmailLastSyncAt,
       gmailSyncMode: env.GMAIL_SYNC_MODE,
