@@ -63,7 +63,7 @@ function uncertainDecision(text: string): boolean {
 function finalHiringDecision(subject: string, snippet: string): ApplicationStatus | null {
   const offerNoun = /\b(?:offer letter|job offer|offer of employment|formal (?:job |employment )?offer)\b/i;
   const rejection = /\b(?:not (?:be )?(?:moving|proceeding) forward|unable to (?:move|proceed|go) forward with your (?:application|candidacy)|will not be proceeding with your application|not to (?:progress|proceed) with your application|not be taking your application further|pursu(?:e|ing) other (?:candidates|applicants)|regret to inform|position has been filled|application (?:was |has been )?(?:rejected|unsuccessful)|decided to move forward with other|(?:unable to|cannot|can['’]t|will not|won['’]t)\s+(?:(?:extend|make|provide|issue)\s+(?:you\s+)?(?:(?:a|an|the|any)\s+)?(?:job\s+)?offer|offer\s+you\s+(?:(?:a|an|the)\s+)?(?:(?:[\p{L}\p{N}'’+&/-]+)\s+){0,10}(?:position|role|employment|internship|job)))\b/iu;
-  const directOffer = /\b(?:(?:pleased|happy|delighted|excited|would like|want) to offer|we (?:are offering|offer|have offered))\s+you\s+(?:(?:the|a|an)\s+)?(?:[\p{L}\p{N}'’+&/-]+\s+){0,10}(?:position|role|employment|internship|job)\b/iu;
+  const directOffer = /\b(?:(?:pleased|happy|delighted|excited|would like|want) to offer|we (?:are offering|offer|have offered|like(?: to)? offer))\s+you\s+(?:(?:the|a|an)\s+)?(?:[\p{L}\p{N}'’+&/-]+\s+){0,10}(?:position|role|employment|internship|job)\b/iu;
   const sentences = snippet.split(/[.!?\n]+/).filter(sentence => sentence.trim());
   const rejected = sentences.some(sentence => {
     const match = rejection.exec(sentence);

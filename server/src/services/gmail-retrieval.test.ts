@@ -105,6 +105,9 @@ test('final hiring decisions are not confused with conditional, negated or quote
     'We are pleased to offer you the position of Intern.',
     'We are pleased to offer you the Intern position.',
     'We are happy to offer you an internship with Acme.',
+    'Hi Lalit,\nFollowing your interview, we are pleased to offer you an internship with our company.\nYour monthly stipend will be ₹10,000. Please reply to confirm your acceptance.\nBest regards,\nHiring Team',
+    'Hi Lalit, Following your interview, we are pleased to offer you an internship with our company. Your monthly stipend will be ₹10,000. Please reply to confirm your acceptance. Best regards, Hiring Team',
+    'We have reviewed your interview. We like offer you internship. Monthly stipend would be 10,000',
     'We are pleased to offer you the Intern position starting May 4, 2027.',
     'Following your assessment and interview, please find your offer letter attached.'
   ]) await t.test(snippet, () => assert.equal(emailStage(subject, snippet), 'OFFER'));
@@ -117,7 +120,9 @@ test('final hiring decisions are not confused with conditional, negated or quote
   for (const snippet of [
     'If approved, you may receive a job offer.',
     'We are not yet able to send the offer letter.',
-    'The offer letter will be prepared after final approval.'
+    'The offer letter will be prepared after final approval.',
+    'If approved, we like offer you internship.',
+    'We do not like offer you internship.'
   ]) await t.test(snippet, () => assert.equal(emailStage(subject, snippet), null));
   assert.equal(emailStage('Job offer – Intern', 'Please review the attached document.'), 'OFFER');
   assert.equal(emailStage('Re: Job offer – Intern', 'We are unable to extend a job offer.'), 'REJECTED');
@@ -193,12 +198,17 @@ test('the cold-mail card progresses through assessment, interview and either fin
   }, cached);
   assert.equal(pendingDecision.stageChanged, false); assert.equal(app.status, 'INTERVIEW'); assert.ok(app.interviewCompletedAt);
   const completedInterview = { ...app }; const interviewEvents = [...events.entries()];
-  for (const outcome of ['OFFER', 'REJECTED'] as const) {
+  const finalReplies = [
+    { status: 'OFFER', snippet: 'Following your interview, we are pleased to offer you the Intern position.' },
+    { status: 'OFFER', snippet: 'Hi Lalit,\nFollowing your interview, we are pleased to offer you an internship with our company.\nYour monthly stipend will be ₹10,000. Please reply to confirm your acceptance.\nBest regards,\nHiring Team' },
+    { status: 'OFFER', snippet: 'We have reviewed your interview. We like offer you internship. Monthly stipend would be 10,000' },
+    { status: 'REJECTED', snippet: 'Following your interview, we are unable to extend a job offer.' }
+  ] as const;
+  for (const [caseIndex, finalReply] of finalReplies.entries()) {
+    const outcome = finalReply.status;
     Object.assign(app, completedInterview); events.clear();
     for (const [id, event] of interviewEvents) events.set(id, event);
-    const decision = { ...reply, messageId: `final-${outcome}`, date: new Date('2026-12-19T09:00:00Z'), snippet: outcome === 'OFFER'
-      ? 'Following your interview, we are pleased to offer you the Intern position.'
-      : 'Following your interview, we are unable to extend a job offer.' };
+    const decision = { ...reply, messageId: `final-${outcome}-${caseIndex}`, date: new Date('2026-12-19T09:00:00Z'), snippet: finalReply.snippet };
     const final = await service.processInboundStageProgression('owner', 'me@example.test', decision, cached);
     assert.equal(final.stageChanged, true); assert.equal(app.status, outcome);
     assert.equal(app.interviewCompletedAt, null); assert.equal(app.interviewFollowUpAt, null); assert.equal(app.stageDueDate, null); assert.equal(app.nextFollowUpDate, null);
